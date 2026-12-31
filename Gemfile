@@ -2,6 +2,12 @@ source "https://rubygems.org"
 
 gem "jekyll", ">= 3.8.5"
 
+# No longer bundled with Ruby 3.4+, but required by Jekyll/Liquid
+gem "bigdecimal"
+gem "csv"
+gem "base64"
+gem "logger"
+
 group :jekyll_plugins do
   gem "jekyll-feed", "~> 0.6"
   gem "jekyll-paginate", "~> 1.1.0"

@@ -2,86 +2,25 @@
 layout: default
 ---
 
-<header class="hero">
-  <div class="container">
-    <h1>Writing about code, data, and the ideas behind it.</h1>
-    <p class="hero-copy">A simple space for notes, experiments, and practical lessons from building data systems.</p>
-    <div class="hero-actions">
-      <a class="button" href="{{ '/posts' | relative_url }}">Read the blogs</a>
-    </div>
-  </div>
-</header>
+{% include post-feed.html posts=site.posts limit=5 %}
 
-<main class="container content">
-  <!-- <section class="section-block">
-    <p>{{ content }}</p>
-  </section> -->
+<p class="all-posts"><a href="{{ '/posts' | relative_url }}">All posts »</a></p>
 
-  <section class="section-block">
-    <div class="section-heading">
-      <h2>Latest posts</h2>
-      <a href="{{ '/posts' | relative_url }}">View all</a>
-    </div>
-    <div class="post-list">
-      {% for post in site.posts limit: 5 %}
-      <article class="post-card">
-        <p class="post-meta">{{ post.date | date: '%B %d, %Y' }}</p>
-        <h3><a href="{{ post.url | relative_url }}">{{ post.title }}</a></h3>
-        <p>{% if post.subtitle %}{{ post.subtitle }}{% else %}{{ post.excerpt | strip_html | truncatewords: 20 }}{% endif %}</p>
-      </article>
-      {% endfor %}
-    </div>
-  </section>
-
-  <section class="section-block">
-    <div class="section-heading section-heading--books">
-      <h2>Books I'm Reading & Recommendations</h2>
-    </div>
-    <div class="book-carousel">
-      <button class="carousel-btn carousel-btn-prev" onclick="scrollCarousel(event, -1)">‹</button>
-      <div class="book-track" id="booksCarousel">
-        {% for book in site.data.books.currently_reading %}
-        <a href="{{ book.url }}" target="_blank" rel="noopener noreferrer" class="book-card book-card--reading book-card-link">
-          <div class="book-badge">Currently Reading</div>
-          <div class="book-image-wrapper">
-            <img src="{{ book.image }}" alt="{{ book.title }}" class="book-image">
-          </div>
-          <div class="book-info">
-            <h4>{{ book.title }}</h4>
-            <p class="book-author">{{ book.author }}</p>
-          </div>
-        </a>
-        {% endfor %}
-        {% if site.data.books.currently_reading.size > 0 and site.data.books.recommendations.size > 0 %}
-        <div class="book-divider"></div>
-        {% endif %}
-        {% for book in site.data.books.recommendations %}
-        <a href="{{ book.url }}" target="_blank" rel="noopener noreferrer" class="book-card book-card-link {% if book.read %}book-card--read{% endif %}">
-          <div class="book-image-wrapper">
-            <img src="{{ book.image }}" alt="{{ book.title }}" class="book-image">
-          </div>
-          <div class="book-info">
-            <h4>{{ book.title }}</h4>
-            <p class="book-author">{{ book.author }}</p>
-          </div>
-          {% if book.read and book.comment %}
-          <div class="book-comment-overlay">
-            <p class="book-comment-text">"{{ book.comment }}"</p>
-          </div>
-          {% endif %}
-        </a>
-        {% endfor %}
-      </div>
-      <button class="carousel-btn carousel-btn-next" onclick="scrollCarousel(event, 1)">›</button>
-    </div>
-  </section>
-</main>
-
-<script>
-  function scrollCarousel(event, direction) {
-    event.preventDefault();
-    const carousel = document.getElementById('booksCarousel');
-    const scrollAmount = 320; // book card width + gap
-    carousel.scrollLeft += direction * scrollAmount;
-  }
-</script>
+<section id="reading" class="reading">
+  <h2 class="section-title">Books I'm reading &amp; recommend</h2>
+  <ul class="plain-list">
+    {% for book in site.data.books.currently_reading %}
+    <li>
+      <a href="{{ book.url }}" target="_blank" rel="noopener noreferrer">{{ book.title }}</a>
+      <span class="muted">{{ book.author }} · currently reading</span>
+    </li>
+    {% endfor %}
+    {% for book in site.data.books.recommendations %}
+    <li>
+      <a href="{{ book.url }}" target="_blank" rel="noopener noreferrer">{{ book.title }}</a>
+      <span class="muted">{{ book.author }}</span>
+      {% if book.read and book.comment %}<p class="note">“{{ book.comment }}”</p>{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+</section>

@@ -1,0 +1,14 @@
+{% assign limit = include.limit | default: 1000 %}
+<div class="feed">
+  {% for post in include.posts limit: limit %}
+  <article class="feed-item">
+    <h2><a href="{{ post.url | relative_url }}">{{ post.title }}</a></h2>
+    <p class="feed-excerpt">
+      {% if post.subtitle %}{{ post.subtitle }}{% else %}{{ post.excerpt | strip_html | truncatewords: 30 }}{% endif %}
+      <a class="more" href="{{ post.url | relative_url }}" aria-label="Read {{ post.title }}">»</a>
+    </p>
+    <time class="date" datetime="{{ post.date | date_to_xmlschema }}">{{ post.date | date: '%d %B %Y' }}</time>
+  </article>
+  {% unless forloop.last %}<hr class="divider">{% endunless %}
+  {% endfor %}
+</div>

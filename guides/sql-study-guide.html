@@ -4,38 +4,46 @@
 <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>SQL MCQs — Comprehensive Reference</title>
+    <title>SQL MCQs — Comprehensive Reference · Krishna Khadka</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Merriweather:ital,wght@0,300;0,400;0,700;1,300&family=Open+Sans:wght@400;600;700;800&display=swap">
     <style>
+        /* Palette matches the main site (see _sass/styles.scss). Dark is the default
+           here; JS adds body.light to switch, using the shared "site-theme" key. */
         :root {
-            --bg: #0f1117;
-            --surface: #1a1d27;
-            --surface2: #22263a;
-            --border: #2e3350;
-            --accent: #6c8bff;
-            --accent2: #a78bfa;
+            --bg: #14181d;
+            --surface: #1b222b;
+            --surface2: #232c37;
+            --border: #2a323c;
+            --accent: #7ea3ff;
+            --accent2: #b3a1f5;
             --green: #34d399;
             --red: #f87171;
             --yellow: #fbbf24;
-            --text: #e2e8f0;
-            --muted: #7c849c;
-            --code-bg: #12151f;
-            --code-text: var(--code-text);
+            --text: #c9d1d9;
+            --muted: #98a4b3;
+            --heading: #e6edf3;
+            --code-bg: #1b222b;
+            --code-text: #9db8ff;
+            --sans: "Open Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+            --serif: "Merriweather", Georgia, "Times New Roman", serif;
         }
 
-        /* ── Light mode overrides ── */
         body.light {
-            --bg: #f4f6fb;
-            --surface: #ffffff;
-            --surface2: #eef0f7;
-            --border: #d9dcea;
-            --accent: #4463f5;
+            --bg: #ffffff;
+            --surface: #f4f7fa;
+            --surface2: #eaeff5;
+            --border: #e4e9ef;
+            --accent: #2b5fd9;
             --accent2: #6d4ed6;
             --green: #059669;
             --red: #dc2626;
             --yellow: #b45309;
-            --text: #111827;
-            --muted: #5b6478;
-            --code-bg: #eef0f7;
+            --text: #444444;
+            --muted: #6b7785;
+            --heading: #3a3a3a;
+            --code-bg: #f4f7fa;
             --code-text: #1e40af;
         }
 
@@ -937,10 +945,66 @@
         .section-group.visible {
             display: block;
         }
+
+        /* ── Site look: fonts and banner ── */
+        body {
+            font-family: var(--serif);
+            font-weight: 300;
+            line-height: 1.7;
+        }
+
+        button, .btn, .reveal-btn, .mode-btn { font-family: var(--sans); }
+
+        h1, h2, h3, h4, .sidebar-title, .nav-item, .nav-badge, .tag, .mode-btn,
+        .reveal-btn, .progress-label, .score-display, .q-number, .option-key,
+        .master-page-title, .section-heading {
+            font-family: var(--sans);
+        }
+
+        h1, h2, h3, .page-header h1, .master-page-title { color: var(--heading); letter-spacing: -0.02em; }
+
+        .site-banner {
+            position: relative;
+            text-align: center;
+            padding: 2.25rem 1rem 1.9rem;
+            background: var(--surface);
+            border-bottom: 1px solid var(--border);
+        }
+
+        .site-banner .site-title {
+            display: block;
+            font: 700 2.2rem/1.15 var(--sans);
+            letter-spacing: -0.03em;
+            color: var(--heading);
+            text-decoration: none;
+        }
+
+        .site-banner nav { margin-top: 0.6rem; }
+
+        .site-banner nav a {
+            font: 300 1.05rem var(--serif);
+            color: var(--muted);
+            text-decoration: underline;
+            text-underline-offset: 3px;
+        }
+
+        .site-banner nav a:hover { color: var(--accent); }
+        .site-banner nav span { margin: 0 0.6rem; color: var(--muted); }
+
+        @media (max-width: 560px) {
+            .site-banner .site-title { font-size: 1.7rem; }
+        }
     </style>
 </head>
 
 <body>
+
+    <header class="site-banner">
+        <a class="site-title" href="/">Krishna Khadka</a>
+        <nav aria-label="Primary">
+            <a href="/about">About</a><span>|</span><a href="/posts">Posts</a><span>|</span><a href="/guides/">Guides</a>
+        </nav>
+    </header>
 
     <!-- Dark mode toggle — fixed top-left corner -->
     <div class="theme-corner" title="Toggle light / dark mode">
@@ -1818,165 +1882,165 @@ SELECT NOW() + INTERVAL '30 days' AS thirty_days_from_now,
         const QUESTIONS = [
             // ── Section 1 ──
             {
-                n: 1, s: 1, text: "What does <code>SELECT NULL = NULL</code> return?",
+                n: 11, s: 1, text: "What does <code>SELECT NULL = NULL</code> return?",
                 options: [{ k: 'A', t: '<code>TRUE</code>' }, { k: 'B', t: '<code>FALSE</code>' }, { k: 'C', t: '<code>NULL</code>' }, { k: 'D', t: 'Error' }],
                 ans: 'C', exp: "Comparing NULL with anything — including itself — yields NULL (UNKNOWN), not TRUE or FALSE. Always use <code>IS NULL</code> or <code>IS NOT NULL</code> to test for null values."
             },
 
             {
-                n: 2, s: 1, text: "A table has rows <code>id = 1, 2, 3</code>. What does <code>SELECT * FROM t WHERE id NOT IN (1, NULL)</code> return?",
+                n: 12, s: 1, text: "A table has rows <code>id = 1, 2, 3</code>. What does <code>SELECT * FROM t WHERE id NOT IN (1, NULL)</code> return?",
                 options: [{ k: 'A', t: 'Rows with id 2 and 3' }, { k: 'B', t: 'Row with id 3 only' }, { k: 'C', t: 'Row with id 1 only' }, { k: 'D', t: 'No rows' }],
                 ans: 'D', exp: "<code>NOT IN (1, NULL)</code> expands to <code>id &lt;&gt; 1 AND id &lt;&gt; NULL</code>. Since <code>id &lt;&gt; NULL</code> is always UNKNOWN, no rows satisfy the condition. Use <code>NOT EXISTS</code> instead."
             },
 
             {
-                n: 3, s: 1, text: "A table has 5 employees; 2 have <code>manager_id = NULL</code>. What does <code>WHERE manager_id NOT IN (1, 2, 3)</code> return?",
+                n: 13, s: 1, text: "A table has 5 employees; 2 have <code>manager_id = NULL</code>. What does <code>WHERE manager_id NOT IN (1, 2, 3)</code> return?",
                 options: [{ k: 'A', t: 'All rows where manager_id is not 1, 2, or 3' }, { k: 'B', t: '3 rows' }, { k: 'C', t: '0 rows' }, { k: 'D', t: 'Depends on the database' }],
                 ans: 'C', exp: "<code>NOT IN</code> expands to <code>manager_id &lt;&gt; 1 AND manager_id &lt;&gt; 2 AND manager_id &lt;&gt; 3</code>. Any NULL in the column makes the whole condition UNKNOWN for that row, returning no rows at all."
             },
 
             {
-                n: 4, s: 1, text: "What does <code>SELECT COALESCE(NULL, NULL, 3, 4)</code> return?",
+                n: 14, s: 1, text: "What does <code>SELECT COALESCE(NULL, NULL, 3, 4)</code> return?",
                 options: [{ k: 'A', t: '<code>NULL</code>' }, { k: 'B', t: '<code>0</code>' }, { k: 'C', t: '<code>3</code>' }, { k: 'D', t: '<code>4</code>' }],
                 ans: 'C', exp: "COALESCE returns the first non-NULL value in its argument list. It skips the two NULLs and returns 3."
             },
 
             {
-                n: 5, s: 1, text: "What does <code>SELECT COALESCE(NULL, NULL, 0, NULL, 1)</code> return?",
+                n: 15, s: 1, text: "What does <code>SELECT COALESCE(NULL, NULL, 0, NULL, 1)</code> return?",
                 options: [{ k: 'A', t: '<code>NULL</code>' }, { k: 'B', t: '<code>0</code>' }, { k: 'C', t: '<code>1</code>' }, { k: 'D', t: 'Error' }],
                 ans: 'B', exp: "COALESCE returns the first non-NULL value. It skips the two NULLs and returns 0, not 1."
             },
 
             {
-                n: 6, s: 1, text: "What does <code>SELECT 1 + NULL</code> return?",
+                n: 16, s: 1, text: "What does <code>SELECT 1 + NULL</code> return?",
                 options: [{ k: 'A', t: '<code>1</code>' }, { k: 'B', t: '<code>0</code>' }, { k: 'C', t: '<code>NULL</code>' }, { k: 'D', t: 'Error' }],
                 ans: 'C', exp: "Any arithmetic operation involving NULL returns NULL. Use COALESCE to handle NULLs defensively: <code>COALESCE(val, 0)</code>."
             },
 
             {
-                n: 7, s: 1, text: "What does <code>CASE WHEN NULL = NULL THEN 'TRUE' ELSE 'FALSE' END</code> return?",
+                n: 17, s: 1, text: "What does <code>CASE WHEN NULL = NULL THEN 'TRUE' ELSE 'FALSE' END</code> return?",
                 options: [{ k: 'A', t: '<code>TRUE</code>' }, { k: 'B', t: '<code>FALSE</code>' }, { k: 'C', t: '<code>NULL</code>' }, { k: 'D', t: 'Error' }],
                 ans: 'B', exp: "Any comparison with NULL results in UNKNOWN. The CASE condition evaluates to UNKNOWN (falsy), so the ELSE branch fires. Use <code>IS NULL</code> to check for null values."
             },
 
             {
-                n: 8, s: 1, text: "What does <code>SELECT NULL = NULL</code> return in SQL three-valued logic?",
+                n: 18, s: 1, text: "What does <code>SELECT NULL = NULL</code> return in SQL three-valued logic?",
                 options: [{ k: 'A', t: '<code>TRUE</code>' }, { k: 'B', t: '<code>FALSE</code>' }, { k: 'C', t: '<code>NULL</code>' }, { k: 'D', t: '<code>UNKNOWN</code>' }],
                 ans: 'C', exp: "NULL comparisons always yield NULL (which behaves as UNKNOWN in boolean contexts). The result is neither TRUE nor FALSE."
             },
 
             {
-                n: 9, s: 1, text: "In SQL three-valued logic, what is <code>NULL OR TRUE</code>?",
+                n: 19, s: 1, text: "In SQL three-valued logic, what is <code>NULL OR TRUE</code>?",
                 options: [{ k: 'A', t: '<code>NULL</code>' }, { k: 'B', t: '<code>TRUE</code>' }, { k: 'C', t: '<code>FALSE</code>' }, { k: 'D', t: '<code>UNKNOWN</code>' }],
                 ans: 'B', exp: "SQL uses three-valued logic: TRUE, FALSE, and UNKNOWN. TRUE dominates in OR, so <code>NULL OR TRUE = TRUE</code>. But <code>NULL AND TRUE = NULL</code> (UNKNOWN)."
             },
 
             {
-                n: 10, s: 1, text: "What does <code>SELECT (NULL OR TRUE), (NULL AND TRUE), (NOT NULL)</code> return?",
+                n: 20, s: 1, text: "What does <code>SELECT (NULL OR TRUE), (NULL AND TRUE), (NOT NULL)</code> return?",
                 options: [{ k: 'A', t: '<code>TRUE, TRUE, FALSE</code>' }, { k: 'B', t: '<code>TRUE, NULL, NULL</code>' }, { k: 'C', t: '<code>NULL, NULL, NULL</code>' }, { k: 'D', t: '<code>TRUE, FALSE, NULL</code>' }],
                 ans: 'B', exp: "TRUE dominates in OR → TRUE. NULL poisons AND → NULL. NOT NULL → NULL (UNKNOWN negated is still UNKNOWN)."
             },
 
             {
-                n: 11, s: 1, text: "In PostgreSQL, where do NULL values appear with <code>ORDER BY salary DESC</code>?",
+                n: 21, s: 1, text: "In PostgreSQL, where do NULL values appear with <code>ORDER BY salary DESC</code>?",
                 options: [{ k: 'A', t: 'First (before all non-NULL values)' }, { k: 'B', t: 'Last (after all non-NULL values)' }, { k: 'C', t: 'Omitted from results' }, { k: 'D', t: 'Depends on the column data type' }],
                 ans: 'A', exp: "PostgreSQL treats NULLs as larger than any non-null value, so DESC puts them first. MySQL puts NULLs last for DESC. Always use <code>NULLS FIRST</code> / <code>NULLS LAST</code> explicitly for portability."
             },
 
             {
-                n: 12, s: 1, text: "A table has values 1, 1, NULL, NULL. What does <code>SELECT DISTINCT val FROM t</code> return?",
+                n: 22, s: 1, text: "A table has values 1, 1, NULL, NULL. What does <code>SELECT DISTINCT val FROM t</code> return?",
                 options: [{ k: 'A', t: '<code>1</code>' }, { k: 'B', t: '<code>1, NULL, NULL</code>' }, { k: 'C', t: '<code>1, NULL</code>' }, { k: 'D', t: '<code>1, 1</code>' }],
                 ans: 'C', exp: "DISTINCT treats all NULLs as one distinct value for duplicate elimination purposes."
             },
 
             {
-                n: 13, s: 1, text: "What does <code>SELECT * FROM employee WHERE salary = NULL</code> return?",
+                n: 23, s: 1, text: "What does <code>SELECT * FROM employee WHERE salary = NULL</code> return?",
                 options: [{ k: 'A', t: 'Rows where salary is NULL' }, { k: 'B', t: 'All rows' }, { k: 'C', t: 'No rows' }, { k: 'D', t: 'Error' }],
                 ans: 'C', exp: "<code>= NULL</code> always evaluates to UNKNOWN. The correct syntax is <code>WHERE salary IS NULL</code>."
             },
 
             // ── Section 2 ──
             {
-                n: 14, s: 2, text: "A table has 3 rows; one row has <code>name = NULL</code>. What does <code>COUNT(name)</code> return?",
+                n: 44, s: 2, text: "A table has 3 rows; one row has <code>name = NULL</code>. What does <code>COUNT(name)</code> return?",
                 options: [{ k: 'A', t: '<code>3</code>' }, { k: 'B', t: '<code>2</code>' }, { k: 'C', t: '<code>1</code>' }, { k: 'D', t: '<code>0</code>' }],
                 ans: 'B', exp: "<code>COUNT(column)</code> ignores NULL values. <code>COUNT(*)</code> and <code>COUNT(1)</code> return 3, but <code>COUNT(name)</code> returns 2 because the NULL row is excluded."
             },
 
             {
-                n: 15, s: 2, text: "What is the difference between <code>COUNT(*)</code>, <code>COUNT(1)</code>, and <code>COUNT(column)</code>? (Table has 3 rows; one has <code>name = NULL</code>.)",
+                n: 45, s: 2, text: "What is the difference between <code>COUNT(*)</code>, <code>COUNT(1)</code>, and <code>COUNT(column)</code>? (Table has 3 rows; one has <code>name = NULL</code>.)",
                 options: [{ k: 'A', t: 'All three return 3' }, { k: 'B', t: '<code>COUNT(*)</code> = 3, <code>COUNT(1)</code> = 3, <code>COUNT(name)</code> = 2' }, { k: 'C', t: 'All three return 2' }, { k: 'D', t: '<code>COUNT(*)</code> = 3, <code>COUNT(name)</code> = 3, <code>COUNT(1)</code> = 2' }],
                 ans: 'B', exp: "<code>COUNT(*)</code> and <code>COUNT(1)</code> count all rows including NULLs. <code>COUNT(column)</code> ignores NULL values in that column."
             },
 
             {
-                n: 16, s: 2, text: "What does <code>COUNT(*)</code> vs <code>COUNT(NULL)</code> return for a table with 5 rows?",
+                n: 46, s: 2, text: "What does <code>COUNT(*)</code> vs <code>COUNT(NULL)</code> return for a table with 5 rows?",
                 options: [{ k: 'A', t: 'Both return 5' }, { k: 'B', t: '<code>COUNT(*)</code> = 5, <code>COUNT(NULL)</code> = 0' }, { k: 'C', t: 'Both return 0' }, { k: 'D', t: '<code>COUNT(*)</code> = 0, <code>COUNT(NULL)</code> = 5' }],
                 ans: 'B', exp: "<code>COUNT(*)</code> counts all rows. <code>COUNT(NULL)</code> counts non-NULL occurrences of the literal NULL — which is always 0."
             },
 
             {
-                n: 17, s: 2, text: "What does <code>SELECT SUM(salary) FROM employees WHERE 1 = 0</code> return?",
+                n: 47, s: 2, text: "What does <code>SELECT SUM(salary) FROM employees WHERE 1 = 0</code> return?",
                 options: [{ k: 'A', t: '<code>0</code>' }, { k: 'B', t: '<code>NULL</code>' }, { k: 'C', t: 'Error' }, { k: 'D', t: 'Empty result set (no rows at all)' }],
                 ans: 'B', exp: "Aggregate functions over an empty set return NULL — except COUNT, which returns 0. This surprises developers who expect 0 from SUM on no rows."
             },
 
             {
-                n: 18, s: 2, text: "Is <code>SELECT department_id, employee_name, COUNT(*) FROM employees GROUP BY department_id</code> valid standard SQL?",
+                n: 48, s: 2, text: "Is <code>SELECT department_id, employee_name, COUNT(*) FROM employees GROUP BY department_id</code> valid standard SQL?",
                 options: [{ k: 'A', t: 'Yes, always valid' }, { k: 'B', t: 'No — <code>employee_name</code> must be in GROUP BY or an aggregate' }, { k: 'C', t: 'Valid only in MySQL' }, { k: 'D', t: 'Valid only if <code>employee_name</code> is unique' }],
                 ans: 'B', exp: "Standard SQL requires non-aggregated SELECT columns to appear in GROUP BY. MySQL with <code>ONLY_FULL_GROUP_BY</code> disabled silently picks an arbitrary value — a common gotcha."
             },
 
             {
-                n: 19, s: 2, text: "With rows <code>(A=1, B=2)</code> and <code>(A=3, B=NULL)</code>, what is <code>AVG(A+B)</code>?",
+                n: 49, s: 2, text: "With rows <code>(A=1, B=2)</code> and <code>(A=3, B=NULL)</code>, what is <code>AVG(A+B)</code>?",
                 options: [{ k: 'A', t: '<code>4</code>' }, { k: 'B', t: '<code>3</code>' }, { k: 'C', t: '<code>2.5</code>' }, { k: 'D', t: '<code>3.5</code>' }],
                 ans: 'B', exp: "Row 2: <code>A+B = 3+NULL = NULL</code>. AVG ignores NULLs, so only row 1 <code>(1+2=3)</code> contributes: <code>AVG = 3</code>. But <code>AVG(A)+AVG(B) = 2+2 = 4</code> — these are NOT equal!"
             },
 
             {
-                n: 20, s: 2, text: "A column has values 100, 100, 200. What does <code>SUM(DISTINCT salary)</code> return?",
+                n: 50, s: 2, text: "A column has values 100, 100, 200. What does <code>SUM(DISTINCT salary)</code> return?",
                 options: [{ k: 'A', t: '<code>400</code>' }, { k: 'B', t: '<code>300</code>' }, { k: 'C', t: '<code>200</code>' }, { k: 'D', t: '<code>100</code>' }],
                 ans: 'B', exp: "<code>SUM(DISTINCT)</code> sums only unique values. The duplicate 100 is counted once: 100 + 200 = 300, not 400."
             },
 
             {
-                n: 21, s: 2, text: "Is <code>SELECT COUNT(*) FROM employee HAVING COUNT(*) > 0</code> valid SQL?",
+                n: 51, s: 2, text: "Is <code>SELECT COUNT(*) FROM employee HAVING COUNT(*) > 0</code> valid SQL?",
                 options: [{ k: 'A', t: 'No, HAVING requires GROUP BY' }, { k: 'B', t: 'Yes, the entire table is treated as one group' }, { k: 'C', t: 'No, HAVING cannot reference COUNT' }, { k: 'D', t: 'Yes, but it always returns all rows' }],
                 ans: 'B', exp: "HAVING without GROUP BY treats the entire table as a single group. If the condition is met, the aggregate result is returned; otherwise, no rows are returned."
             },
 
             {
-                n: 22, s: 2, text: "Table <code>orders (id=1,2,3)</code> LEFT JOINed with <code>payments (order_id 1,1,2)</code>. What does <code>COUNT(*)</code> return for order <code>id=3</code>?",
+                n: 52, s: 2, text: "Table <code>orders (id=1,2,3)</code> LEFT JOINed with <code>payments (order_id 1,1,2)</code>. What does <code>COUNT(*)</code> return for order <code>id=3</code>?",
                 options: [{ k: 'A', t: '<code>0</code>' }, { k: 'B', t: '<code>1</code>' }, { k: 'C', t: '<code>NULL</code>' }, { k: 'D', t: '<code>3</code>' }],
                 ans: 'B', exp: "LEFT JOIN produces one NULL-padded row for unmatched records. <code>COUNT(*)</code> counts that row, returning 1. Use <code>COUNT(p.order_id)</code> to correctly get 0 for orders with no payments."
             },
 
             {
-                n: 23, s: 2, text: "What does <code>GROUP BY ROLLUP</code> produce?",
+                n: 53, s: 2, text: "What does <code>GROUP BY ROLLUP</code> produce?",
                 options: [{ k: 'A', t: 'Cross-product of all grouping combinations' }, { k: 'B', t: 'A hierarchy of subtotals and a grand total' }, { k: 'C', t: 'Random ordering of group results' }, { k: 'D', t: 'Removes duplicate groups' }],
                 ans: 'B', exp: "<code>GROUP BY ROLLUP</code> generates subtotals for each grouping level and adds a grand total row, creating a hierarchical summary."
             },
 
             {
-                n: 24, s: 2, text: "What does <code>SELECT AVG(salary) FROM employees</code> return if salaries are 100, 200, NULL?",
+                n: 54, s: 2, text: "What does <code>SELECT AVG(salary) FROM employees</code> return if salaries are 100, 200, NULL?",
                 options: [{ k: 'A', t: '<code>100</code>' }, { k: 'B', t: '<code>150</code>' }, { k: 'C', t: '<code>NULL</code>' }, { k: 'D', t: 'Error' }],
                 ans: 'B', exp: "AVG ignores NULLs: <code>(100+200)/2 = 150</code>, not <code>(100+200+NULL)/3</code>. This often surprises developers expecting NULL-inclusive averaging."
             },
 
             // ── Section 3 ──
             {
-                n: 25, s: 3, text: "What does a LEFT JOIN return?",
+                n: 55, s: 3, text: "What does a LEFT JOIN return?",
                 options: [{ k: 'A', t: 'Only matching rows from both tables' }, { k: 'B', t: 'All rows from right table, matched rows from left' }, { k: 'C', t: 'All rows from left table, matched rows from right' }, { k: 'D', t: 'All rows from both tables' }],
                 ans: 'C', exp: "LEFT JOIN returns all rows from the left (first) table and only matching rows from the right table. Non-matching right rows appear as NULL."
             },
 
             {
-                n: 26, s: 3, text: "What does <code>SELECT * FROM A LEFT JOIN B ON A.id=B.id WHERE B.id IS NOT NULL</code> effectively become?",
+                n: 56, s: 3, text: "What does <code>SELECT * FROM A LEFT JOIN B ON A.id=B.id WHERE B.id IS NOT NULL</code> effectively become?",
                 options: [{ k: 'A', t: 'LEFT JOIN' }, { k: 'B', t: 'RIGHT JOIN' }, { k: 'C', t: 'INNER JOIN' }, { k: 'D', t: 'FULL OUTER JOIN' }],
                 ans: 'C', exp: "The WHERE clause eliminates rows where B has no match (<code>B.id IS NULL</code>), removing unmatched left-side rows and converting the LEFT JOIN into an effective INNER JOIN."
             },
 
             {
-                n: 27, s: 3, code: `-- Query 1: WHERE
+                n: 57, s: 3, code: `-- Query 1: WHERE
 SELECT * FROM A LEFT JOIN B ON A.id=B.id WHERE B.status='active';
 
 -- Query 2: AND
@@ -1987,31 +2051,31 @@ SELECT * FROM A LEFT JOIN B ON A.id=B.id AND B.status='active';`,
             },
 
             {
-                n: 28, s: 3, text: "What is the result of an INNER JOIN when there are no matching rows?",
+                n: 58, s: 3, text: "What is the result of an INNER JOIN when there are no matching rows?",
                 options: [{ k: 'A', t: 'Returns all rows from both tables' }, { k: 'B', t: 'Returns NULL for non-matching columns' }, { k: 'C', t: 'Returns an empty result set' }, { k: 'D', t: 'Throws an error' }],
                 ans: 'C', exp: "INNER JOIN only returns rows where there is a match in both tables. If no rows match the join condition, the result set is empty."
             },
 
             {
-                n: 29, s: 3, text: "Table A: <code>{1, 2, 3}</code>, Table B: <code>{(a_id=1), (a_id=1), (a_id=2)}</code>. How many rows does <code>SELECT A.id FROM A INNER JOIN B ON A.id=B.a_id</code> return?",
+                n: 59, s: 3, text: "Table A: <code>{1, 2, 3}</code>, Table B: <code>{(a_id=1), (a_id=1), (a_id=2)}</code>. How many rows does <code>SELECT A.id FROM A INNER JOIN B ON A.id=B.a_id</code> return?",
                 options: [{ k: 'A', t: '3 rows: 1,2,3' }, { k: 'B', t: '2 rows: 1,2' }, { k: 'C', t: '3 rows: 1,1,2' }, { k: 'D', t: '1 row' }],
                 ans: 'C', exp: "JOINs produce one row per matching pair. <code>A.id=1</code> matches two B rows, so it appears twice. <code>A.id=3</code> has no match and is excluded."
             },
 
             {
-                n: 30, s: 3, text: "Table A has 3 rows, Table B has 4 rows. What is the maximum number of rows a CROSS JOIN can return?",
+                n: 60, s: 3, text: "Table A has 3 rows, Table B has 4 rows. What is the maximum number of rows a CROSS JOIN can return?",
                 options: [{ k: 'A', t: '<code>7</code>' }, { k: 'B', t: '<code>12</code>' }, { k: 'C', t: '<code>4</code>' }, { k: 'D', t: '<code>3</code>' }],
                 ans: 'B', exp: "CROSS JOIN produces a Cartesian product: 3 × 4 = 12. Every row in A is paired with every row in B."
             },
 
             {
-                n: 31, s: 3, text: "<code>customers</code> (1 row) JOINed with <code>orders</code> (2 rows) then <code>payments</code> (2 rows) for the same customer. How many result rows?",
+                n: 61, s: 3, text: "<code>customers</code> (1 row) JOINed with <code>orders</code> (2 rows) then <code>payments</code> (2 rows) for the same customer. How many result rows?",
                 options: [{ k: 'A', t: '<code>2</code>' }, { k: 'B', t: '<code>4</code>' }, { k: 'C', t: '<code>6</code>' }, { k: 'D', t: '<code>1</code>' }],
                 ans: 'B', exp: "Each orders row joins to each payments row: 2×2=4. This Cartesian product explosion is a common production bug when joining multiple one-to-many tables without care."
             },
 
             {
-                n: 32, s: 3, code: `SELECT * FROM customers c
+                n: 62, s: 3, code: `SELECT * FROM customers c
 LEFT JOIN orders o ON c.id = o.customer_id
 WHERE o.amount > 100;`,
                 text: "What does this query effectively become?",
@@ -2020,56 +2084,56 @@ WHERE o.amount > 100;`,
             },
 
             {
-                n: 33, s: 3, text: "Find employees earning more than their manager. Which query is correct?",
+                n: 63, s: 3, text: "Find employees earning more than their manager. Which query is correct?",
                 options: [{ k: 'A', t: '<code>SELECT e.name FROM employee e WHERE e.salary > manager.salary</code>' }, { k: 'B', t: '<code>SELECT e.name FROM employee e JOIN employee m ON e.manager_id = m.id WHERE e.salary > m.salary</code>' }, { k: 'C', t: '<code>SELECT e.name FROM employee e HAVING e.salary > AVG(salary)</code>' }, { k: 'D', t: '<code>SELECT e.name FROM employee e WHERE e.salary > (SELECT MAX(salary) FROM employee)</code>' }],
                 ans: 'B', exp: "This requires a self-join: join the employee table to itself, matching each employee's <code>manager_id</code> to the manager's <code>id</code>, then filter where the employee's salary exceeds the manager's."
             },
 
             // ── Section 4 ──
             {
-                n: 34, s: 4, text: "Which window function assigns a unique rank without gaps to each row?",
+                n: 105, s: 4, text: "Which window function assigns a unique rank without gaps to each row?",
                 options: [{ k: 'A', t: '<code>RANK()</code>' }, { k: 'B', t: '<code>ROW_NUMBER()</code>' }, { k: 'C', t: '<code>DENSE_RANK()</code>' }, { k: 'D', t: '<code>NTILE()</code>' }],
                 ans: 'C', exp: "<code>DENSE_RANK()</code> assigns consecutive ranks with no gaps. <code>RANK()</code> leaves gaps for ties, and <code>ROW_NUMBER()</code> gives unique sequential integers regardless of ties."
             },
 
             {
-                n: 35, s: 4, text: "For scores 100, 100, 90 — what does <code>ROW_NUMBER | RANK | DENSE_RANK</code> return?",
+                n: 106, s: 4, text: "For scores 100, 100, 90 — what does <code>ROW_NUMBER | RANK | DENSE_RANK</code> return?",
                 options: [{ k: 'A', t: 'All three return 1, 2, 3' }, { k: 'B', t: '<code>ROW_NUMBER</code>: 1,2,3 | <code>RANK</code>: 1,1,3 | <code>DENSE_RANK</code>: 1,1,2' }, { k: 'C', t: '<code>ROW_NUMBER</code>: 1,1,2 | <code>RANK</code>: 1,1,3 | <code>DENSE_RANK</code>: 1,1,2' }, { k: 'D', t: 'All three return 1, 1, 2' }],
                 ans: 'B', exp: "<code>ROW_NUMBER</code> always assigns unique sequential numbers. <code>RANK</code> skips numbers after ties (gap: 1→1→3). <code>DENSE_RANK</code> never skips (1→1→2)."
             },
 
             {
-                n: 36, s: 4, text: "For scores 100, 100, 90, 90, 80 — what does <code>RANK | DENSE_RANK | ROW_NUMBER</code> return?",
+                n: 107, s: 4, text: "For scores 100, 100, 90, 90, 80 — what does <code>RANK | DENSE_RANK | ROW_NUMBER</code> return?",
                 options: [{ k: 'A', t: 'All the same: 1,1,2,2,3' }, { k: 'B', t: '<code>RANK</code>: 1,1,3,3,5 | <code>DENSE_RANK</code>: 1,1,2,2,3 | <code>ROW_NUMBER</code>: 1,2,3,4,5' }, { k: 'C', t: '<code>RANK</code>: 1,2,3,4,5 | <code>DENSE_RANK</code>: 1,1,2,2,3 | <code>ROW_NUMBER</code>: 1,1,3,3,5' }, { k: 'D', t: '<code>RANK</code>: 1,1,3,3,5 | <code>DENSE_RANK</code>: 1,1,3,3,5 | <code>ROW_NUMBER</code>: 1,2,3,4,5' }],
                 ans: 'B', exp: "RANK skips numbers after ties (1,1,_,_,3 → skips 2; 3,3,_,_,5 → skips 4). DENSE_RANK never skips. ROW_NUMBER is always sequential and unique."
             },
 
             {
-                n: 37, s: 4, text: "What does <code>SUM(salary) OVER (ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)</code> compute?",
+                n: 108, s: 4, text: "What does <code>SUM(salary) OVER (ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)</code> compute?",
                 options: [{ k: 'A', t: 'Total salary for all employees' }, { k: 'B', t: 'Running (cumulative) total of salary ordered by id' }, { k: 'C', t: 'Average salary up to the current row' }, { k: 'D', t: 'Error — invalid window frame syntax' }],
                 ans: 'B', exp: "<code>ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW</code> includes all rows from the start of the partition through the current row, producing a cumulative running total."
             },
 
             {
-                n: 38, s: 4, text: "Will <code>DISTINCT</code> remove duplicate salaries from <code>SELECT DISTINCT salary, ROW_NUMBER() OVER(ORDER BY salary) FROM employee</code>?",
+                n: 109, s: 4, text: "Will <code>DISTINCT</code> remove duplicate salaries from <code>SELECT DISTINCT salary, ROW_NUMBER() OVER(ORDER BY salary) FROM employee</code>?",
                 options: [{ k: 'A', t: 'Yes, duplicate salaries are collapsed' }, { k: 'B', t: 'No, ROW_NUMBER makes every row unique' }, { k: 'C', t: 'Only if ORDER BY matches the DISTINCT columns' }, { k: 'D', t: 'Error: DISTINCT cannot be combined with window functions' }],
                 ans: 'B', exp: "<code>ROW_NUMBER()</code> assigns a unique integer to every row, making each row distinct. DISTINCT cannot collapse rows that differ in the ROW_NUMBER column."
             },
 
             {
-                n: 39, s: 4, text: "Why does <code>SELECT * FROM employee WHERE ROW_NUMBER() OVER(PARTITION BY dept ORDER BY salary DESC) = 1</code> fail?",
+                n: 110, s: 4, text: "Why does <code>SELECT * FROM employee WHERE ROW_NUMBER() OVER(PARTITION BY dept ORDER BY salary DESC) = 1</code> fail?",
                 options: [{ k: 'A', t: 'ROW_NUMBER is not supported for PARTITION BY' }, { k: 'B', t: 'Window functions cannot be referenced in the WHERE clause' }, { k: 'C', t: 'PARTITION BY requires GROUP BY first' }, { k: 'D', t: 'Missing AS alias for the window function' }],
                 ans: 'B', exp: "Window functions are logically evaluated after WHERE, so they cannot be referenced in WHERE. Wrap the query in a CTE and filter in the outer SELECT."
             },
 
             {
-                n: 40, s: 4, text: "Using <code>ROW_NUMBER() OVER(ORDER BY salary DESC)</code> when two employees tie — are the assigned numbers guaranteed consistent across runs?",
+                n: 111, s: 4, text: "Using <code>ROW_NUMBER() OVER(ORDER BY salary DESC)</code> when two employees tie — are the assigned numbers guaranteed consistent across runs?",
                 options: [{ k: 'A', t: 'Yes, same salary always gets the same row number' }, { k: 'B', t: 'No, without a tie-breaker the result is non-deterministic' }, { k: 'C', t: 'Yes, alphabetical name order is used as a default tiebreaker' }, { k: 'D', t: 'No, ROW_NUMBER is always random' }],
                 ans: 'B', exp: "<code>ROW_NUMBER()</code> without a deterministic ORDER BY produces non-deterministic results for tied values. Always add a unique column (e.g., <code>employee_id</code>) as a tiebreaker."
             },
 
             {
-                n: 41, s: 4, code: `SELECT dept, AVG(salary), RANK() OVER(ORDER BY AVG(salary))
+                n: 112, s: 4, code: `SELECT dept, AVG(salary), RANK() OVER(ORDER BY AVG(salary))
 FROM employee
 GROUP BY dept;`,
                 text: "Are window functions executed before or after GROUP BY?",
@@ -2078,20 +2142,20 @@ GROUP BY dept;`,
             },
 
             {
-                n: 42, s: 4, text: "What is the default window frame when using <code>SUM(amount) OVER (ORDER BY txn_date)</code> without specifying a frame?",
+                n: 113, s: 4, text: "What is the default window frame when using <code>SUM(amount) OVER (ORDER BY txn_date)</code> without specifying a frame?",
                 options: [{ k: 'A', t: '<code>ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW</code>' }, { k: 'B', t: '<code>RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW</code>' }, { k: 'C', t: '<code>ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING</code>' }, { k: 'D', t: 'No default — frame must be specified' }],
                 ans: 'B', exp: "The default is <code>RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW</code>. This can cause unexpected results with duplicate dates: all rows with the same date value are included together. Use <code>ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW</code> for a true row-by-row running total."
             },
 
             // ── Section 5 ──
             {
-                n: 43, s: 5, text: "Which statement about CTEs (WITH clause) is TRUE?",
+                n: 65, s: 5, text: "Which statement about CTEs (WITH clause) is TRUE?",
                 options: [{ k: 'A', t: 'CTEs are always faster than subqueries' }, { k: 'B', t: 'CTEs can be recursive' }, { k: 'C', t: 'CTEs persist after the query completes' }, { k: 'D', t: 'CTEs can only be referenced once' }],
                 ans: 'B', exp: "CTEs support recursion via <code>WITH RECURSIVE</code>, making them useful for hierarchical data. They don't persist, can be referenced multiple times, and aren't always faster than subqueries."
             },
 
             {
-                n: 44, s: 5, code: `WITH RECURSIVE org_tree AS (
+                n: 66, s: 5, code: `WITH RECURSIVE org_tree AS (
   SELECT id, name, manager_id, 0 AS depth
   FROM employees WHERE manager_id IS NULL
   UNION ALL
@@ -2106,25 +2170,25 @@ SELECT * FROM org_tree;`,
             },
 
             {
-                n: 45, s: 5, text: "In a correlated subquery <code>WHERE salary > (SELECT AVG(salary) FROM employee WHERE dept=e.dept)</code>, how many times is AVG logically calculated?",
+                n: 67, s: 5, text: "In a correlated subquery <code>WHERE salary > (SELECT AVG(salary) FROM employee WHERE dept=e.dept)</code>, how many times is AVG logically calculated?",
                 options: [{ k: 'A', t: 'Once for the entire query' }, { k: 'B', t: 'Once per unique department' }, { k: 'C', t: 'Once per outer row' }, { k: 'D', t: 'Depends on number of employees' }],
                 ans: 'C', exp: "A correlated subquery logically re-executes once per outer row. In practice, the query optimizer often rewrites it into a more efficient form (e.g., a join with pre-aggregated values)."
             },
 
             {
-                n: 46, s: 5, text: "If the HR department has no rows, what does <code>WHERE salary > ALL (SELECT salary FROM employees WHERE department='HR')</code> return?",
+                n: 68, s: 5, text: "If the HR department has no rows, what does <code>WHERE salary > ALL (SELECT salary FROM employees WHERE department='HR')</code> return?",
                 options: [{ k: 'A', t: 'Returns all employees' }, { k: 'B', t: 'Returns no employees' }, { k: 'C', t: 'Error' }, { k: 'D', t: 'Returns employees with salary > NULL' }],
                 ans: 'A', exp: "<code>&gt; ALL (empty set)</code> is vacuously true for every row. This is a subtle trap — when the subquery returns no rows, the ALL condition passes for everyone. Always check for empty subquery results with <code>EXISTS</code> or a <code>COUNT</code> guard."
             },
 
             {
-                n: 47, s: 5, text: "Why does <code>SELECT e.* FROM employees e WHERE id NOT IN (SELECT emp_id FROM bonuses)</code> fail silently if <code>bonuses</code> has a NULL <code>emp_id</code>?",
+                n: 69, s: 5, text: "Why does <code>SELECT e.* FROM employees e WHERE id NOT IN (SELECT emp_id FROM bonuses)</code> fail silently if <code>bonuses</code> has a NULL <code>emp_id</code>?",
                 options: [{ k: 'A', t: 'NOT IN is always correct regardless of NULLs' }, { k: 'B', t: 'LEFT JOIN IS NULL is always correct regardless of NULLs' }, { k: 'C', t: 'NOT IN returns zero rows if the subquery contains any NULL values' }, { k: 'D', t: 'They are always equivalent' }],
                 ans: 'C', exp: "If <code>bonuses.emp_id</code> has even one NULL, NOT IN evaluates to UNKNOWN for every row (the NULL trap). Use <code>LEFT JOIN WHERE b.emp_id IS NULL</code> or <code>NOT EXISTS</code> for safe anti-join patterns."
             },
 
             {
-                n: 48, s: 5, code: `-- Option A
+                n: 70, s: 5, code: `-- Option A
 SELECT * FROM employees WHERE id NOT IN (SELECT emp_id FROM bonuses);
 
 -- Option B
@@ -2137,7 +2201,7 @@ WHERE b.emp_id IS NULL;`,
             },
 
             {
-                n: 49, s: 5, code: `SELECT MAX(salary) FROM employee WHERE salary < (SELECT MAX(salary) FROM employee);`,
+                n: 71, s: 5, code: `SELECT MAX(salary) FROM employee WHERE salary < (SELECT MAX(salary) FROM employee);`,
                 text: "If all employees have <code>salary = 100</code>, what does this 'second highest salary' query return?",
                 options: [{ k: 'A', t: '<code>100</code>' }, { k: 'B', t: '<code>0</code>' }, { k: 'C', t: '<code>NULL</code>' }, { k: 'D', t: 'Error' }],
                 ans: 'C', exp: "When all values are identical, there is no second distinct salary, so the subquery finds no rows below the maximum, and MAX of an empty set returns NULL. Always handle this edge case."
@@ -2145,87 +2209,87 @@ WHERE b.emp_id IS NULL;`,
 
             // ── Section 6 ──
             {
-                n: 50, s: 6, text: "Which index type is most efficient for range queries on a column?",
+                n: 85, s: 6, text: "Which index type is most efficient for range queries on a column?",
                 options: [{ k: 'A', t: 'Hash index' }, { k: 'B', t: 'B-tree index' }, { k: 'C', t: 'Bitmap index' }, { k: 'D', t: 'Full-text index' }],
                 ans: 'B', exp: "B-tree indexes store data in sorted order, making them ideal for range queries (BETWEEN, &gt;, &lt;). Hash indexes only support equality lookups."
             },
 
             {
-                n: 51, s: 6, text: "Which query can use a composite index on <code>(last_name, first_name)</code>?",
+                n: 86, s: 6, text: "Which query can use a composite index on <code>(last_name, first_name)</code>?",
                 options: [{ k: 'A', t: "<code>WHERE first_name = 'Alice'</code> only" }, { k: 'B', t: "<code>WHERE last_name = 'Smith'</code> only" }, { k: 'C', t: "<code>WHERE first_name = 'Alice' AND last_name = 'Smith'</code> only" }, { k: 'D', t: "Both <code>WHERE last_name = 'Smith'</code> and <code>WHERE first_name='Alice' AND last_name='Smith'</code>" }],
                 ans: 'D', exp: "Composite indexes support queries using the leading column(s). <code>last_name</code> (leftmost) alone can use the index. Both columns together can too. <code>first_name</code> alone (non-leading) cannot efficiently use this index."
             },
 
             {
-                n: 52, s: 6, text: "What is the difference between an Index Seek and an Index Scan?",
+                n: 87, s: 6, text: "What is the difference between an Index Seek and an Index Scan?",
                 options: [{ k: 'A', t: 'They are identical operations' }, { k: 'B', t: 'Index Seek jumps directly to matching rows; Index Scan reads the entire index' }, { k: 'C', t: 'Index Scan is always faster than Index Seek' }, { k: 'D', t: "Index Seek is only used for <code>LIKE '%pattern%'</code>" }],
                 ans: 'B', exp: "Index Seek is precise and fast for selective queries. Index Scan traverses the index linearly — triggered by low-selectivity or non-SARGable predicates (e.g., <code>WHERE YEAR(created_at)=2024</code> prevents a seek on <code>created_at</code>)."
             },
 
             // ── Section 7 ──
             {
-                n: 53, s: 7, text: "Which isolation level prevents dirty reads but allows non-repeatable reads?",
+                n: 95, s: 7, text: "Which isolation level prevents dirty reads but allows non-repeatable reads?",
                 options: [{ k: 'A', t: 'READ UNCOMMITTED' }, { k: 'B', t: 'READ COMMITTED' }, { k: 'C', t: 'REPEATABLE READ' }, { k: 'D', t: 'SERIALIZABLE' }],
                 ans: 'B', exp: "READ COMMITTED prevents reading uncommitted data (dirty reads) but allows another transaction to modify a row between reads (non-repeatable reads)."
             },
 
             {
-                n: 54, s: 7, text: "Which isolation level prevents dirty and non-repeatable reads but still allows phantom reads?",
+                n: 96, s: 7, text: "Which isolation level prevents dirty and non-repeatable reads but still allows phantom reads?",
                 options: [{ k: 'A', t: 'READ UNCOMMITTED' }, { k: 'B', t: 'READ COMMITTED' }, { k: 'C', t: 'REPEATABLE READ' }, { k: 'D', t: 'SERIALIZABLE' }],
                 ans: 'C', exp: "At REPEATABLE READ, re-reading the same rows returns the same data. However, a concurrent INSERT can add new rows matching your range query — those new \"phantom\" rows appear in subsequent range queries. Only SERIALIZABLE prevents phantoms."
             },
 
             {
-                n: 55, s: 7, text: "What is a database deadlock?",
+                n: 97, s: 7, text: "What is a database deadlock?",
                 options: [{ k: 'A', t: 'A query that never terminates due to missing indexes' }, { k: 'B', t: 'Two transactions each waiting for the other to release a lock' }, { k: 'C', t: 'A table with too many indexes slowing down writes' }, { k: 'D', t: 'A SELECT blocking a DELETE on the same table' }],
                 ans: 'B', exp: "A deadlock is a cycle: Transaction A holds Lock 1 and waits for Lock 2, while Transaction B holds Lock 2 and waits for Lock 1. The database detects the cycle and kills one transaction (the \"deadlock victim\")."
             },
 
             {
-                n: 56, s: 7, text: "Which statement about <code>TRUNCATE TABLE</code> is TRUE?",
+                n: 98, s: 7, text: "Which statement about <code>TRUNCATE TABLE</code> is TRUE?",
                 options: [{ k: 'A', t: 'It is a DML statement and can be easily rolled back' }, { k: 'B', t: 'It fires row-level triggers' }, { k: 'C', t: 'It is a DDL statement with minimal logging' }, { k: 'D', t: 'It supports a WHERE clause' }],
                 ans: 'C', exp: "TRUNCATE is DDL, not DML. It uses minimal logging (faster than DELETE), typically does not fire row-level triggers, and does not support WHERE clauses."
             },
 
             // ── Section 8 ──
             {
-                n: 57, s: 8, text: "What is the correct syntax order of SQL clauses in a SELECT statement?",
+                n: 75, s: 8, text: "What is the correct syntax order of SQL clauses in a SELECT statement?",
                 options: [{ k: 'A', t: 'SELECT → FROM → WHERE → GROUP BY → HAVING → ORDER BY' }, { k: 'B', t: 'FROM → SELECT → WHERE → GROUP BY → HAVING → ORDER BY' }, { k: 'C', t: 'SELECT → WHERE → FROM → GROUP BY → ORDER BY → HAVING' }, { k: 'D', t: 'FROM → WHERE → SELECT → HAVING → GROUP BY → ORDER BY' }],
                 ans: 'A', exp: "The standard syntax order is: <code>SELECT → FROM → WHERE → GROUP BY → HAVING → ORDER BY</code>. The logical execution order differs (FROM first), but this is the order you write the clauses."
             },
 
             {
-                n: 58, s: 8, text: "What is the logical execution order of SQL clauses?",
+                n: 76, s: 8, text: "What is the logical execution order of SQL clauses?",
                 options: [{ k: 'A', t: 'SELECT → FROM → WHERE → GROUP BY → HAVING → ORDER BY → LIMIT' }, { k: 'B', t: 'FROM → WHERE → GROUP BY → HAVING → SELECT → ORDER BY → LIMIT' }, { k: 'C', t: 'FROM → SELECT → WHERE → GROUP BY → HAVING → ORDER BY → LIMIT' }, { k: 'D', t: 'WHERE → FROM → GROUP BY → SELECT → HAVING → ORDER BY → LIMIT' }],
                 ans: 'B', exp: "Logical processing order: <code>FROM → WHERE → GROUP BY → HAVING → SELECT → ORDER BY → LIMIT/OFFSET</code>. This is why you cannot use a SELECT alias in a WHERE clause — the alias doesn't exist yet at that processing stage."
             },
 
             {
-                n: 59, s: 8, text: "What does <code>SELECT 1 UNION SELECT 1</code> return?",
+                n: 77, s: 8, text: "What does <code>SELECT 1 UNION SELECT 1</code> return?",
                 options: [{ k: 'A', t: 'Two rows with value 1' }, { k: 'B', t: 'One row with value 1' }, { k: 'C', t: 'An error' }, { k: 'D', t: 'NULL' }],
                 ans: 'B', exp: "UNION removes duplicates (requiring a sort/hash operation). Use UNION ALL to keep all rows including duplicates, which is also more performant."
             },
 
             {
-                n: 60, s: 8, text: "What does <code>SELECT 1 UNION SELECT '1'</code> return in most databases?",
+                n: 78, s: 8, text: "What does <code>SELECT 1 UNION SELECT '1'</code> return in most databases?",
                 options: [{ k: 'A', t: 'Error — type mismatch' }, { k: 'B', t: "Two rows: integer 1 and string '1'" }, { k: 'C', t: "One row: <code>1</code> (implicit cast collapses duplicates)" }, { k: 'D', t: 'Depends entirely on the database engine' }],
                 ans: 'C', exp: "Most databases implicitly cast '1' to integer 1, and since UNION removes duplicates, only one row is returned. Behavior can vary by engine and collation settings."
             },
 
             {
-                n: 61, s: 8, text: "What does <code>SELECT 3 UNION SELECT 1 UNION SELECT 2</code> return — in what order?",
+                n: 79, s: 8, text: "What does <code>SELECT 3 UNION SELECT 1 UNION SELECT 2</code> return — in what order?",
                 options: [{ k: 'A', t: '1, 2, 3 (sorted ascending)' }, { k: 'B', t: '3, 1, 2 (insertion order)' }, { k: 'C', t: 'Random / not guaranteed' }, { k: 'D', t: 'Error' }],
                 ans: 'C', exp: "Without an explicit ORDER BY, the order of UNION results is not guaranteed. Do not rely on insertion order — always add <code>ORDER BY</code> when order matters."
             },
 
             {
-                n: 62, s: 8, text: "What is the difference between <code>DELETE FROM employee</code> and <code>TRUNCATE TABLE employee</code>?",
+                n: 80, s: 8, text: "What is the difference between <code>DELETE FROM employee</code> and <code>TRUNCATE TABLE employee</code>?",
                 options: [{ k: 'A', t: 'They are identical' }, { k: 'B', t: 'DELETE is DDL; TRUNCATE is DML' }, { k: 'C', t: 'DELETE is DML (row-by-row, full logging, fires triggers, supports WHERE); TRUNCATE is DDL (minimal logging, usually no triggers, no WHERE)' }, { k: 'D', t: 'TRUNCATE supports WHERE; DELETE does not' }],
                 ans: 'C', exp: "DELETE is a DML operation: row-by-row, fully logged, fires row-level triggers, supports WHERE. TRUNCATE is DDL: minimal logging, typically doesn't fire row-level triggers, faster, no WHERE support."
             },
 
             {
-                n: 63, s: 8, text: "How do you safely delete duplicates from a table keeping one copy per value?",
+                n: 81, s: 8, text: "How do you safely delete duplicates from a table keeping one copy per value?",
                 options: [{ k: 'A', t: '<code>DELETE FROM t WHERE val IN (SELECT val FROM t GROUP BY val HAVING COUNT(*)>1)</code>' }, { k: 'B', t: 'Use a CTE with ROW_NUMBER() and delete where <code>rn > 1</code>' }, { k: 'C', t: '<code>TRUNCATE TABLE t</code> and re-insert' }, { k: 'D', t: '<code>DELETE DISTINCT FROM t</code>' }],
                 ans: 'B',
                 exp: `Use a CTE with ROW_NUMBER() to assign row numbers per duplicate group, then delete rows where rn &gt; 1.`,
@@ -2237,86 +2301,86 @@ DELETE FROM cte WHERE rn > 1;` },
 
             // ── Section 9 ──
             {
-                n: 64, s: 9, text: "What does <code>LAG(salary, 1, 0) OVER (ORDER BY hire_date)</code> return for the very first row?",
+                n: 125, s: 9, text: "What does <code>LAG(salary, 1, 0) OVER (ORDER BY hire_date)</code> return for the very first row?",
                 options: [{ k: 'A', t: '<code>NULL</code>' }, { k: 'B', t: '<code>0</code> — the supplied default value' }, { k: 'C', t: 'The salary of the second row' }, { k: 'D', t: 'Error — LAG requires at least two rows' }],
                 ans: 'B', exp: "The third argument to <code>LAG()</code> (and <code>LEAD()</code>) is a default returned when no prior (or next) row exists. Without it the function returns NULL. Supplying <code>0</code> avoids a NULL on the boundary row."
             },
 
             {
-                n: 65, s: 9, text: "What value does <code>LAST_VALUE(salary) OVER (PARTITION BY dept ORDER BY salary)</code> return for each row — and why is it surprising?",
+                n: 126, s: 9, text: "What value does <code>LAST_VALUE(salary) OVER (PARTITION BY dept ORDER BY salary)</code> return for each row — and why is it surprising?",
                 options: [{ k: 'A', t: 'The maximum salary in the department — as expected' }, { k: 'B', t: 'The current row\'s own salary — because the default frame ends at CURRENT ROW' }, { k: 'C', t: 'NULL — LAST_VALUE requires a frame clause' }, { k: 'D', t: 'Error — LAST_VALUE cannot be combined with ORDER BY' }],
                 ans: 'B', exp: "When you add <code>ORDER BY</code> to a window function, the default frame is <code>RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW</code>. So <code>LAST_VALUE</code> sees only rows up to and including the current row — returning the current row's value, not the partition maximum. Fix: <code>ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING</code>."
             },
 
             {
-                n: 66, s: 9, text: "A table has 10 rows. <code>NTILE(3) OVER (ORDER BY id)</code> produces which bucket sizes?",
+                n: 127, s: 9, text: "A table has 10 rows. <code>NTILE(3) OVER (ORDER BY id)</code> produces which bucket sizes?",
                 options: [{ k: 'A', t: '3, 3, 4 — leftover goes to the last bucket' }, { k: 'B', t: '4, 3, 3 — leftover rows go to the earliest buckets' }, { k: 'C', t: '3, 3, 3 — 10th row is discarded' }, { k: 'D', t: 'Error — 10 is not divisible by 3' }],
                 ans: 'B', exp: "<code>NTILE(n)</code> distributes remainder rows to the first buckets. With 10 rows and 3 buckets: bucket 1 gets 4 rows (10 mod 3 = 1 extra), buckets 2 and 3 get 3 each. Use <code>NTILE</code> for approximate percentile grouping."
             },
 
             {
-                n: 67, s: 9, text: "Which <code>GROUP BY</code> extension produces <em>all possible</em> subtotal combinations (the power set) for two grouping columns?",
+                n: 128, s: 9, text: "Which <code>GROUP BY</code> extension produces <em>all possible</em> subtotal combinations (the power set) for two grouping columns?",
                 options: [{ k: 'A', t: '<code>GROUP BY ROLLUP(dept, year)</code>' }, { k: 'B', t: '<code>GROUP BY CUBE(dept, year)</code>' }, { k: 'C', t: '<code>GROUP BY GROUPING SETS((dept), (year))</code>' }, { k: 'D', t: '<code>GROUP BY dept, year WITH TOTALS</code>' }],
                 ans: 'B', exp: "<code>CUBE(dept, year)</code> generates 2² = 4 groupings: (dept, year), (dept), (year), and () — the grand total. <code>ROLLUP</code> gives a hierarchy: (dept, year), (dept), (). <code>GROUPING SETS</code> lets you specify exactly which combinations you want."
             },
 
             {
-                n: 68, s: 9, text: "What makes a query eligible for an <em>index-only scan</em> (covering index)?",
+                n: 129, s: 9, text: "What makes a query eligible for an <em>index-only scan</em> (covering index)?",
                 options: [{ k: 'A', t: 'The table has fewer than 10,000 rows' }, { k: 'B', t: 'All columns referenced by the query (SELECT, WHERE, ORDER BY) are contained in the index' }, { k: 'C', t: 'The query uses only equality predicates in the WHERE clause' }, { k: 'D', t: 'The index is defined as UNIQUE' }],
                 ans: 'B', exp: "An index-only scan means the engine never touches the table heap — it satisfies the entire query from the index alone. Include all projected and filtered columns in the index (e.g., <code>CREATE INDEX ON orders(customer_id, status, amount)</code> covers <code>SELECT status, amount WHERE customer_id = ?</code>)."
             },
 
             {
-                n: 69, s: 9, text: "What does <code>EXPLAIN ANALYZE</code> provide that <code>EXPLAIN</code> alone does not?",
+                n: 130, s: 9, text: "What does <code>EXPLAIN ANALYZE</code> provide that <code>EXPLAIN</code> alone does not?",
                 options: [{ k: 'A', t: 'Estimated row counts and cost' }, { k: 'B', t: 'Actual runtime stats: real row counts, loops, and wall-clock time — because EXPLAIN ANALYZE actually executes the query' }, { k: 'C', t: 'Index recommendations' }, { k: 'D', t: 'Memory and disk spill estimates' }],
                 ans: 'B', exp: "<code>EXPLAIN</code> shows the query plan with <em>estimated</em> costs. <code>EXPLAIN ANALYZE</code> runs the query for real and reports actual rows vs. estimated rows, actual time per node, and loop counts — invaluable for diagnosing bad cardinality estimates. Wrap in a transaction and <code>ROLLBACK</code> to avoid side effects on write queries."
             },
 
             {
-                n: 70, s: 9, text: "<code>CREATE INDEX idx_pending ON orders(created_at) WHERE status = 'pending'</code> — when will the optimizer use this index?",
+                n: 131, s: 9, text: "<code>CREATE INDEX idx_pending ON orders(created_at) WHERE status = 'pending'</code> — when will the optimizer use this index?",
                 options: [{ k: 'A', t: 'For any query on the orders table' }, { k: 'B', t: "Only for queries that include <code>WHERE status = 'pending'</code> in their predicate" }, { k: 'C', t: 'Only for full table scans' }, { k: 'D', t: 'Partial indexes are not valid standard SQL' }],
                 ans: 'B', exp: "A <em>partial index</em> is built only on rows matching its <code>WHERE</code> clause. It is much smaller and faster to scan than a full-column index, but the query must include a compatible predicate for the optimizer to consider it. Great for hot subsets (open orders, active users)."
             },
 
             {
-                n: 71, s: 9, text: "Why does <code>WHERE YEAR(created_at) = 2024</code> prevent an index seek on an index over <code>created_at</code>?",
+                n: 132, s: 9, text: "Why does <code>WHERE YEAR(created_at) = 2024</code> prevent an index seek on an index over <code>created_at</code>?",
                 options: [{ k: 'A', t: '<code>YEAR()</code> is not a standard SQL function' }, { k: 'B', t: 'Wrapping the column in a function makes the predicate non-SARGable — the optimizer cannot map the result back to a contiguous range in the index' }, { k: 'C', t: 'Date columns cannot be indexed' }, { k: 'D', t: 'The optimizer always prefers a full scan for year-level filters' }],
                 ans: 'B', exp: "SARGable (Search ARGument ABLE) predicates let the engine walk the index directly. Functions applied to the column destroy this property. Rewrite as a range: <code>WHERE created_at &gt;= '2024-01-01' AND created_at &lt; '2025-01-01'</code>. Same issue applies to <code>WHERE LOWER(email) = 'x'</code>, <code>WHERE id + 0 = 5</code>, etc."
             },
 
             {
-                n: 72, s: 9, text: "What is the key difference between a VIEW and a MATERIALIZED VIEW?",
+                n: 133, s: 9, text: "What is the key difference between a VIEW and a MATERIALIZED VIEW?",
                 options: [{ k: 'A', t: 'Views store pre-computed results on disk; materialized views recompute on every query' }, { k: 'B', t: 'Views recompute on every query from base tables; materialized views store pre-computed results on disk and can be indexed' }, { k: 'C', t: 'They are functionally identical — only the syntax differs' }, { k: 'D', t: 'Materialized views cannot be queried with SELECT' }],
                 ans: 'B', exp: "A regular VIEW is a stored query — it re-runs against live base tables every time it is referenced. A MATERIALIZED VIEW stores the result set physically; queries read cached data. You must <code>REFRESH MATERIALIZED VIEW</code> to get fresh data. Materialized views can be indexed, making complex aggregation queries much faster."
             },
 
             {
-                n: 73, s: 9, text: "A <code>gender</code> column contains only <code>'M'</code> and <code>'F'</code>. You create an index on it and query <code>WHERE gender = 'F'</code>. Why might the optimizer skip the index and do a full table scan?",
+                n: 134, s: 9, text: "A <code>gender</code> column contains only <code>'M'</code> and <code>'F'</code>. You create an index on it and query <code>WHERE gender = 'F'</code>. Why might the optimizer skip the index and do a full table scan?",
                 options: [{ k: 'A', t: 'VARCHAR columns cannot be indexed' }, { k: 'B', t: 'Low cardinality means ~50% of rows match — a full scan avoids the random I/O overhead of index lookups for half the table' }, { k: 'C', t: 'Equality predicates never trigger index usage' }, { k: 'D', t: 'Indexes with fewer than 10 distinct values are automatically disabled' }],
                 ans: 'B', exp: "Index selectivity matters. When a predicate matches a large fraction of rows, the cost of following index pointers (random I/O per row) exceeds the cost of a sequential scan. Bitmap indexes or partial indexes work better for low-cardinality columns. Always check <code>EXPLAIN</code> output — the optimizer may make the right call even without an index hint."
             },
 
             // ── Section 10 ──
             {
-                n: 74, s: 10, text: "What does <code>SELECT 100 / NULLIF(denominator, 0) FROM t</code> return when <code>denominator = 0</code>?",
+                n: 115, s: 10, text: "What does <code>SELECT 100 / NULLIF(denominator, 0) FROM t</code> return when <code>denominator = 0</code>?",
                 options: [{ k: 'A', t: 'Division-by-zero error' }, { k: 'B', t: '<code>NULL</code> — NULLIF converts the 0 to NULL before division' }, { k: 'C', t: '<code>0</code>' }, { k: 'D', t: '<code>Infinity</code>' }],
                 ans: 'B', exp: "<code>NULLIF(a, b)</code> returns NULL when <code>a = b</code>, otherwise returns <code>a</code>. Composing it with division is the idiomatic SQL pattern to avoid division-by-zero without a CASE expression: <code>NULLIF(col, 0)</code> silently produces NULL instead of an error."
             },
 
             {
-                n: 75, s: 10, text: "What does <code>SELECT id FROM A INTERSECT SELECT id FROM B</code> return?",
+                n: 116, s: 10, text: "What does <code>SELECT id FROM A INTERSECT SELECT id FROM B</code> return?",
                 options: [{ k: 'A', t: 'All ids from A and B combined (like UNION ALL)' }, { k: 'B', t: 'Ids present in A but not in B' }, { k: 'C', t: 'Ids that appear in both A and B' }, { k: 'D', t: 'The Cartesian product of ids' }],
                 ans: 'C', exp: "<code>INTERSECT</code> returns the set of rows that appear in <em>both</em> result sets (with duplicates removed, like UNION). <code>EXCEPT</code> (or <code>MINUS</code> in Oracle) returns rows in the first set that are absent from the second. Neither is the same as an INNER JOIN — INTERSECT/EXCEPT compare whole rows."
             },
 
             {
-                n: 76, s: 10, text: "What does <code>SELECT id FROM A EXCEPT SELECT id FROM B</code> return?",
+                n: 117, s: 10, text: "What does <code>SELECT id FROM A EXCEPT SELECT id FROM B</code> return?",
                 options: [{ k: 'A', t: 'Ids present in both A and B' }, { k: 'B', t: 'Ids in A that are not present in B' }, { k: 'C', t: 'Ids in B that are not present in A' }, { k: 'D', t: 'Ids in either A or B but not both (symmetric difference)' }],
                 ans: 'B', exp: "<code>EXCEPT</code> (called <code>MINUS</code> in Oracle) is a set subtraction: it returns rows from the left query that have no matching row in the right query, with duplicates removed. It is the set-operation equivalent of an anti-join. Order matters — <code>A EXCEPT B ≠ B EXCEPT A</code>."
             },
 
             {
-                n: 77, s: 10, code: `SELECT u.id, recent.last_order_date
+                n: 118, s: 10, code: `SELECT u.id, recent.last_order_date
 FROM users u
 CROSS JOIN LATERAL (
   SELECT MAX(created_at) AS last_order_date
@@ -2329,31 +2393,31 @@ CROSS JOIN LATERAL (
             },
 
             {
-                n: 78, s: 10, text: "<code>WHERE a IS NOT DISTINCT FROM b</code> differs from <code>WHERE a = b</code> in what key way?",
+                n: 119, s: 10, text: "<code>WHERE a IS NOT DISTINCT FROM b</code> differs from <code>WHERE a = b</code> in what key way?",
                 options: [{ k: 'A', t: 'They are identical in all databases' }, { k: 'B', t: '<code>IS NOT DISTINCT FROM</code> treats NULL = NULL as TRUE; <code>=</code> returns UNKNOWN when either side is NULL' }, { k: 'C', t: '<code>IS NOT DISTINCT FROM</code> is case-insensitive for strings' }, { k: 'D', t: '<code>=</code> is faster because it avoids NULL checks' }],
                 ans: 'B', exp: "Standard <code>=</code> returns UNKNOWN (not TRUE) when either operand is NULL, so rows with NULLs on both sides are silently excluded. <code>IS NOT DISTINCT FROM</code> is NULL-safe: it returns TRUE when both sides are NULL and FALSE when only one is NULL. The inverse is <code>IS DISTINCT FROM</code>. Useful for comparing nullable join keys or detecting unchanged values in UPSERT logic."
             },
 
             {
-                n: 79, s: 10, text: "Does <code>WHERE score BETWEEN 70 AND 90</code> include scores of exactly 70 and 90?",
+                n: 120, s: 10, text: "Does <code>WHERE score BETWEEN 70 AND 90</code> include scores of exactly 70 and 90?",
                 options: [{ k: 'A', t: 'No — BETWEEN is exclusive on both ends (70 &lt; score &lt; 90)' }, { k: 'B', t: 'Yes — BETWEEN is inclusive: 70 ≤ score ≤ 90' }, { k: 'C', t: 'Only the lower bound is inclusive (70 ≤ score &lt; 90)' }, { k: 'D', t: 'Depends on the column\'s data type' }],
                 ans: 'B', exp: "SQL <code>BETWEEN a AND b</code> is always inclusive on both ends — equivalent to <code>score &gt;= 70 AND score &lt;= 90</code>. This is a frequent off-by-one trap, especially with dates: <code>BETWEEN '2024-01-01' AND '2024-12-31'</code> includes all of Dec 31 only if using a DATE column; with TIMESTAMP, Dec 31 23:59:59 is included but Jan 1 00:00:00 of the next year is not."
             },
 
             {
-                n: 80, s: 10, text: "According to the SQL standard, which read anomaly can still occur at the REPEATABLE READ isolation level?",
+                n: 121, s: 10, text: "According to the SQL standard, which read anomaly can still occur at the REPEATABLE READ isolation level?",
                 options: [{ k: 'A', t: 'Dirty read — reading uncommitted changes from another transaction' }, { k: 'B', t: 'Non-repeatable read — the same row returning different values within one transaction' }, { k: 'C', t: 'Phantom read — a range re-query returning new rows inserted by another transaction' }, { k: 'D', t: 'All anomalies are prevented at REPEATABLE READ' }],
                 ans: 'C', exp: "The SQL standard defines three anomalies: dirty reads (prevented at READ COMMITTED+), non-repeatable reads (prevented at REPEATABLE READ+), and phantom reads (only prevented at SERIALIZABLE). At REPEATABLE READ you can re-read existing rows safely, but a concurrent INSERT can inject new rows into your range — those \"phantom\" rows appear on a second scan. Note: PostgreSQL's REPEATABLE READ implementation (MVCC) happens to prevent phantoms too, but this is a stronger-than-spec guarantee."
             },
 
             {
-                n: 81, s: 10, text: "An application fetches 100 users with one query, then runs one query per user to load their orders. What anti-pattern is this?",
+                n: 122, s: 10, text: "An application fetches 100 users with one query, then runs one query per user to load their orders. What anti-pattern is this?",
                 options: [{ k: 'A', t: 'Cartesian explosion — multiple one-to-many joins multiplying rows' }, { k: 'B', t: 'The N+1 query problem — 1 query for the parent set + N queries for related records' }, { k: 'C', t: 'Over-fetching — selecting more columns than needed' }, { k: 'D', t: 'Correlated subquery anti-pattern' }],
                 ans: 'B', exp: "The N+1 problem generates 1 + N round trips to the database instead of 1. Fix options: (1) JOIN the parent and child tables in a single query; (2) fetch all child records in one <code>WHERE user_id IN (...)</code> query; (3) use the ORM's eager-loading feature (<code>includes</code>, <code>joinedload</code>). At scale, N+1 is one of the most common causes of database performance degradation."
             },
 
             {
-                n: 82, s: 10, code: `BEGIN;
+                n: 123, s: 10, code: `BEGIN;
   UPDATE accounts SET balance = balance - 100 WHERE id = 1;
   SAVEPOINT after_debit;
   UPDATE accounts SET balance = balance + 100 WHERE id = 99; -- wrong account
@@ -2366,7 +2430,7 @@ COMMIT;`,
             },
 
             {
-                n: 83, s: 10, text: "You want to turn rows into columns — e.g., show each month as a separate column in a report. Which SQL technique achieves this?",
+                n: 124, s: 10, text: "You want to turn rows into columns — e.g., show each month as a separate column in a report. Which SQL technique achieves this?",
                 options: [{ k: 'A', t: '<code>TRANSPOSE()</code> window function' }, { k: 'B', t: '<code>ROTATE ... INTO COLUMNS</code> clause' }, { k: 'C', t: '<code>PIVOT</code> operator (SQL Server/Oracle) or conditional aggregation with <code>CASE WHEN</code> in any database' }, { k: 'D', t: '<code>UNNEST()</code> with a lateral join' }],
                 ans: 'C',
                 exp: "Most databases support conditional aggregation as a portable PIVOT: <code>SUM(CASE WHEN month=1 THEN amount END) AS jan</code>. SQL Server and Oracle also have a native <code>PIVOT</code> operator. The inverse operation — turning columns into rows — is <code>UNPIVOT</code> or <code>CROSS JOIN LATERAL</code> with a values list.",
@@ -2381,33 +2445,33 @@ GROUP BY year;` },
 
             // ── Section 3 extra ──
             {
-                n: 84, s: 3, text: "You do <code>SELECT * FROM A FULL OUTER JOIN B ON A.id = B.id</code>. What rows appear in the result that would NOT appear in an INNER JOIN?",
+                n: 64, s: 3, text: "You do <code>SELECT * FROM A FULL OUTER JOIN B ON A.id = B.id</code>. What rows appear in the result that would NOT appear in an INNER JOIN?",
                 options: [{ k: 'A', t: 'Rows from A with no match in B, and rows from B with no match in A — all NULL-padded' }, { k: 'B', t: 'Only unmatched rows from the left table' }, { k: 'C', t: 'Only unmatched rows from the right table' }, { k: 'D', t: 'Duplicate matched rows' }],
                 ans: 'A', exp: "A FULL OUTER JOIN is the union of LEFT and RIGHT outer joins. Every row from both sides appears at least once; where no match exists the missing side's columns are NULL. It's the only join type that can produce NULLs on BOTH the left and right sides."
             },
 
             // ── Section 4 extra ──
             {
-                n: 85, s: 4, text: "What does <code>LEAD(salary, 1, -1) OVER (ORDER BY hire_date)</code> return for the LAST row in the partition?",
+                n: 114, s: 4, text: "What does <code>LEAD(salary, 1, -1) OVER (ORDER BY hire_date)</code> return for the LAST row in the partition?",
                 options: [{ k: 'A', t: 'NULL' }, { k: 'B', t: 'The same row\'s salary' }, { k: 'C', t: '-1 (the default value)' }, { k: 'D', t: 'An error' }],
                 ans: 'C', exp: "<code>LEAD(col, offset, default)</code> looks ahead by <em>offset</em> rows. For the last row there is no next row, so the function returns the supplied default (<code>-1</code> here) instead of NULL. The same applies to <code>LAG</code> on the first row."
             },
 
             // ── Section 5 extras ──
             {
-                n: 86, s: 5, text: "A non-recursive CTE is defined as <code>WITH cte AS (SELECT ...)</code> and referenced twice in the outer query. How many times is the CTE's SELECT executed in most databases?",
+                n: 72, s: 5, text: "A non-recursive CTE is defined as <code>WITH cte AS (SELECT ...)</code> and referenced twice in the outer query. How many times is the CTE's SELECT executed in most databases?",
                 options: [{ k: 'A', t: 'Once — the result is cached and reused' }, { k: 'B', t: 'Twice — each reference re-executes the subquery' }, { k: 'C', t: 'Depends on the database: many optimizers may inline and execute it per reference' }, { k: 'D', t: 'Zero times — it is lazy-evaluated only if the outer query produces rows' }],
                 ans: 'C', exp: "The SQL standard does not mandate CTE materialization. Many optimizers (PostgreSQL pre-12, MySQL, SQL Server) inline the CTE and may execute it once per reference. PostgreSQL 12+ has a cost-based decision. Only <code>WITH ... AS MATERIALIZED</code> (pg 12+) guarantees a single execution. Never assume a CTE is a performance barrier or a one-time cache without checking your database's behavior."
             },
 
             {
-                n: 87, s: 5, text: "What is the key difference between <code>EXISTS</code> and <code>IN</code> when the subquery can return NULLs?",
+                n: 73, s: 5, text: "What is the key difference between <code>EXISTS</code> and <code>IN</code> when the subquery can return NULLs?",
                 options: [{ k: 'A', t: 'No difference — they are always interchangeable' }, { k: 'B', t: '<code>EXISTS</code> only checks whether at least one row is returned (NULLs don\'t break it); <code>IN (subquery)</code> with a NULL value in the list causes the outer <code>NOT IN</code> to return no rows' }, { k: 'C', t: '<code>IN</code> is faster because it materializes the subquery' }, { k: 'D', t: '<code>EXISTS</code> requires a correlated subquery; <code>IN</code> does not' }],
                 ans: 'B', exp: "<code>NOT IN</code> uses three-valued logic: if the subquery returns even one NULL, the entire NOT IN predicate evaluates to UNKNOWN for every outer row, silently returning 0 rows. <code>NOT EXISTS</code> checks row existence and is immune to NULLs. Always prefer <code>NOT EXISTS</code> or <code>LEFT JOIN / IS NULL</code> over <code>NOT IN</code> when NULLs are possible."
             },
 
             {
-                n: 88, s: 5, code: `WITH RECURSIVE countdown(n) AS (
+                n: 74, s: 5, code: `WITH RECURSIVE countdown(n) AS (
   SELECT 5
   UNION ALL
   SELECT n - 1 FROM countdown WHERE n > 1
@@ -2420,118 +2484,118 @@ SELECT n FROM countdown;`,
 
             // ── Section 6 extras ──
             {
-                n: 89, s: 6, text: "What is a composite index, and when does the 'leftmost prefix' rule apply?",
+                n: 88, s: 6, text: "What is a composite index, and when does the 'leftmost prefix' rule apply?",
                 options: [{ k: 'A', t: 'An index on multiple columns; the optimizer can use it only when predicates include the leftmost column(s) of the index in order' }, { k: 'B', t: 'An index that stores multiple copies of each row' }, { k: 'C', t: 'An index used only for JOINs, not for WHERE clauses' }, { k: 'D', t: 'A full-text index that covers every column' }],
                 ans: 'A', exp: "A composite index on <code>(a, b, c)</code> supports queries filtering on <code>a</code>, <code>a, b</code>, or <code>a, b, c</code>. A query filtering only on <code>b</code> or <code>c</code> cannot use this index efficiently. This is the leftmost prefix rule — always put the most selective, most frequently queried column first."
             },
 
             {
-                n: 90, s: 6, text: "What does it mean when <code>EXPLAIN</code> shows 'Index Scan' vs 'Index Only Scan' in PostgreSQL?",
+                n: 89, s: 6, text: "What does it mean when <code>EXPLAIN</code> shows 'Index Scan' vs 'Index Only Scan' in PostgreSQL?",
                 options: [{ k: 'A', t: 'Index Scan touches both the index and the table heap; Index Only Scan reads only the index (no heap access needed)' }, { k: 'B', t: 'They are synonyms — PostgreSQL uses both terms interchangeably' }, { k: 'C', t: 'Index Only Scan is slower because it must verify visibility from the heap' }, { k: 'D', t: 'Index Scan means the query uses a hash index; Index Only Scan uses a B-tree' }],
                 ans: 'A', exp: "In an Index Scan the engine traverses the B-tree then fetches each matching row from the table heap (two lookups). An Index Only Scan returns all needed data directly from the index, avoiding heap access entirely — possible only when all projected and filtered columns are in the index. PostgreSQL may still check the visibility map for recent rows, but heap I/O is avoided for most pages."
             },
 
             {
-                n: 91, s: 6, text: "You have <code>CREATE INDEX idx ON orders(status, created_at)</code>. Which query will use this index most efficiently?",
+                n: 90, s: 6, text: "You have <code>CREATE INDEX idx ON orders(status, created_at)</code>. Which query will use this index most efficiently?",
                 options: [{ k: 'A', t: "<code>WHERE created_at > '2024-01-01'</code>" }, { k: 'B', t: "<code>WHERE status = 'pending' AND created_at > '2024-01-01'</code>" }, { k: 'C', t: "<code>WHERE created_at > '2024-01-01' AND status = 'pending'</code> written in reverse" }, { k: 'D', t: 'Both B and C — column order in the WHERE clause does not matter; only index column order matters' }],
                 ans: 'D', exp: "The optimizer reorders predicates; what matters is the index definition, not the query's WHERE order. Both B and C hit the leftmost prefix (<code>status</code>) so the optimizer can seek to <code>status = 'pending'</code> first, then scan the <code>created_at</code> sub-range. Option A skips the leftmost column, so the optimizer must scan the entire index or do a full table scan."
             },
 
             {
-                n: 92, s: 6, text: "What is a 'clustered index' (or 'index-organized table' in Oracle)?",
+                n: 91, s: 6, text: "What is a 'clustered index' (or 'index-organized table' in Oracle)?",
                 options: [{ k: 'A', t: 'An index that physically orders the table rows by the index key — there can be only one per table' }, { k: 'B', t: 'An index shared across multiple tables' }, { k: 'C', t: 'An index that stores compressed row data' }, { k: 'D', t: 'Any index created with the UNIQUE constraint' }],
                 ans: 'A', exp: "A clustered index determines the physical storage order of rows. Because rows can only be in one order, a table can have at most one clustered index (SQL Server/MySQL InnoDB primary key is clustered by default). Range queries on the cluster key are very fast since related rows are physically adjacent. Secondary indexes store the cluster key as their row pointer, adding one extra lookup."
             },
 
             {
-                n: 93, s: 6, text: "You notice a query is doing a 'Full Table Scan' despite an index existing on the filtered column. Which of the following is NOT a valid reason the optimizer would skip the index?",
+                n: 92, s: 6, text: "You notice a query is doing a 'Full Table Scan' despite an index existing on the filtered column. Which of the following is NOT a valid reason the optimizer would skip the index?",
                 options: [{ k: 'A', t: 'The table has very few rows — a sequential scan is cheaper' }, { k: 'B', t: 'The predicate uses a function on the indexed column (non-SARGable)' }, { k: 'C', t: 'The query filters out more than 50% of rows (low selectivity)' }, { k: 'D', t: 'The index was created with INCLUDE columns' }],
                 ans: 'D', exp: "INCLUDE columns (covering index columns stored only at the leaf level) make the optimizer MORE likely to use the index for index-only scans — they don't cause the index to be skipped. The other three are genuine reasons: tiny tables favor sequential scans; function wrapping breaks SARGability; retrieving a large fraction of rows makes a heap scan cheaper than repeated random index lookups."
             },
 
             {
-                n: 94, s: 6, text: "What is 'index fragmentation' and how is it typically addressed?",
+                n: 93, s: 6, text: "What is 'index fragmentation' and how is it typically addressed?",
                 options: [{ k: 'A', t: 'Index pages becoming out-of-order or sparsely filled over time due to INSERTs/DELETEs; addressed by REBUILD or REORGANIZE' }, { k: 'B', t: 'An index referencing a dropped column; fixed by dropping the index' }, { k: 'C', t: 'Too many indexes on a table slowing down writes; fixed by consolidation' }, { k: 'D', t: 'An index on a NULL-heavy column; fixed by a partial index' }],
                 ans: 'A', exp: "As rows are inserted, updated, or deleted, B-tree pages split, leaving partially-filled pages and logical fragmentation (page-out-of-order). High fragmentation increases I/O for range scans. <code>ALTER INDEX ... REBUILD</code> creates a fresh index (locks table briefly); <code>REORGANIZE</code> defragments in-place with less locking. PostgreSQL uses <code>VACUUM</code> and periodic <code>REINDEX</code>."
             },
 
             {
-                n: 95, s: 6, text: "What does 'index selectivity' mean and why does it matter?",
+                n: 94, s: 6, text: "What does 'index selectivity' mean and why does it matter?",
                 options: [{ k: 'A', t: 'The fraction of distinct values relative to total rows; high selectivity (many distinct values) makes an index more beneficial' }, { k: 'B', t: 'How fast the index can be read from disk' }, { k: 'C', t: 'Whether the index covers all columns in a query' }, { k: 'D', t: 'The sort order of the index (ASC vs DESC)' }],
                 ans: 'A', exp: "Selectivity = distinct values / total rows. A column with 1 million distinct values in 1 million rows has selectivity ≈ 1 (very high) — the index pinpoints rows precisely. A boolean column has selectivity ≈ 0.5; a gender column with 2 values has very low selectivity. The optimizer weighs selectivity against the cost of random I/O: for low-selectivity columns it often prefers a full scan."
             },
 
             // ── Section 7 extras ──
             {
-                n: 96, s: 7, text: "What is the difference between a COMMIT and a SAVEPOINT?",
+                n: 99, s: 7, text: "What is the difference between a COMMIT and a SAVEPOINT?",
                 options: [{ k: 'A', t: 'COMMIT permanently writes all changes to disk; SAVEPOINT marks an intermediate rollback point within the transaction without ending it' }, { k: 'B', t: 'SAVEPOINT is the same as COMMIT but with a name' }, { k: 'C', t: 'COMMIT releases all locks; SAVEPOINT acquires a new lock' }, { k: 'D', t: 'SAVEPOINT auto-commits the work done so far' }],
                 ans: 'A', exp: "<code>COMMIT</code> ends the transaction and makes all changes durable. <code>SAVEPOINT name</code> creates a named point you can <code>ROLLBACK TO name</code> without undoing the whole transaction. Work before the savepoint is preserved; only changes after it are rolled back. After rolling back to a savepoint, the transaction is still open — you must eventually COMMIT or ROLLBACK fully."
             },
 
             {
-                n: 97, s: 7, text: "What is 'two-phase locking' (2PL) and how does it relate to serializability?",
+                n: 100, s: 7, text: "What is 'two-phase locking' (2PL) and how does it relate to serializability?",
                 options: [{ k: 'A', t: 'A protocol where a transaction acquires all needed locks in phase 1 (growing) and releases them in phase 2 (shrinking); guarantees serializability' }, { k: 'B', t: 'A protocol that commits a transaction in two separate network round-trips' }, { k: 'C', t: 'Two-phase locking applies only to distributed databases' }, { k: 'D', t: 'A method to avoid deadlocks by releasing locks immediately after use' }],
                 ans: 'A', exp: "In 2PL, a transaction may only acquire locks (growing phase) until it releases its first lock, after which it may only release locks (shrinking phase). Strict 2PL (S2PL) holds all locks until commit, preventing dirty reads. 2PL guarantees conflict-serializability but does NOT prevent deadlocks — two transactions can each hold a lock the other needs."
             },
 
             {
-                n: 98, s: 7, text: "What is 'optimistic concurrency control' and when is it preferred over pessimistic locking?",
+                n: 101, s: 7, text: "What is 'optimistic concurrency control' and when is it preferred over pessimistic locking?",
                 options: [{ k: 'A', t: 'Assume conflicts are rare; read without locks, then validate at commit (roll back if conflict detected) — preferred for read-heavy or low-contention workloads' }, { k: 'B', t: 'Lock every row before reading to prevent any conflict' }, { k: 'C', t: 'Use a single global lock to serialize all transactions' }, { k: 'D', t: 'Optimistic control is used only in NoSQL databases' }],
                 ans: 'A', exp: "Optimistic concurrency (e.g., using a version/timestamp column) avoids lock overhead by letting reads proceed freely. At commit time the transaction checks whether the rows it read have changed; if so, it aborts and retries. It shines when conflicts are rare (read-heavy OLAP, low-contention OLTP). Pessimistic locking is better when contention is high, since optimistic retries become expensive."
             },
 
             {
-                n: 99, s: 7, text: "A transaction running at READ COMMITTED reads the same row twice within the same transaction and gets different values. What anomaly is this?",
+                n: 102, s: 7, text: "A transaction running at READ COMMITTED reads the same row twice within the same transaction and gets different values. What anomaly is this?",
                 options: [{ k: 'A', t: 'Dirty read' }, { k: 'B', t: 'Non-repeatable read' }, { k: 'C', t: 'Phantom read' }, { k: 'D', t: 'Lost update' }],
                 ans: 'B', exp: "A non-repeatable read occurs when a transaction re-reads a row and finds it changed because another committed transaction updated it between reads. READ COMMITTED prevents dirty reads (reading uncommitted data) but allows non-repeatable reads. Use REPEATABLE READ to prevent this anomaly."
             },
 
             {
-                n: 100, s: 7, text: "What is the difference between a 'lost update' and a 'dirty read'?",
+                n: 103, s: 7, text: "What is the difference between a 'lost update' and a 'dirty read'?",
                 options: [{ k: 'A', t: 'Lost update: two transactions read-then-write the same row; the second write silently overwrites the first. Dirty read: reading uncommitted changes that may later be rolled back' }, { k: 'B', t: 'They are the same anomaly' }, { k: 'C', t: 'Lost update only occurs in NoSQL; dirty read only in SQL' }, { k: 'D', t: 'Dirty read is prevented by READ UNCOMMITTED; lost update by SERIALIZABLE' }],
                 ans: 'A', exp: "A dirty read exposes uncommitted data (e.g., reading a balance update before the initiating transaction commits). A lost update is a write-write conflict: T1 reads X=10, T2 reads X=10, T1 writes X=11, T2 writes X=12 — T1's update is silently lost. READ COMMITTED prevents dirty reads; preventing lost updates requires either REPEATABLE READ, SELECT FOR UPDATE, or optimistic locking."
             },
 
             {
-                n: 101, s: 7, text: "Which SQL statement releases all locks but does NOT end the current transaction?",
+                n: 104, s: 7, text: "Which SQL statement releases all locks but does NOT end the current transaction?",
                 options: [{ k: 'A', t: 'COMMIT' }, { k: 'B', t: 'ROLLBACK' }, { k: 'C', t: 'SAVEPOINT' }, { k: 'D', t: 'None — in SQL, only COMMIT or ROLLBACK end a transaction and release locks' }],
                 ans: 'D', exp: "In standard SQL, locks are held for the duration of the transaction. Only COMMIT (success path) or ROLLBACK (undo path) end the transaction and release its locks. SAVEPOINT creates a partial rollback point but does not release any locks. Some databases support <code>SELECT ... FOR UPDATE SKIP LOCKED</code> or advisory locks, but there is no standard SQL statement that releases locks mid-transaction without ending it."
             },
 
             // ── Section 8 extras ──
             {
-                n: 102, s: 8, text: "What does <code>SELECT * FROM t WHERE col LIKE '%abc%'</code> do to index usage on <code>col</code>?",
+                n: 82, s: 8, text: "What does <code>SELECT * FROM t WHERE col LIKE '%abc%'</code> do to index usage on <code>col</code>?",
                 options: [{ k: 'A', t: 'Uses the index efficiently via a range scan' }, { k: 'B', t: 'Cannot use a standard B-tree index because the leading wildcard prevents a prefix seek; causes a full scan' }, { k: 'C', t: 'Uses the index in reverse order' }, { k: 'D', t: 'Raises a syntax error' }],
                 ans: 'B', exp: "A leading wildcard (<code>%abc%</code> or <code>%abc</code>) means the engine cannot anchor the search to a starting point in the sorted B-tree — it must examine every entry. A trailing-only wildcard (<code>abc%</code>) IS SARGable and supports an index seek. Solutions for leading-wildcard searches: full-text indexes, trigram indexes (PostgreSQL <code>pg_trgm</code>), or a reverse-indexed column."
             },
 
             {
-                n: 103, s: 8, text: "<code>INSERT INTO t SELECT * FROM t</code> — what happens if there are no UNIQUE constraints?",
+                n: 83, s: 8, text: "<code>INSERT INTO t SELECT * FROM t</code> — what happens if there are no UNIQUE constraints?",
                 options: [{ k: 'A', t: 'Error — self-referencing INSERT is not allowed' }, { k: 'B', t: 'Doubles the number of rows (each existing row is duplicated)' }, { k: 'C', t: 'No rows are inserted because the source and target are the same table' }, { k: 'D', t: 'Inserts only one extra copy of the first row' }],
                 ans: 'B', exp: "The database reads the snapshot of <code>t</code> at the start of the statement, then inserts all those rows back. Without UNIQUE or CHECK constraints nothing prevents duplicates, so the table doubles. This is a common accidental data duplication bug. Most databases handle the read-then-write consistently within one statement."
             },
 
             {
-                n: 104, s: 8, text: "What is the difference between <code>CHAR(10)</code> and <code>VARCHAR(10)</code>?",
+                n: 84, s: 8, text: "What is the difference between <code>CHAR(10)</code> and <code>VARCHAR(10)</code>?",
                 options: [{ k: 'A', t: '<code>CHAR(10)</code> always stores exactly 10 characters, padding with spaces; <code>VARCHAR(10)</code> stores up to 10 characters using only the space needed' }, { k: 'B', t: '<code>CHAR</code> is for Unicode; <code>VARCHAR</code> is for ASCII only' }, { k: 'C', t: 'There is no difference in modern databases' }, { k: 'D', t: '<code>VARCHAR(10)</code> raises an error if the value is shorter than 10 characters' }],
                 ans: 'A', exp: "<code>CHAR(n)</code> is fixed-length: shorter strings are right-padded with spaces to fill exactly n bytes, which can cause subtle comparison bugs (<code>'abc' = 'abc   '</code> may evaluate TRUE depending on collation). <code>VARCHAR(n)</code> is variable-length: it stores only the actual characters plus a small length overhead. Prefer VARCHAR for variable-length data; CHAR is still useful for truly fixed-length codes (country codes, postal abbreviations)."
             },
 
             // ── Section 11: Dates & Timestamps ──
             {
-                n: 105, s: 11, text: "What is the key difference between <code>TIMESTAMP</code> and <code>TIMESTAMPTZ</code> in PostgreSQL?",
+                n: 34, s: 11, text: "What is the key difference between <code>TIMESTAMP</code> and <code>TIMESTAMPTZ</code> in PostgreSQL?",
                 options: [{ k: 'A', t: '<code>TIMESTAMP</code> stores date+time with no timezone context; <code>TIMESTAMPTZ</code> stores the moment in UTC and converts to the session timezone on output' }, { k: 'B', t: 'They are identical — PostgreSQL converts both to UTC internally' }, { k: 'C', t: '<code>TIMESTAMPTZ</code> stores the timezone name alongside the value' }, { k: 'D', t: '<code>TIMESTAMP</code> is more precise than <code>TIMESTAMPTZ</code>' }],
                 ans: 'A', exp: "<code>TIMESTAMP</code> (without time zone) stores the literal date and time you give it — no timezone conversion happens. <code>TIMESTAMPTZ</code> (with time zone) normalizes input to UTC and converts back to the session's timezone on output. For any data involving multiple timezones, always use <code>TIMESTAMPTZ</code>; storing in <code>TIMESTAMP</code> causes silent correctness bugs when clocks change or users are in different zones."
             },
 
             {
-                n: 106, s: 11, text: "What does <code>SELECT DATE_TRUNC('month', '2024-03-15 14:30:00'::timestamp)</code> return?",
+                n: 35, s: 11, text: "What does <code>SELECT DATE_TRUNC('month', '2024-03-15 14:30:00'::timestamp)</code> return?",
                 options: [{ k: 'A', t: "<code>2024-03-01 00:00:00</code>" }, { k: 'B', t: "<code>2024-03-15 00:00:00</code>" }, { k: 'C', t: "<code>2024-03-31 00:00:00</code>" }, { k: 'D', t: "<code>2024-01-01 00:00:00</code>" }],
                 ans: 'A', exp: "<code>DATE_TRUNC('month', ts)</code> truncates to the first instant of the month — always the 1st day, midnight. The unit can be <code>'year'</code>, <code>'quarter'</code>, <code>'month'</code>, <code>'week'</code>, <code>'day'</code>, <code>'hour'</code>, <code>'minute'</code>, <code>'second'</code>. Use it in GROUP BY to aggregate by period: <code>GROUP BY DATE_TRUNC('month', order_date)</code>."
             },
 
             {
-                n: 107, s: 11, text: "You want to find all orders placed in March 2024. Which predicate is most index-friendly (SARGable)?",
+                n: 36, s: 11, text: "You want to find all orders placed in March 2024. Which predicate is most index-friendly (SARGable)?",
                 options: [
                     { k: 'A', t: "<code>WHERE MONTH(order_date) = 3 AND YEAR(order_date) = 2024</code>" },
                     { k: 'B', t: "<code>WHERE DATE_TRUNC('month', order_date) = '2024-03-01'</code>" },
@@ -2542,7 +2606,7 @@ SELECT n FROM countdown;`,
             },
 
             {
-                n: 108, s: 11, text: "In PostgreSQL, what is the difference between <code>NOW()</code> and <code>CLOCK_TIMESTAMP()</code>?",
+                n: 37, s: 11, text: "In PostgreSQL, what is the difference between <code>NOW()</code> and <code>CLOCK_TIMESTAMP()</code>?",
                 options: [
                     { k: 'A', t: '<code>NOW()</code> returns the wall-clock time at each call; <code>CLOCK_TIMESTAMP()</code> is fixed at transaction start' },
                     { k: 'B', t: '<code>NOW()</code> / <code>CURRENT_TIMESTAMP</code> returns the transaction start time (stable within a transaction); <code>CLOCK_TIMESTAMP()</code> returns the actual current time and changes on each call' },
@@ -2553,7 +2617,7 @@ SELECT n FROM countdown;`,
             },
 
             {
-                n: 109, s: 11, text: "What does <code>SELECT AGE('2024-03-15'::date, '1990-07-20'::date)</code> return in PostgreSQL?",
+                n: 38, s: 11, text: "What does <code>SELECT AGE('2024-03-15'::date, '1990-07-20'::date)</code> return in PostgreSQL?",
                 options: [
                     { k: 'A', t: 'An interval like <code>33 years 7 months 24 days</code>' },
                     { k: 'B', t: 'The number of days between the two dates as an integer' },
@@ -2564,7 +2628,7 @@ SELECT n FROM countdown;`,
             },
 
             {
-                n: 110, s: 11, text: "What does <code>'2024-02-28'::date + INTERVAL '1 month'</code> return?",
+                n: 39, s: 11, text: "What does <code>'2024-02-28'::date + INTERVAL '1 month'</code> return?",
                 options: [
                     { k: 'A', t: "<code>2024-03-28</code> — one calendar month later" },
                     { k: 'B', t: "<code>2024-03-29</code> — because 2024 is a leap year" },
@@ -2575,7 +2639,7 @@ SELECT n FROM countdown;`,
             },
 
             {
-                n: 111, s: 11, text: "In PostgreSQL, what does <code>ts AT TIME ZONE 'America/New_York'</code> return when <code>ts</code> is a <code>TIMESTAMPTZ</code>?",
+                n: 40, s: 11, text: "In PostgreSQL, what does <code>ts AT TIME ZONE 'America/New_York'</code> return when <code>ts</code> is a <code>TIMESTAMPTZ</code>?",
                 options: [
                     { k: 'A', t: 'A <code>TIMESTAMP</code> (without time zone) showing the equivalent local time in New York' },
                     { k: 'B', t: 'A <code>TIMESTAMPTZ</code> with the timezone offset changed to Eastern Time' },
@@ -2586,7 +2650,7 @@ SELECT n FROM countdown;`,
             },
 
             {
-                n: 112, s: 11, text: "What does <code>EXTRACT(DOW FROM '2024-01-07'::date)</code> return in PostgreSQL? (DOW = day of week)",
+                n: 41, s: 11, text: "What does <code>EXTRACT(DOW FROM '2024-01-07'::date)</code> return in PostgreSQL? (DOW = day of week)",
                 options: [
                     { k: 'A', t: '<code>0</code> — Sunday=0, Saturday=6' },
                     { k: 'B', t: '<code>7</code> — Sunday=7, Monday=1' },
@@ -2597,7 +2661,7 @@ SELECT n FROM countdown;`,
             },
 
             {
-                n: 113, s: 11, code: `SELECT
+                n: 42, s: 11, code: `SELECT
   id,
   created_at,
   created_at - LAG(created_at) OVER (PARTITION BY user_id ORDER BY created_at) AS gap
@@ -2613,7 +2677,7 @@ FROM events;`,
             },
 
             {
-                n: 114, s: 11, text: "Which of the following correctly returns the number of complete days between two dates in a cross-database way?",
+                n: 43, s: 11, text: "Which of the following correctly returns the number of complete days between two dates in a cross-database way?",
                 options: [
                     { k: 'A', t: '<code>DATEDIFF(day, start_date, end_date)</code> — standard SQL' },
                     { k: 'B', t: '<code>(end_date::date - start_date::date)</code> in PostgreSQL; <code>DATEDIFF(day, start, end)</code> in SQL Server; <code>DATEDIFF(end, start)</code> in MySQL' },
@@ -2625,122 +2689,122 @@ FROM events;`,
 
             // ── Section 12: Basic SQL Concepts ──
             {
-                n: 115, s: 12, text: "Which category does the <code>DROP TABLE</code> command belong to, and what is the implication?",
+                n: 1, s: 12, text: "Which category does the <code>DROP TABLE</code> command belong to, and what is the implication?",
                 options: [{ k: 'A', t: 'DML — DROP can be rolled back like DELETE' }, { k: 'B', t: 'DDL — DROP is auto-committed in most databases and cannot be rolled back (except PostgreSQL which wraps DDL in transactions)' }, { k: 'C', t: 'DCL — DROP removes user permissions' }, { k: 'D', t: 'TCL — DROP commits the current transaction' }],
                 ans: 'B', exp: "<code>DROP TABLE</code> is DDL (Data Definition Language). In MySQL and Oracle, DDL statements are implicitly committed — they cannot be rolled back. PostgreSQL is unique in that it wraps DDL in transactions, so a DROP inside BEGIN...ROLLBACK is recoverable. DML (INSERT/UPDATE/DELETE/SELECT) is always transactional. This distinction is critical when writing migration scripts."
             },
 
             {
-                n: 116, s: 12, text: "What is the difference between a PRIMARY KEY and a UNIQUE constraint?",
+                n: 2, s: 12, text: "What is the difference between a PRIMARY KEY and a UNIQUE constraint?",
                 options: [{ k: 'A', t: 'PRIMARY KEY: enforces uniqueness + NOT NULL, only one per table; UNIQUE: enforces uniqueness, allows one NULL per column, multiple allowed per table' }, { k: 'B', t: 'They are identical' }, { k: 'C', t: 'PRIMARY KEY allows NULLs; UNIQUE does not' }, { k: 'D', t: 'UNIQUE only applies to single columns; PRIMARY KEY can span multiple columns' }],
                 ans: 'A', exp: "A <code>PRIMARY KEY</code> is a combination of UNIQUE and NOT NULL constraints — it identifies each row uniquely and every row must have a value. A table has at most one PRIMARY KEY. A <code>UNIQUE</code> constraint allows NULL (and most databases allow one NULL per unique column). Both automatically create an index. You can have many UNIQUE constraints on a table."
             },
 
             {
-                n: 117, s: 12, text: "What does a FOREIGN KEY constraint enforce, and what happens on DELETE of the referenced row by default?",
+                n: 3, s: 12, text: "What does a FOREIGN KEY constraint enforce, and what happens on DELETE of the referenced row by default?",
                 options: [{ k: 'A', t: 'Enforces referential integrity: child FK value must match a parent PK value or be NULL. Default on parent delete: the DELETE is REJECTED (no action / restrict)' }, { k: 'B', t: 'Enforces referential integrity. Default: child rows are automatically deleted (CASCADE)' }, { k: 'C', t: 'Prevents NULLs in the child column' }, { k: 'D', t: 'Creates an index on the child column automatically' }],
                 ans: 'A', exp: "A <code>FOREIGN KEY</code> ensures every non-NULL value in the child column exists in the referenced parent column. If you try to delete a parent row that has child references, most databases reject the DELETE by default (<code>NO ACTION</code> / <code>RESTRICT</code>). You can override with <code>ON DELETE CASCADE</code> (delete children), <code>ON DELETE SET NULL</code> (null out children), or <code>ON DELETE SET DEFAULT</code>."
             },
 
             {
-                n: 118, s: 12, text: "Which normal form eliminates transitive dependencies — where a non-key column depends on another non-key column rather than directly on the primary key?",
+                n: 4, s: 12, text: "Which normal form eliminates transitive dependencies — where a non-key column depends on another non-key column rather than directly on the primary key?",
                 options: [{ k: 'A', t: 'First Normal Form (1NF)' }, { k: 'B', t: 'Second Normal Form (2NF)' }, { k: 'C', t: 'Third Normal Form (3NF)' }, { k: 'D', t: 'Boyce-Codd Normal Form (BCNF)' }],
                 ans: 'C', exp: "<b>3NF</b> requires: (1) be in 2NF, and (2) every non-key attribute depends ONLY on the primary key — not on another non-key attribute. Example: if a table stores <code>emp_id, dept_id, dept_name</code>, then <code>dept_name</code> depends on <code>dept_id</code>, not on <code>emp_id</code> — a transitive dependency. Fix: move <code>dept_name</code> to a separate <code>departments</code> table."
             },
 
             {
-                n: 119, s: 12, text: "You run <code>GRANT SELECT ON employees TO analyst</code> and later <code>REVOKE SELECT ON employees FROM analyst</code>. What happens if <code>analyst</code> was granted the permission by two different users?",
+                n: 5, s: 12, text: "You run <code>GRANT SELECT ON employees TO analyst</code> and later <code>REVOKE SELECT ON employees FROM analyst</code>. What happens if <code>analyst</code> was granted the permission by two different users?",
                 options: [{ k: 'A', t: 'The REVOKE removes all grants regardless of who granted them' }, { k: 'B', t: 'The REVOKE only removes the grant issued by the revoking user; if another grantor exists, the permission remains' }, { k: 'C', t: 'REVOKE fails if the user has multiple grantors' }, { k: 'D', t: 'The permission is reduced to read-only after REVOKE' }],
                 ans: 'B', exp: "In SQL, <code>REVOKE</code> only removes the grant issued by the executing user. If user A and user B both granted <code>SELECT</code> to <code>analyst</code>, user A's REVOKE only cancels user A's grant. The permission remains active via user B's grant. To fully remove the permission, all grantors must REVOKE it. This dependency-aware behavior is part of the SQL privilege system."
             },
 
             {
-                n: 120, s: 12, text: "What is the difference between a <code>VIEW</code> and a <code>TABLE</code>?",
+                n: 6, s: 12, text: "What is the difference between a <code>VIEW</code> and a <code>TABLE</code>?",
                 options: [{ k: 'A', t: 'A VIEW is a saved query definition — it stores no data itself and re-executes on each access; a TABLE physically stores rows on disk' }, { k: 'B', t: 'A VIEW physically stores data; a TABLE is a virtual reference' }, { k: 'C', t: 'A VIEW cannot have WHERE clauses; a TABLE can' }, { k: 'D', t: 'Views are read-only; tables support INSERT/UPDATE/DELETE' }],
                 ans: 'A', exp: "A <code>VIEW</code> is essentially a named SELECT query stored in the catalog. Every time you query a view, the database runs its underlying query. No data is stored (unlike a MATERIALIZED VIEW). Views can be updatable under certain conditions (simple single-table views, no aggregation), but complex views (JOINs, DISTINCT, GROUP BY) are read-only. They're useful for access control, simplifying complex queries, and enforcing consistent column naming."
             },
 
             {
-                n: 121, s: 12, text: "What is a CHECK constraint, and when is it evaluated?",
+                n: 7, s: 12, text: "What is a CHECK constraint, and when is it evaluated?",
                 options: [{ k: 'A', t: 'A boolean condition on column values evaluated at INSERT and UPDATE time; the operation is rejected if the condition evaluates to FALSE' }, { k: 'B', t: 'A constraint that checks for duplicate values (same as UNIQUE)' }, { k: 'C', t: 'A constraint evaluated at query time to filter rows' }, { k: 'D', t: 'A constraint that verifies foreign key references' }],
                 ans: 'A', exp: "<code>CHECK (condition)</code> defines a rule that must be TRUE for every row. It is evaluated on INSERT and UPDATE; if the condition returns FALSE the operation fails. If the condition returns NULL (UNKNOWN), the row is accepted — this is a subtle gotcha. Example: <code>CHECK (age >= 0 AND age < 150)</code>. CHECK constraints can span multiple columns: <code>CHECK (start_date <= end_date)</code>."
             },
 
             {
-                n: 122, s: 12, text: "What does <code>ALTER TABLE employees ADD COLUMN is_active BOOLEAN DEFAULT TRUE NOT NULL</code> do in PostgreSQL on a large table?",
+                n: 8, s: 12, text: "What does <code>ALTER TABLE employees ADD COLUMN is_active BOOLEAN DEFAULT TRUE NOT NULL</code> do in PostgreSQL on a large table?",
                 options: [{ k: 'A', t: 'Immediately rewrites every row, which is slow and locks the table' }, { k: 'B', t: 'In PostgreSQL 11+, adding a column with a non-volatile DEFAULT and NOT NULL is near-instant — it stores the default in metadata without rewriting rows' }, { k: 'C', t: 'Raises an error — you cannot add NOT NULL without first inserting data' }, { k: 'D', t: 'Works identically in all database versions regardless of table size' }],
                 ans: 'B', exp: "Before PostgreSQL 11, adding a non-null column with a default required a full table rewrite (very slow on large tables). PostgreSQL 11+ introduced a fast path: if the default is a constant (non-volatile), the database records it in the catalog and returns the default for old rows without rewriting them. Adding a column with a volatile default like <code>NOW()</code> still requires a rewrite."
             },
 
             {
-                n: 123, s: 12, text: "What is the difference between <code>TRUNCATE TABLE</code> and <code>DELETE FROM table</code> with no WHERE clause?",
+                n: 9, s: 12, text: "What is the difference between <code>TRUNCATE TABLE</code> and <code>DELETE FROM table</code> with no WHERE clause?",
                 options: [{ k: 'A', t: 'TRUNCATE is DDL — faster, resets identity/sequences, minimal logging, and in MySQL cannot be rolled back; DELETE is DML — row-by-row, fires triggers, fully rollback-safe' }, { k: 'B', t: 'They are identical in behavior' }, { k: 'C', t: 'DELETE is faster than TRUNCATE for large tables' }, { k: 'D', t: 'TRUNCATE fires row-level triggers; DELETE does not' }],
                 ans: 'A', exp: "<code>TRUNCATE</code> removes all rows by deallocating data pages — extremely fast regardless of table size. In most databases it resets identity/auto-increment counters and does NOT fire row-level triggers. In MySQL it's implicit DDL (auto-committed). In PostgreSQL, TRUNCATE is transactional and can be rolled back. <code>DELETE</code> removes rows one at a time, writes to the transaction log per row, fires triggers, and is always rollback-safe."
             },
 
             {
-                n: 124, s: 12, text: "A derived table (subquery in FROM) vs a CTE (WITH clause) — which requires an alias?",
+                n: 10, s: 12, text: "A derived table (subquery in FROM) vs a CTE (WITH clause) — which requires an alias?",
                 options: [{ k: 'A', t: 'Only the derived table requires an alias' }, { k: 'B', t: 'Only the CTE requires a name (which serves as its alias)' }, { k: 'C', t: 'Both require a name/alias; derived tables need an alias, CTEs define their own name in the WITH clause' }, { k: 'D', t: 'Neither requires an alias — they can be anonymous' }],
                 ans: 'C', exp: "A <b>derived table</b> in the FROM clause must always have an alias: <code>SELECT * FROM (SELECT ...) AS t</code>. Without the alias, most databases throw a syntax error. A <b>CTE</b> defines its name in the WITH clause: <code>WITH my_cte AS (SELECT ...)</code> — the name serves as the reference. Both are inline, named subqueries, but the naming syntax differs."
             },
 
             // ── Section 13: String Functions & Operations ──
             {
-                n: 125, s: 13, text: "In PostgreSQL, what is the difference between <code>CONCAT('a', NULL, 'b')</code> and <code>'a' || NULL || 'b'</code>?",
+                n: 24, s: 13, text: "In PostgreSQL, what is the difference between <code>CONCAT('a', NULL, 'b')</code> and <code>'a' || NULL || 'b'</code>?",
                 options: [{ k: 'A', t: 'Both return NULL' }, { k: 'B', t: '<code>CONCAT</code> ignores NULLs and returns <code>\'ab\'</code>; <code>||</code> propagates NULL and returns <code>NULL</code>' }, { k: 'C', t: 'Both return <code>\'ab\'</code>' }, { k: 'D', t: '<code>||</code> raises an error when a NULL operand is encountered' }],
                 ans: 'B', exp: "PostgreSQL's <code>CONCAT()</code> function treats NULL as an empty string and skips it, returning <code>'ab'</code>. The standard concatenation operator <code>||</code> follows three-valued logic: any NULL operand propagates NULL, returning <code>NULL</code>. MySQL's <code>CONCAT()</code> also returns NULL if any argument is NULL. SQL Server's <code>CONCAT()</code> treats NULL as empty. When NULL handling matters, use <code>CONCAT</code> or <code>COALESCE</code>."
             },
 
             {
-                n: 126, s: 13, text: "What does <code>SELECT SUBSTRING('Hello World', 7, 5)</code> return?",
+                n: 25, s: 13, text: "What does <code>SELECT SUBSTRING('Hello World', 7, 5)</code> return?",
                 options: [{ k: 'A', t: "<code>'World'</code>" }, { k: 'B', t: "<code>'Hello'</code>" }, { k: 'C', t: "<code>' Worl'</code>" }, { k: 'D', t: "<code>'ello '</code>" }],
                 ans: 'A', exp: "SQL <code>SUBSTRING(string, start, length)</code> is <b>1-indexed</b>. Position 1 = 'H', position 7 = 'W'. Starting at position 7 and taking 5 characters gives <code>'World'</code>. This differs from many programming languages that use 0-based indexing. Alternative syntax: <code>SUBSTRING('Hello World' FROM 7 FOR 5)</code> — standard SQL form."
             },
 
             {
-                n: 127, s: 13, text: "What does the LIKE pattern <code>'A_C%'</code> match?",
+                n: 26, s: 13, text: "What does the LIKE pattern <code>'A_C%'</code> match?",
                 options: [{ k: 'A', t: "Strings starting with 'A', followed by <b>exactly one</b> character, then 'C', then zero or more characters" }, { k: 'B', t: "Strings starting with 'A', followed by any number of characters, then 'C', then anything" }, { k: 'C', t: "Strings containing exactly 'A_C' as a literal substring" }, { k: 'D', t: "Strings starting with either 'A' or 'C'" }],
                 ans: 'A', exp: "In SQL LIKE patterns, <code>_</code> (underscore) matches <b>exactly one</b> character, and <code>%</code> matches <b>zero or more</b> characters. So <code>'A_C%'</code> matches 'ABC', 'AXC123', 'A C' — anything that has 'A', then exactly one char, then 'C', then anything. To match a literal <code>_</code> or <code>%</code>, use an ESCAPE clause: <code>LIKE '50\%' ESCAPE '\'</code>."
             },
 
             {
-                n: 128, s: 13, text: "What does <code>SELECT TRIM(LEADING '0' FROM '00042')</code> return?",
+                n: 27, s: 13, text: "What does <code>SELECT TRIM(LEADING '0' FROM '00042')</code> return?",
                 options: [{ k: 'A', t: "<code>'42'</code>" }, { k: 'B', t: "<code>'00042'</code>" }, { k: 'C', t: "<code>'0042'</code> (only removes one leading zero)" }, { k: 'D', t: "<code>42</code> (integer)" }],
                 ans: 'A', exp: "<code>TRIM(LEADING '0' FROM s)</code> removes all leading occurrences of the specified character. All three leading zeros are stripped, leaving <code>'42'</code>. Options: <code>LEADING</code> (left only), <code>TRAILING</code> (right only), <code>BOTH</code> (both sides — the default). The result is always a string, not a number. Use <code>LTRIM / RTRIM</code> in SQL Server for the same effect."
             },
 
             {
-                n: 129, s: 13, text: "What does <code>SELECT LPAD('42', 6, '0')</code> return?",
+                n: 28, s: 13, text: "What does <code>SELECT LPAD('42', 6, '0')</code> return?",
                 options: [{ k: 'A', t: "<code>'000042'</code>" }, { k: 'B', t: "<code>'420000'</code>" }, { k: 'C', t: "<code>'42    '</code> (padded with spaces)" }, { k: 'D', t: "<code>'0000042'</code> (7 chars — adds 5 zeros)" }],
                 ans: 'A', exp: "<code>LPAD(string, total_width, pad_char)</code> pads from the LEFT until the string reaches <code>total_width</code> characters. <code>'42'</code> is 2 chars; padding to width 6 with <code>'0'</code> adds 4 zeros to the left: <code>'000042'</code>. If the string is already longer than <code>total_width</code>, it's truncated from the right. <code>RPAD</code> pads from the right instead."
             },
 
             {
-                n: 130, s: 13, text: "What does <code>SELECT POSITION('World' IN 'Hello World')</code> return?",
+                n: 29, s: 13, text: "What does <code>SELECT POSITION('World' IN 'Hello World')</code> return?",
                 options: [{ k: 'A', t: "<code>7</code>" }, { k: 'B', t: "<code>6</code>" }, { k: 'C', t: "<code>0</code> (not found)" }, { k: 'D', t: "<code>1</code> (substring found)" }],
                 ans: 'A', exp: "<code>POSITION(substring IN string)</code> returns the 1-based starting position of the first occurrence of <code>substring</code>. 'W' in 'Hello World' is at position 7. Returns 0 if not found. PostgreSQL also supports <code>STRPOS('Hello World', 'World')</code> which works identically. SQL Server equivalent is <code>CHARINDEX('World', 'Hello World')</code>."
             },
 
             {
-                n: 131, s: 13, text: "What does <code>SELECT REPLACE('2024-03-15', '-', '/')</code> return?",
+                n: 30, s: 13, text: "What does <code>SELECT REPLACE('2024-03-15', '-', '/')</code> return?",
                 options: [{ k: 'A', t: "<code>'2024/03/15'</code>" }, { k: 'B', t: "<code>'2024-03-15'</code> (unchanged — only replaces first occurrence)" }, { k: 'C', t: "<code>'2024/03-15'</code>" }, { k: 'D', t: "<code>'2024 03 15'</code>" }],
                 ans: 'A', exp: "<code>REPLACE(string, from_str, to_str)</code> replaces <b>all</b> occurrences of <code>from_str</code> with <code>to_str</code>. All three hyphens are replaced with slashes, giving <code>'2024/03/15'</code>. This is unlike many programming languages where replace might only target the first occurrence — SQL REPLACE always replaces globally."
             },
 
             {
-                n: 132, s: 13, text: "What does <code>SELECT SPLIT_PART('john.doe@example.com', '@', 2)</code> return in PostgreSQL?",
+                n: 31, s: 13, text: "What does <code>SELECT SPLIT_PART('john.doe@example.com', '@', 2)</code> return in PostgreSQL?",
                 options: [{ k: 'A', t: "<code>'example.com'</code>" }, { k: 'B', t: "<code>'john.doe'</code>" }, { k: 'C', t: "<code>'john.doe@example.com'</code>" }, { k: 'D', t: "<code>''</code> (empty string — index out of range)" }],
                 ans: 'A', exp: "<code>SPLIT_PART(string, delimiter, n)</code> splits the string on the delimiter and returns the nth field (1-indexed). Splitting <code>'john.doe@example.com'</code> on <code>'@'</code> gives fields: 1 = <code>'john.doe'</code>, 2 = <code>'example.com'</code>. If <code>n</code> exceeds the number of fields, PostgreSQL returns an empty string (not an error). This is a PostgreSQL-specific function; other databases use <code>STRING_SPLIT</code> or regex."
             },
 
             {
-                n: 133, s: 13, text: "What does <code>STRING_AGG(name, ', ' ORDER BY name)</code> do?",
+                n: 32, s: 13, text: "What does <code>STRING_AGG(name, ', ' ORDER BY name)</code> do?",
                 options: [{ k: 'A', t: 'Splits a comma-separated string into rows' }, { k: 'B', t: 'Concatenates all <code>name</code> values within a group into a single string, separated by <code>\', \'</code>, ordered alphabetically' }, { k: 'C', t: 'Returns the first name alphabetically' }, { k: 'D', t: 'Returns NULL if any name is NULL' }],
                 ans: 'B', exp: "<code>STRING_AGG(expression, delimiter ORDER BY ...)</code> is an aggregate function (PostgreSQL 9.0+, SQL Server 2017+) that concatenates non-NULL values within each group into a single string. The <code>ORDER BY</code> inside the aggregate controls the order of concatenation. MySQL equivalent: <code>GROUP_CONCAT(name ORDER BY name SEPARATOR ', ')</code>. NULLs are silently skipped."
             },
 
             {
-                n: 134, s: 13, text: "Which query uses a <b>case-insensitive</b> pattern match in PostgreSQL?",
+                n: 33, s: 13, text: "Which query uses a <b>case-insensitive</b> pattern match in PostgreSQL?",
                 options: [{ k: 'A', t: "<code>WHERE name LIKE '%smith%'</code>" }, { k: 'B', t: "<code>WHERE name ILIKE '%smith%'</code>" }, { k: 'C', t: "<code>WHERE LOWER(name) LIKE '%smith%'</code>" }, { k: 'D', t: 'Both B and C achieve case-insensitive matching; B is PostgreSQL-specific, C is portable' }],
                 ans: 'D', exp: "<code>ILIKE</code> is PostgreSQL's case-insensitive LIKE — it's concise but non-standard. <code>LOWER(name) LIKE '%smith%'</code> is portable across all databases but wraps the column in a function, making it non-SARGable (can't use a B-tree index). For indexed case-insensitive search in PostgreSQL, create a functional index: <code>CREATE INDEX ON employees (LOWER(name))</code>, then query <code>WHERE LOWER(name) LIKE 'smith%'</code>."
             },
