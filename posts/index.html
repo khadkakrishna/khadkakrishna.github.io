@@ -1,26 +1,18 @@
 ---
 layout: page
 title: Posts
-description: A curated collection of notes, ideas, and lessons from building and learning in tech.
+description: Notes, ideas, and lessons from building and learning in tech.
 ---
 
-<div class="post-list">
-  {% for post in paginator.posts %}
-  <article class="post-card">
-    <p class="post-meta">{{ post.date | date: '%B %d, %Y' }}</p>
-    <h3><a href="{{ post.url | relative_url }}">{{ post.title }}</a></h3>
-    <p>{% if post.subtitle %}{{ post.subtitle }}{% else %}{{ post.excerpt | strip_html | truncatewords: 20 }}{% endif %}</p>
-  </article>
-  {% endfor %}
-</div>
+{% include post-feed.html posts=paginator.posts %}
 
 {% if paginator.total_pages > 1 %}
-<nav class="post-nav">
+<nav class="pager" aria-label="Pagination">
   {% if paginator.previous_page %}
-  <a href="{{ paginator.previous_page_path | relative_url }}">← Newer posts</a>
+  <a href="{{ paginator.previous_page_path | relative_url }}">« Newer posts</a>
   {% endif %}
   {% if paginator.next_page %}
-  <a href="{{ paginator.next_page_path | relative_url }}">Older posts →</a>
+  <a class="pager-next" href="{{ paginator.next_page_path | relative_url }}">Older posts »</a>
   {% endif %}
 </nav>
 {% endif %}

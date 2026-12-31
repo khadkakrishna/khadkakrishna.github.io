@@ -3,9 +3,14 @@
 {% include head.html %}
 <body>
   {% include navbar.html %}
-  {{ content }}
-  {% include footer.html %}
-  {% include scripts.html %}
+  <div class="shell">
+    <aside class="sidebar">
+      {% include sidebar.html %}
+    </aside>
+    <main class="main">
+      {{ content }}
+    </main>
+  </div>
   {% include google-analytics.html %}
 </body>
 </html>
