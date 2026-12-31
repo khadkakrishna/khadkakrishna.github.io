@@ -1,0 +1,67 @@
+---
+layout: default
+---
+<p class="crumbs">
+  <a href="{{ '/guides/' | relative_url }}">Guides</a>
+  <span aria-hidden="true">›</span>
+  <a href="{{ page.category_url | relative_url }}">{{ page.category_title }}</a>
+  {% if page.group_title %}<span aria-hidden="true">›</span> <span>{{ page.group_title }}</span>{% endif %}
+</p>
+
+<header class="page-header">
+  <h1>{{ page.title }}</h1>
+  <p class="date">{{ page.minutes }} min read</p>
+</header>
+
+{% if page.toc.size > 2 %}
+<details class="toc">
+  <summary>On this page</summary>
+  <ol>
+    {% for h in page.toc %}<li><a href="#{{ h.id }}">{{ h.title }}</a></li>{% endfor %}
+  </ol>
+</details>
+{% endif %}
+
+<article class="prose guide-body">
+  {{ content }}
+</article>
+
+<nav class="pager" aria-label="Guide pages">
+  {% if page.prev %}<a href="{{ page.prev.url | relative_url }}">« {{ page.prev.title }}</a>{% endif %}
+  {% if page.next %}<a class="pager-next" href="{{ page.next.url | relative_url }}">{{ page.next.title }} »</a>{% endif %}
+</nav>
+
+{% if content contains 'language-mermaid' %}
+<script type="module">
+  // Turn ```mermaid code blocks into diagram containers, keeping the source for re-rendering.
+  // If the diagram library cannot load, the source simply stays visible as text.
+  const nodes = [...document.querySelectorAll('code.language-mermaid')].map((code) => {
+    const el = document.createElement('pre');
+    el.className = 'mermaid';
+    el.dataset.src = code.textContent;
+    el.textContent = el.dataset.src;
+    (code.closest('.highlighter-rouge') || code.parentElement).replaceWith(el);
+    return el;
+  });
+
+  try {
+    const { default: mermaid } = await import('https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs');
+
+    const draw = async () => {
+      const dark = document.documentElement.getAttribute('data-theme') === 'dark';
+      mermaid.initialize({ startOnLoad: false, theme: dark ? 'dark' : 'neutral', securityLevel: 'strict' });
+      for (const el of nodes) {
+        el.removeAttribute('data-processed');
+        el.textContent = el.dataset.src;
+      }
+      await mermaid.run({ nodes });
+    };
+
+    await draw();
+    document.getElementById('theme-toggle')?.addEventListener('click', () => setTimeout(draw, 50));
+  } catch (err) {
+    console.warn('Diagrams could not be rendered:', err);
+    document.documentElement.dataset.mermaidError = String(err);
+  }
+</script>
+{% endif %}

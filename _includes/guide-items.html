@@ -1,0 +1,8 @@
+{% if include.numbered %}<ol class="guide-list">{% else %}<ul class="guide-list guide-list--plain">{% endif %}
+  {% for item in include.items %}
+  <li>
+    <a href="{{ item.url | relative_url }}">{{ item.title }}</a>
+    {% if item.summary %}<p class="muted">{{ item.summary }}</p>{% endif %}
+  </li>
+  {% endfor %}
+{% if include.numbered %}</ol>{% else %}</ul>{% endif %}

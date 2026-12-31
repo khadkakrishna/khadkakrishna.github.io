@@ -1,0 +1,70 @@
+# Controls how the guides in /guides are grouped and described.
+#
+# Folders under guides/ become categories. Each .md file inside is turned into a page
+# by _plugins/guides.rb (no front matter needed). Folders not listed here still show up,
+# at the end, with a title made from the folder name.
+
+sections:
+  - title: Study plans
+    categories: [data-engineering, ai-engineering, cybersecurity]
+  - title: Reference
+    categories: [apache-spark-databricks, system-design]
+  - title: Practice
+    categories: [python, sql-study-guide]
+
+categories:
+  data-engineering:
+    title: Data Engineering
+    label: 8-week study plan
+    description: A week-by-week plan covering data architecture, SQL and database internals, warehousing, pipelines, big data, cloud infrastructure, governance, and a system-design capstone.
+
+  ai-engineering:
+    title: AI Engineering
+    label: 6-week study plan
+    description: From math and ML foundations through deep learning, transformers, LLM APIs and fine-tuning, to agents, multi-agent systems, evaluation, and production.
+
+  cybersecurity:
+    title: Cybersecurity for Data Engineers
+    label: 12-week study plan
+    description: Security fundamentals, logging and telemetry, SIEM and detection engineering, security data pipelines, endpoint and cloud security data, incident response, and ML for security.
+
+  apache-spark-databricks:
+    title: Apache Spark & Databricks
+    label: 18 modules
+    description: Spark internals, DataFrames, Spark SQL, performance tuning, Delta Lake, streaming, the Databricks platform, security, and interview case studies.
+
+  system-design:
+    title: System Design
+    label: 18 topics
+    description: Short, focused notes from requirements and trade-offs to caching, storage engines, streams, search, and full product designs and engineering case studies.
+    groups:
+      01-foundations: Foundations
+      02-apis-services-and-protocols: APIs, Services & Protocols
+      03-data-modeling-and-sql: Data Modeling & SQL
+      04-nosql-partitioning-and-ids: NoSQL, Partitioning & IDs
+      05-caching-and-fast-reads: Caching & Fast Reads
+      06-distributed-coordination: Distributed Coordination
+      07-storage-engines: Storage Engines
+      08-async-work-and-streams: Async Work & Streams
+      09-search-and-retrieval: Search & Retrieval
+      10-analytics-and-sketches: Analytics & Sketches
+      11-realtime-social-and-feeds: Realtime, Social & Feeds
+      12-geo-matching-and-recs: Geo, Matching & Recs
+      13-media-files-and-cdn: Media, Files & CDN
+      14-reliability-and-operations: Reliability & Operations
+      15-service-and-data-designs: Service & Data Designs
+      16-product-designs: Product Designs
+      17-media-and-operations-designs: Media & Operations Designs
+      18-engineering-case-studies: Engineering Case Studies
+
+  python:
+    title: Python MCQs
+    label: 110 questions
+    description: Multiple-choice questions on mutability, references, closures, generators, scope, OOP, and concurrency, aimed at senior data and backend engineering interviews.
+
+  sql-study-guide:
+    title: SQL MCQs
+    label: Interactive quiz
+    description: An interactive study tool with 134 questions and concept cards across 13 SQL topics, with study and quiz modes. Opens in a new tab.
+    url: /guides/sql-study-guide
+    external: true

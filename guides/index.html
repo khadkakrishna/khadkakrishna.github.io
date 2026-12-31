@@ -1,15 +1,22 @@
 ---
 layout: page
 title: Guides
-description: Study guides and reference material on data engineering, SQL, and more.
+description: Study plans, reference notes, and practice questions on data engineering, AI, system design, and more.
 permalink: /guides/
 ---
 
+{% for section in site.data.guide_tree.sections %}
+<h2 class="section-title">{{ section.title }}</h2>
 <div class="feed">
+  {% for slug in section.categories %}
+  {% assign cat = site.data.guide_tree.categories[slug] %}
   <article class="feed-item">
-    <h2><a href="{{ '/guides/sql-study-guide' | relative_url }}" target="_blank" rel="noopener noreferrer">SQL MCQs — Comprehensive Reference</a></h2>
-    <p class="feed-excerpt">Multiple-choice questions covering fundamentals, joins, aggregations, window functions, and more. Good for interview prep and self-assessment.
-      <a class="more" href="{{ '/guides/sql-study-guide' | relative_url }}" target="_blank" rel="noopener noreferrer" aria-label="Open the SQL guide">»</a></p>
-    <span class="date">SQL · Interview prep</span>
+    <h3><a href="{{ cat.url | relative_url }}"{% if cat.external %} target="_blank" rel="noopener noreferrer"{% endif %}>{{ cat.title }}</a></h3>
+    <p class="feed-excerpt">{{ cat.description }}
+      <a class="more" href="{{ cat.url | relative_url }}"{% if cat.external %} target="_blank" rel="noopener noreferrer"{% endif %} aria-label="Open {{ cat.title }}">»</a></p>
+    <span class="date">{{ cat.label }}{% unless cat.external %} · {{ cat.count }} page{% if cat.count != 1 %}s{% endif %}{% endunless %}</span>
   </article>
+  {% unless forloop.last %}<hr class="divider">{% endunless %}
+  {% endfor %}
 </div>
+{% endfor %}

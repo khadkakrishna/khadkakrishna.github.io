@@ -62,7 +62,9 @@ bundles them. They are harmless on Ruby 3.3 and on GitHub Actions.
 | `_data/certifications.yml` | Certifications shown on the About page |
 | `about.html` | About page: intro and work experience |
 | `posts/index.html` | Paginated post archive |
-| `guides/` | Guides index and the standalone SQL study guide |
+| `guides/` | Guides index, one folder of Markdown files per topic, and the standalone SQL quiz |
+| `_data/guides.yml` | Order, titles, and descriptions for the guide topics |
+| `_plugins/guides.rb` | Turns every `guides/<topic>/**.md` file into a page (no front matter needed) |
 | `assets/theme-toggle.js` | Light/dark mode toggle (saved in `localStorage`) |
 
 ## Customization
@@ -81,7 +83,20 @@ bundles them. They are harmless on Ruby 3.3 and on GitHub Actions.
   ```
 - **Books and certifications**: edit `_data/books.yml` and `_data/certifications.yml`.
 - **Styling**: edit `_sass/styles.scss`. Colors, text width and dark mode are CSS variables at the top of the file.
-- **Guides**: add an entry to `guides/index.html`. `guides/sql-study-guide.html` is a self-contained page that is not processed by Jekyll, so its colors and fonts are copied from `_sass/styles.scss`. If you change the site palette, update the `:root` and `body.light` variables at the top of that file too.
+- **Guides**: see [Guides](#guides) below.
+- **Guides (SQL quiz)**: `guides/sql-study-guide.html` is a self-contained page that is not processed by Jekyll, so its colors and fonts are copied from `_sass/styles.scss`. If you change the site palette, update the `:root` and `body.light` variables at the top of that file too.
+
+## Guides
+
+Each folder under `guides/` is a topic, and every `.md` file inside it becomes a page automatically.
+
+- **Add a guide:** drop a Markdown file into a topic folder. The first `# Heading` becomes the page title, and a first blockquote (`> **TLDR:** ...`) becomes the summary shown in listings.
+- **Add a topic:** create a new folder under `guides/`. It appears at the end of the guides index until you add it to `_data/guides.yml`, where you set its title, description, label and position.
+- **Ordering:** study-plan and README files come first, then files sort by the numbers in their names (`week-2` before `week-10`, `01-` before `02-`). Sub-folders become collapsible groups. Their titles can be set under `groups:` in `_data/guides.yml`.
+- **Links between guides:** relative links like `[Module 1](modules/01-spark-fundamentals.md)` are rewritten to the right page.
+- **Diagrams:** fenced `mermaid` code blocks are drawn as diagrams in the browser (Mermaid is loaded from the jsDelivr CDN, and the source stays visible as text if it can't load).
+- **Code samples:** `{{ }}` and `{% %}` inside guides are safe, because Liquid is turned off for guide pages.
+- **The raw `.md` files are not published.** Only the rendered pages are.
 
 ## Deployment
 
