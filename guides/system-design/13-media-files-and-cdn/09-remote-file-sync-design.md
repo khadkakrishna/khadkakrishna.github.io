@@ -106,6 +106,23 @@ def sync_file(api, store, path: str, file_id: str, base_version: int) -> str:
     return "ok"
 ```
 
+## Detect a concurrent edit with a common base
+
+A laptop and phone sync from the same version. Compare both local and remote content to that base. A changed remote file alone requires a download. Divergent edits on both sides require reconciliation.
+
+```python
+def conflict(base, local, remote):
+    return local != base and remote != base and local != remote
+for pair in [("a", "b"), ("b", "b"), ("b", "c")]:
+    print(conflict("a", *pair))
+```
+
+```text
+False
+False
+True
+```
+
 ## Common Interview Questions
 
 - Walk me through the high-level architecture of a Dropbox-like file sync system. What are the major components?
@@ -119,6 +136,16 @@ def sync_file(api, store, path: str, file_id: str, base_version: int) -> str:
 - **Dropbox** -- Pioneered block-level delta sync with content-defined chunking and cross-user deduplication. Dropbox's sync engine maintains a local SQLite database of file metadata and uses a combination of OS file-system events and periodic scans for change detection. Their server-side metadata is stored in a sharded MySQL database with a custom notification service for real-time sync.
 - **Google Drive** -- Uses a change-feed API that clients poll for updates. Google Drive supports real-time collaborative editing for Google Docs formats (using OT-based merging) while treating binary files (PDFs, images) as opaque blobs with last-writer-wins conflict resolution.
 - **OneDrive (Files On-Demand)** -- Implements smart sync at the OS level using cloud file providers (Windows Cloud Files API, macOS File Provider). Files appear as placeholders in the file system and are hydrated (downloaded) on demand when opened, saving disk space on devices with limited storage.
+
+## Review questions
+
+**1. Why accept identical concurrent changes?**
+
+Their resulting bytes agree. Preserve version history while avoiding a needless conflict copy.
+
+**2. What about a delete racing with an edit?**
+
+Represent deletion as an explicit version and preserve the competing edit until the conflict policy resolves it.
 
 ## Useful Links
 

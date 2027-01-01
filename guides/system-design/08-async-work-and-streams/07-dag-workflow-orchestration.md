@@ -103,6 +103,22 @@ def _with_retry(name, retries):
 print(run_dag(DAG))
 ```
 
+## Compute the earliest publication time
+
+Two transforms depend on ingestion and can run together. Publication waits for both. Traverse tasks in topological order and add each duration to the latest prerequisite finish.
+
+```python
+end = {}
+tasks = [("read", 2, []), ("a", 8, ["read"]), ("b", 3, ["read"]), ("write", 1, ["a", "b"])]
+for name, duration, deps in tasks:
+    end[name] = duration + max((end[d] for d in deps), default=0)
+print(end)
+```
+
+```text
+{'read': 2, 'a': 10, 'b': 5, 'write': 11}
+```
+
 ## Common Interview Questions
 
 - What is a DAG, and why is it the right abstraction for workflow orchestration?
@@ -116,6 +132,16 @@ print(run_dag(DAG))
 - **Airbnb (Apache Airflow)**: Airbnb created Airflow to orchestrate their data pipelines. They run thousands of DAGs daily for ETL, data quality checks, ML model training, and business reporting. Airflow's scheduler manages dependencies, retries, and backfills across hundreds of data sources.
 - **Spotify (Luigi + Flyte)**: Spotify initially used Luigi and later adopted Flyte for workflow orchestration, managing pipelines that process billions of music streaming events daily for recommendations, personalization, and royalty calculations.
 - **Uber (Cadence/Temporal)**: Uber uses Temporal (evolved from their internal Cadence project) for business-critical workflows including trip management, driver payments, marketing campaigns, and customer support ticket routing. Temporal's durable execution guarantees ensure workflows complete even through infrastructure failures.
+
+## Review questions
+
+**1. Does halving B help this run?**
+
+No. A still finishes last. Optimize the critical path first.
+
+**2. What assumption can invalidate the result?**
+
+A single worker may serialize A and B. Include resource constraints when forecasting wall time.
 
 ## Useful Links
 

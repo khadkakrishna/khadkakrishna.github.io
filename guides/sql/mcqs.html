@@ -1,0 +1,59 @@
+---
+layout: guide
+guide_page: true
+title: SQL MCQs
+category_title: SQL
+category_url: /guides/sql/
+permalink: /guides/sql/mcqs/
+label: 134 questions · 13 topics
+prev:
+  title: SQL Concepts
+  url: /guides/sql/concepts/
+next:
+  title: Interactive SQL quiz
+  url: /guides/sql/quiz/
+---
+<p id="sql">Pick an option, then select <strong>Show answer</strong> to check your reasoning. <a href="{{ '/guides/sql/quiz/' | relative_url }}">Take the interactive quiz</a> to track your score.</p>
+
+  <table>
+    <thead><tr><th>Topic</th><th>Questions</th><th>Concepts</th></tr></thead>
+    <tbody>
+      {% for section in site.data.sql.mcqs %}
+      <tr>
+        <td><a href="#sql-{{ section.questions.first.n }}">{{ section.title | escape }}</a></td>
+        <td>Q{{ section.questions.first.n }}–Q{{ section.questions.last.n }}</td>
+        <td><a href="{{ '/guides/sql/concepts/' | relative_url }}#topic-{{ section.id }}" aria-label="Review {{ section.title | escape }}">Review</a></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+
+{% for section in site.data.sql.mcqs %}
+<hr>
+<h2 id="sql-{{ section.questions.first.n }}">{{ section.title | escape }}</h2>
+<p><a href="{{ '/guides/sql/concepts/' | relative_url }}#topic-{{ section.id }}">Review this topic</a> · <a href="#sql">All topics</a></p>
+{% for q in section.questions %}
+{% unless forloop.first %}<hr>{% endunless %}
+<h3 id="sql-q{{ q.n }}">{{ q.n }}. {{ q.text }}</h3>
+{% if q.code %}
+{% highlight sql %}{{ q.code }}{% endhighlight %}
+{% endif %}
+<ol type="A">
+  {% for option in q.options %}
+  <li>{{ option[1] }}</li>
+  {% endfor %}
+</ol>
+
+<details class="mcq-answer">
+  <summary><span>Show answer</span> <span>Hide answer</span></summary>
+  <h4>Answer</h4>
+  <p><strong>{{ q.ans }}.</strong> {{ q.options[q.ans] }}</p>
+
+  <h4>Why?</h4>
+  <p>{{ q.exp }}</p>
+  {% if q.expCode %}
+  {% highlight sql %}{{ q.expCode }}{% endhighlight %}
+  {% endif %}
+</details>
+{% endfor %}
+{% endfor %}

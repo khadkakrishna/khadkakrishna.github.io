@@ -87,6 +87,22 @@ for buf in [25, 12, 4, 3, 18, 22]:    # buffer seconds after each segment
     print(f"buffer={buf:>2}s -> {LADDER[level][0]}")
 ```
 
+## Calculate rendition storage versus delivery
+
+A ten-minute upload produces three bitrate variants. Storage includes every variant while a viewer selects one per segment. Estimate decimal megabytes, ignoring audio, headers and bitrate variation.
+
+```python
+seconds = 600
+rates = [1, 3, 6]
+print(seconds * sum(rates) / 8)
+print((300 * rates[0] + 300 * rates[2]) / 8)
+```
+
+```text
+750.0
+262.5
+```
+
 ## Common Interview Questions
 
 - Design the video upload and transcoding pipeline for a platform that receives 100,000 video uploads per hour.
@@ -100,6 +116,16 @@ for buf in [25, 12, 4, 3, 18, 22]:    # buffer seconds after each segment
 - **YouTube**: The world's largest video platform, serving over a billion hours of video daily, using a global CDN, sophisticated transcoding pipeline (supporting AV1), and AI-powered content moderation at massive scale.
 - **Netflix**: Invested heavily in video encoding optimization (including per-scene encoding that adjusts bitrate based on content complexity) and operates Open Connect, their own CDN with servers embedded in ISP networks worldwide.
 - **TikTok**: Processes millions of short-form video uploads daily with automated moderation, using efficient mobile-optimized encoding and a global CDN to deliver content with minimal latency.
+
+## Review questions
+
+**1. Why does the viewer consume only 262.5 MB?**
+
+Half the playback uses 1 Mbps and half uses 6 Mbps. The middle variant is stored but never fetched.
+
+**2. Which metric justifies adding a variant?**
+
+Compare reduced rebuffering or startup delay for affected viewers with extra encoding and storage cost.
 
 ## Useful Links
 

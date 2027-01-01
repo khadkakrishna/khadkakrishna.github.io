@@ -275,6 +275,21 @@ Your capstone should demonstrate:
 
 ---
 
+## Defend a capstone result with evidence
+
+A portfolio claim about coverage needs a defined input population and observable outputs. Reconcile synthetic event IDs at collection, normalization and reporting. Localize a missing event to the first stage that lost it.
+
+```python
+stages = [("input", {1, 2, 3}), ("parsed", {1, 3}), ("report", {1})]
+for (a, before), (b, after) in zip(stages, stages[1:]):
+    print(a, b, sorted(before - after))
+```
+
+```text
+input parsed [2]
+parsed report [3]
+```
+
 ## Scenario-Based Interview Questions
 
 ### Question 1: Full System Design
@@ -338,6 +353,7 @@ Your capstone should demonstrate:
   5. **Two-stage evaluation:** Stage 1 (fast): simple field matching. Stage 2 (slow): complex correlation only for events that pass stage 1
   6. **Enrichment optimization:** GeoIP and threat intel from in-memory stores, not external calls
 - **Architecture change:**
+
   ```
   Events → Fast Filter (Stage 1: field match) → 95% eliminated
            → Enrichment (in-memory) 
@@ -437,3 +453,17 @@ Your capstone should demonstrate:
   - Insider threat investigations should have a separate access track (not visible to the subject's management chain)
   - Data retention for investigation: preserve evidence with legal hold
 - **Key principle:** The system treats everyone equally regardless of rank. The investigation process has appropriate governance to handle sensitive cases.
+
+## Review questions
+
+**1. Is every disappearance a bug?**
+
+A documented filter can intentionally exclude a row. Show accepted, filtered and quarantined totals separately.
+
+**2. What does this test miss?**
+
+Sets erase duplicates. Add multiplicity checks and field-level assertions for transformations.
+
+**3. How do you make a demonstration repeatable?**
+
+Ship synthetic fixtures, pinned dependencies, expected results and the exact run command.

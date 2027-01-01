@@ -102,6 +102,21 @@ ORDER BY pages DESC
 LIMIT 10;
 ```
 
+## Combine hit rates across layers
+
+The process cache handles 80% of requests. The shared cache handles 90% of what remains. Its denominator is smaller, so adding the percentages would double-count traffic.
+
+```python
+requests = 10000
+local_hits = requests * 80 // 100
+shared_hits = (requests - local_hits) * 90 // 100
+print(local_hits, shared_hits, requests - local_hits - shared_hits)
+```
+
+```text
+8000 1800 200
+```
+
 ## Common Interview Questions
 
 1. **Explain the cache-aside pattern and its failure modes.** Discuss how the application checks the cache first, loads from the database on a miss, and stores the result. Cover race conditions where a stale value might be written back after an invalidation, and how stampedes occur when many requests miss simultaneously.
@@ -121,6 +136,16 @@ LIMIT 10;
 - **MySQL InnoDB buffer pool in e-commerce:** A large e-commerce platform serving product catalog queries provisions database servers with 256 GB of RAM and configures the buffer pool at 200 GB. The working set of active product pages, pricing data, and inventory status fits comfortably in the buffer pool, achieving a 99.97% hit ratio. During flash sales, the hot pages for promoted products are already cached, preventing disk I/O spikes.
 
 - **Multi-layer caching at a SaaS platform:** A B2B SaaS application uses Caffeine as an L1 in-process cache (holding session data and feature flags), Redis as an L2 distributed cache (holding tenant configuration and query results), and CloudFront as an edge cache (serving API documentation and static assets). Each layer reduces the load on the tier below it, and the system gracefully degrades by extending TTLs if the Redis cluster becomes unavailable.
+
+## Review questions
+
+**1. How many origin reads follow a local cache restart?**
+
+If the shared hit rate remains 90%, one thousand reads reach the origin.
+
+**2. Why might it change?**
+
+Cold local caches send different keys and more simultaneous requests to the shared tier.
 
 ## Useful Links
 

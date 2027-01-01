@@ -114,6 +114,23 @@ def worker_loop():
                 tasks[body["task_id"]] = "RETRYING"
 ```
 
+## Model the handoff to a worker
+
+A client loses its acknowledgment and resubmits the same export. Give both calls the same durable job identity so the client can poll an existing job even after it finishes.
+
+```python
+jobs = {}
+for request in ["r7", "r7", "r8"]:
+    job = jobs.setdefault(request, len(jobs) + 1)
+    print(request, job)
+```
+
+```text
+r7 1
+r7 1
+r8 2
+```
+
 ## Common Interview Questions
 
 - When should you move work from the synchronous request path to an async background worker?
@@ -127,6 +144,16 @@ def worker_loop():
 - **Stripe payment processing**: When a payment is initiated, Stripe returns immediately with a payment intent ID. The actual payment processing (communicating with card networks, fraud checks, settlement) happens asynchronously. Clients poll the payment intent status or receive a webhook when the payment succeeds or fails.
 - **GitHub Actions**: When a push triggers a CI/CD workflow, GitHub immediately acknowledges the push and enqueues the workflow run. Worker machines pick up jobs from the queue and execute them asynchronously. Users can check the status via the UI or API.
 - **Slack file uploads**: When a user uploads a file, Slack returns immediately and shows a placeholder. The file processing (virus scanning, thumbnail generation, text extraction for search) happens asynchronously. The file becomes fully available once all background processing completes.
+
+## Review questions
+
+**1. When can the API acknowledge acceptance?**
+
+Once the job and input reference are durable and the dispatch mechanism can recover after a crash.
+
+**2. What prevents duplicate output on worker retry?**
+
+Publish to a stable destination with a conditional write or a persisted completion receipt.
 
 ## Useful Links
 

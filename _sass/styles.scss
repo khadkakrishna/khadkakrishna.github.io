@@ -286,6 +286,7 @@ pre {
 
 .guide-body {
   .highlighter-rouge { margin: 0 0 1.25rem; }
+  figure.highlight { margin: 0 0 1.25rem; }
   .highlight, .highlight pre { background: var(--code-bg) !important; }
   pre { margin: 0; font-size: 0.8rem; }
   pre.mermaid {
@@ -296,6 +297,36 @@ pre {
   h2 { scroll-margin-top: 1rem; }
   h3, h4 { scroll-margin-top: 1rem; }
   h4 { font: 700 1rem var(--sans); margin: 1.5rem 0 0.25rem; }
+}
+
+.mcq-answer {
+  margin-bottom: 1.25rem;
+  summary {
+    width: fit-content;
+    padding: 0.65rem 0.9rem;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    color: var(--accent);
+    font: 600 0.9rem/1.5 var(--sans);
+    cursor: pointer;
+    &:hover, &:focus-visible { border-color: currentColor; background: var(--hero-bg); }
+  }
+  &[open] summary { margin-bottom: 1rem; }
+  &:not([open]) summary span:last-child, &[open] summary span:first-child { display: none; }
+}
+
+.sql-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.25rem;
+  font: 600 0.9rem/1.5 var(--sans);
+  a { color: var(--accent); }
+}
+
+.sql-lesson {
+  border-top: 1px solid var(--border);
+  h3 { margin-bottom: 0.85rem; }
+  .sql-links { margin-bottom: 2rem; }
 }
 
 // ---- Guide pages: sticky table of contents on the left ----

@@ -84,6 +84,21 @@ print(str(oid), len(oid.binary) * 8, "bits")
 print(decode_snowflake(1541815603606036480))
 ```
 
+## Budget key width across indexes
+
+Compare raw binary key sizes for a 64-bit ID, a 12-byte ObjectId and a 16-byte UUID. Assume one hundred million records with four stored copies of each key. Real index pages also have pointers and slack.
+
+```python
+for width in (8, 12, 16):
+    print(width, width * 100_000_000 * 4 / 1e9, "GB")
+```
+
+```text
+8 3.2 GB
+12 4.8 GB
+16 6.4 GB
+```
+
 ## Common Interview Questions
 
 - **"You're designing a social media platform. Which ID format would you choose for posts, and why?"** This tests your ability to reason about specific requirements. Posts need to be time-sortable for feed rendering, the system will generate millions per day, and IDs will be stored in indexes and referenced by foreign keys. A Snowflake-style ID is typically the best answer: 64 bits keeps storage compact, time-ordering enables efficient range queries for feeds, and the machine-ID coordination is manageable for a system you control.
@@ -97,6 +112,16 @@ print(decode_snowflake(1541815603606036480))
 - **MongoDB Atlas at Scale:** MongoDB ObjectIds are the default `_id` for every document in MongoDB, processing hundreds of billions of writes across MongoDB Atlas clusters worldwide. The timestamp-prefixed design enables the `$natural` sort optimization and allows MongoDB's WiredTiger storage engine to write ObjectIds with better locality than random UUIDs. Large MongoDB deployments rely on ObjectId's embedded timestamp for efficient time-range queries without maintaining a separate index on creation time.
 - **Twitter's Tweet IDs:** Twitter migrated from MySQL auto-incrementing IDs to Snowflake IDs around 2010 when their infrastructure scaled beyond what a single database could handle. Every tweet, direct message, and user action received a 64-bit Snowflake ID. The time-ordered nature of these IDs enabled Twitter's timeline service to fetch tweets in chronological order using simple ID range queries, and the compact 64-bit size kept their massive indexes manageable.
 - **Stripe's API Identifiers:** Stripe uses prefixed identifiers (e.g., `ch_` for charges, `pi_` for payment intents) that combine a type prefix with a unique ID. Externally, these look like opaque strings, but internally Stripe can use whatever ID generation strategy is optimal for each entity type. This pattern -- exposing a formatted external ID while using an efficient internal ID -- is common in systems that need both human-readable identifiers and storage efficiency.
+
+## Review questions
+
+**1. Why can storing text change the outcome?**
+
+Printable encodings add digits and separators. Measure the actual column and index representation.
+
+**2. Does time ordering establish transaction order?**
+
+Generating a key precedes commit. A slow transaction can finish after a later ID.
 
 ## Useful Links
 

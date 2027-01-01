@@ -99,6 +99,20 @@ LOAD 'auto_explain';
 SET auto_explain.log_min_duration = '500ms';
 ```
 
+## Spot a cardinality estimation error
+
+A planner treats two filters as independent. In a shop where all premium orders use express delivery, multiplying their marginal frequencies underestimates the joint result. That error can multiply across joins.
+
+```python
+orders = 100000
+premium, express = 0.1, 0.2
+print(round(orders * premium * express), round(orders * premium))
+```
+
+```text
+2000 10000
+```
+
 ## Common Interview Questions
 
 - How would you diagnose a slow query in PostgreSQL using EXPLAIN ANALYZE?
@@ -112,6 +126,16 @@ SET auto_explain.log_min_duration = '500ms';
 - **pgMustard:** pgMustard is a tool that analyzes PostgreSQL EXPLAIN output and highlights performance issues, such as incorrect row estimates, missing indexes, and inefficient join strategies. It is used by database teams to systematically optimize slow queries.
 - **Auto Explain at scale:** Companies like Datadog and PlanetScale use PostgreSQL's `auto_explain` module to automatically log execution plans for slow queries, enabling performance analysis without manually running EXPLAIN on individual queries.
 - **Citus distributed query planning:** Citus (distributed PostgreSQL) extends the query planner to handle distributed queries across shards. It must decide whether to push a query to individual shards, merge results from multiple shards, or pull data to the coordinator for processing.
+
+## Review questions
+
+**1. How large is the error?**
+
+The estimate is 2,000 rows for 10,000 actual matches. Repeated index probes may cost five times the estimate.
+
+**2. Where should investigation start?**
+
+Compare estimated and observed rows from the leaves upward and inspect the first large discrepancy.
 
 ## Useful Links
 

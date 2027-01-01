@@ -609,6 +609,21 @@ class ImmutableAuditLog:
 
 ---
 
+## Compare detection rates at the same grain
+
+One source reports one row per event. A second emits one summary with a count. Counting rows changes the denominator and can reverse comparisons between sources. Aggregate matched and total event counts separately.
+
+```python
+windows = [(1, 2), (9, 98)]
+print(round(sum(m / n for m, n in windows) / len(windows), 3))
+print(sum(m for m, _ in windows) / sum(n for _, n in windows))
+```
+
+```text
+0.296
+0.1
+```
+
 ## Scenario-Based Interview Questions
 
 ### Question 1: Security Data Modeling
@@ -656,6 +671,7 @@ class ImmutableAuditLog:
   - **Communication:** Emails to personal accounts, large attachments to external recipients
   - **Anomaly vs. baseline:** Compare current 7-day behavior to their previous 90-day baseline
 - **Risk scoring:**
+
   ```
   risk_score = Σ (feature_anomaly_score × feature_weight)
   
@@ -664,6 +680,7 @@ class ImmutableAuditLog:
   Low weight: login time changes, device changes
   ```
 - **Pipeline:**
+
   ```
   HR feed (departing employees) → Watch list
   Daily batch job → Compute features for watch list users
@@ -695,6 +712,7 @@ class ImmutableAuditLog:
   - Materialized views for common pivot patterns
 - **Hunting notebook:**
   - Jupyter with pre-built pivot functions
+
   ```python
   # One function call instead of manual queries
   timeline = hunt.build_entity_timeline(
@@ -729,6 +747,7 @@ class ImmutableAuditLog:
   | Log integrity verification | 10.5.5 | Weekly |
   | 90-day access review | 10.7 | Quarterly |
 - **Pipeline:**
+
   ```
   CDE logs → Kafka → Normalized storage (immutable) 
   → Daily aggregation job → Report generation → PDF/dashboard
@@ -763,3 +782,17 @@ class ImmutableAuditLog:
   - Exclude known anomalous periods from baseline computation
   - Seasonal adjustments: weekday vs. weekend, business hours vs. off-hours
   - Gradual baseline update: if behavior changes legitimately over time, baseline adapts
+
+## Review questions
+
+**1. Which statistic describes a randomly selected event?**
+
+Ten of one hundred events matched. The unweighted mean gives each window equal influence.
+
+**2. How do you handle an empty window?**
+
+Distinguish confirmed zero volume from missing telemetry before computing a rate.
+
+**3. Why retain the original source type?**
+
+It lets you trace a metric change back to a parser or aggregation change.

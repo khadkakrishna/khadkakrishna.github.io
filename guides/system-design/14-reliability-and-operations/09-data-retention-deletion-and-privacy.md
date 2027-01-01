@@ -103,6 +103,20 @@ INSERT INTO deletion_audit (subject_hash, store)
 SELECT digest(id::text || 'pepper', 'sha256'), 'postgres' FROM purged;  -- needs pgcrypto
 ```
 
+## Follow a deletion through derived data
+
+Removing the source row leaves possible copies in projections. Track each destination separately and mark completion only after its own verification step. This toy inventory uses synthetic IDs.
+
+```python
+copies = {"source": {1}, "index": {1, 2}, "cache": {2}}
+subject = 2
+print(sorted(name for name, ids in copies.items() if subject in ids))
+```
+
+```text
+['cache', 'index']
+```
+
 ## Common Interview Questions
 
 - How would you implement the right to be forgotten in a microservices architecture where user data is stored across 20 different services?
@@ -116,6 +130,16 @@ SELECT digest(id::text || 'pepper', 'sha256'), 'postgres' FROM purged;  -- needs
 - **Google**: Provides detailed transparency reports on deletion requests and has built sophisticated data lifecycle management systems to handle GDPR compliance across their vast data infrastructure.
 - **Slack**: Implements workspace-level data retention policies that allow administrators to set different retention periods for messages, files, and other content types, with automated deletion enforcement.
 - **Apple**: Uses differential privacy techniques to collect usage data for product improvement while maintaining individual user privacy, setting an industry benchmark for privacy-preserving analytics.
+
+## Review questions
+
+**1. Why can an old backup reintroduce removed data?**
+
+It predates the deletion. Reconcile subsequent deletions before restored records become available again.
+
+**2. What should the completion record hold?**
+
+Use a minimal reference to the request, destination outcomes and verification times under the applicable retention policy.
 
 ## Useful Links
 

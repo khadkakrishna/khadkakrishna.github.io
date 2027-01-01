@@ -120,6 +120,23 @@ repo.save(Order("o-1", "c-9", 4_999))
 assert repo.find_by_id("o-1").total_cents == 4_999
 ```
 
+## Test the repository contract
+
+A fake repository that returns a mutable internal object can make a missing save look correct. Model a detached read and check the stored record after editing the returned copy.
+
+```python
+store = {7: {"status": "open"}}
+def load(key):
+    return store[key].copy()
+ticket = load(7)
+ticket["status"] = "closed"
+print(load(7)["status"])
+```
+
+```text
+open
+```
+
 ## Common Interview Questions
 
 - What problem does the repository pattern solve, and when is it overkill?
@@ -133,6 +150,16 @@ assert repo.find_by_id("o-1").total_cents == 4_999
 - **Spring Data (Java):** Spring Data's `JpaRepository` interface is one of the most widely used implementations of the repository pattern. Developers define an interface extending `JpaRepository`, and Spring auto-generates the implementation, including standard CRUD operations and derived query methods from method names.
 - **Django (Python):** Django's Manager and QuerySet API serves a similar role to the repository pattern, providing a collection-like interface for model objects. Custom managers encapsulate query logic in a way that mirrors the repository pattern.
 - **Clean Architecture (Uncle Bob):** Robert C. Martin's Clean Architecture explicitly places repository interfaces at the boundary between the domain layer and the infrastructure layer, making the repository pattern a first-class architectural concept.
+
+## Review questions
+
+**1. What should a save test verify?**
+
+Load the record again through a fresh repository and verify the persisted change.
+
+**2. Which behavior needs a real database?**
+
+Concurrent updates, unique constraints and transaction rollback depend on actual storage semantics.
 
 ## Useful Links
 

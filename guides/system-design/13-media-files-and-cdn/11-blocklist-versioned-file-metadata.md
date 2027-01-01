@@ -119,6 +119,22 @@ WHERE old.version < :retention_cutoff
                     AND cur.version >= :retention_cutoff);
 ```
 
+## Keep shared blocks alive across versions
+
+Two file revisions share blocks and one revision repeats a block. Count references across every retained manifest before reclaiming any bytes. The block list itself still preserves order and repetition.
+
+```python
+from collections import Counter
+old, new = ["a", "b", "a"], ["a", "c"]
+refs = Counter(old + new)
+refs.subtract(old)
+print(sorted(k for k, n in refs.items() if n == 0))
+```
+
+```text
+['b']
+```
+
 ## Common Interview Questions
 
 - How would you design the metadata schema for a file sync system that supports versioning and efficient diff computation?
@@ -132,6 +148,16 @@ WHERE old.version < :retention_cutoff
 - **Dropbox** -- Maintains versioned blocklists in a sharded metadata database. Each file save creates a new version entry with an updated blocklist. Dropbox keeps version history for 30 days (free) or 180 days (paid) and uses reference counting for garbage collection of orphaned blocks. Their conflict resolution creates a "conflicted copy" file when two devices edit the same file offline.
 - **Git** -- Stores file content as blob objects identified by SHA-1 hashes, with tree objects representing directory listings (analogous to blocklists). Each commit points to a tree and a parent commit, forming a version DAG. Git's garbage collection (`git gc`) repacks loose objects and removes unreachable objects from the object store.
 - **Perforce Helix Core** -- A version control system used in game development that stores versioned file metadata with depot-level deduplication. Each file revision is tracked with full metadata including the changelist number, file type, and the actual content (or a pointer to shared storage for identical revisions).
+
+## Review questions
+
+**1. Why is a still retained?**
+
+Deleting the old manifest removes two references but one remains in the new version.
+
+**2. What must happen before physical reclamation?**
+
+Protect concurrent readers and publishers, then verify that no retained or in-flight manifest still references the candidate.
 
 ## Useful Links
 

@@ -107,6 +107,24 @@ udp_demo()
 tcp_demo()
 ```
 
+## Choose a delivery rule for live positions
+
+A late position can make a marker jump backward. With independent datagrams, use a sequence within a session to keep the freshest update. This discards obsolete state and assumes no counter wrap.
+
+```python
+latest = -1
+for seq in [4, 6, 5, 6, 8]:
+    if seq > latest:
+        print(seq)
+        latest = seq
+```
+
+```text
+4
+6
+8
+```
+
 ## Common Interview Questions
 
 - When would you choose UDP over TCP for a new application protocol?
@@ -120,6 +138,16 @@ tcp_demo()
 - **Google's deployment of QUIC:** Google developed QUIC and deploys it across YouTube, Google Search, and Gmail. As of recent measurements, QUIC handles a significant portion of Google's internet traffic, providing measurable latency improvements, especially on lossy mobile networks.
 - **Online gaming:** Games like Fortnite and Valorant use UDP for player state synchronization because the game loop runs at 60+ ticks per second and stale position data is worse than no data. They implement custom reliability on top of UDP for critical messages (like score updates).
 - **Cloudflare's HTTP/3 adoption:** Cloudflare has rolled out HTTP/3 (QUIC) across their CDN edge, providing faster page loads for websites that enable it, particularly on high-latency or lossy connections common in mobile and emerging markets.
+
+## Review questions
+
+**1. Would this work for file transfer?**
+
+Discarding missing or late pieces leaves holes. A reliable ordered transport provides different guarantees.
+
+**2. What happens after sender restart?**
+
+Use a fresh session identity so a reset counter can start a new sequence.
 
 ## Useful Links
 

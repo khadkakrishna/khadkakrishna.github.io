@@ -1,25 +1,30 @@
-# All Python MCQs — Comprehensive Reference
+# Python MCQs
 
-> **110 questions** covering mutability, references, default arguments, closures, generators, scope, OOP, concurrency, and object behavior. Targeted at Senior Data Engineer and Backend Engineer interviews.
+> **110 questions** on Python behavior, from mutable defaults and closures to generators, threading and async code.
+
+## Topics {#python}
+
+Predict the output or exception, then select **Show answer** to check your reasoning.
+
+| Topic | Questions |
+|---|---|
+| [Mutability, identity and references](#python-1) | Q1–Q15 |
+| [Classes, scope and expressions](#python-16) | Q16–Q25 |
+| [Function arguments, exceptions and dictionaries](#python-26) | Q26–Q31 |
+| [Iterators, types and inheritance](#python-32) | Q32–Q40 |
+| [Sorting, closures and built-ins](#python-41) | Q41–Q50 |
+| [Threads, locks and the GIL](#python-51) | Q51–Q60 |
+| [Futures, async and multiprocessing](#python-61) | Q61–Q70 |
+| [Copying, memory and context managers](#python-71) | Q71–Q80 |
+| [Assignment, collections and exceptions](#python-81) | Q81–Q90 |
+| [Iteration, scope and Boolean logic](#python-91) | Q91–Q98 |
+| [Concurrency and object behavior](#python-99) | Q99–Q110 |
 
 ---
 
-## Sections
+## Mutability, identity and references {#python-1}
 
-| # | Topic | Questions |
-|---|---|---|
-| 1 | Mutability & References | Q1–Q15 |
-| 2 | Default Arguments & Closures | Q16–Q23 |
-| 3 | Generators & Iterators | Q24–Q31 |
-| 4 | Classes, OOP & MRO | Q32–Q39 |
-| 5 | Built-in Behaviors & Edge Cases | Q40–Q66 |
-| 6 | Decorators & Context Managers | Q67–Q70 |
-| 7 | Concurrency: GIL, Threading, Multiprocessing & Async | Q71–Q85 |
-| 8 | Object Identity, Memory & Advanced Edge Cases | Q86–Q110 |
-
----
-
-# 1. Mutable Default Argument
+### 1. Mutable Default Argument
 
 ```python
 def add_item(item, lst=[]):
@@ -30,14 +35,17 @@ print(add_item(1))
 print(add_item(2))
 ```
 
-### Output
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
+#### Output
 
 ```python
 [1]
 [1, 2]
 ```
 
-### Why?
+#### Why?
 
 Default arguments are evaluated **once** when the function is defined.
 
@@ -51,9 +59,11 @@ def add_item(item, lst=None):
     return lst
 ```
 
+</details>
+
 ---
 
-# 2. List Multiplication Trap
+### 2. List Multiplication Trap
 
 ```python
 arr = [[0] * 3] * 3
@@ -63,7 +73,10 @@ arr[0][0] = 1
 print(arr)
 ```
 
-### Output
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
+#### Output
 
 ```python
 [
@@ -73,7 +86,7 @@ print(arr)
 ]
 ```
 
-### Why?
+#### Why?
 
 All rows reference the same inner list.
 
@@ -83,9 +96,11 @@ Correct:
 arr = [[0] * 3 for _ in range(3)]
 ```
 
+</details>
+
 ---
 
-# 3. is vs ==
+### 3. is vs ==
 
 ```python
 a = [1,2]
@@ -95,7 +110,10 @@ print(a == b)
 print(a is b)
 ```
 
-### Output
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
+#### Output
 
 ```python
 True
@@ -106,9 +124,11 @@ False
 
 `is` → object identity
 
+</details>
+
 ---
 
-# 4. Integer Caching
+### 4. Integer Caching
 
 ```python
 a = 256
@@ -116,6 +136,9 @@ b = 256
 
 print(a is b)
 ```
+
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
 
 Output:
 
@@ -136,9 +159,11 @@ Can vary by implementation.
 
 Never use `is` for numeric equality.
 
+</details>
+
 ---
 
-# 5. Tuple Mutability Trick
+### 5. Tuple Mutability Trick
 
 ```python
 t = ([1,2], [3,4])
@@ -148,7 +173,10 @@ t[0].append(5)
 print(t)
 ```
 
-### Output
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
+#### Output
 
 ```python
 ([1,2,5], [3,4])
@@ -156,9 +184,11 @@ print(t)
 
 Tuple is immutable, but objects inside may be mutable.
 
+</details>
+
 ---
 
-# 6. Late Binding Closure
+### 6. Late Binding Closure
 
 ```python
 funcs = []
@@ -169,7 +199,10 @@ for i in range(3):
 print([f() for f in funcs])
 ```
 
-### Output
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
+#### Output
 
 ```python
 [2,2,2]
@@ -187,9 +220,11 @@ Fix:
 funcs.append(lambda i=i: i)
 ```
 
+</details>
+
 ---
 
-# 7. Scope Question
+### 7. Scope Question
 
 ```python
 x = 10
@@ -201,7 +236,10 @@ def func():
 func()
 ```
 
-### Output
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
+#### Output
 
 ```python
 UnboundLocalError
@@ -209,9 +247,11 @@ UnboundLocalError
 
 Python sees assignment and treats `x` as local.
 
+</details>
+
 ---
 
-# 8. Generator Exhaustion
+### 8. Generator Exhaustion
 
 ```python
 g = (x*x for x in range(3))
@@ -220,7 +260,10 @@ print(list(g))
 print(list(g))
 ```
 
-### Output
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
+#### Output
 
 ```python
 [0,1,4]
@@ -229,9 +272,11 @@ print(list(g))
 
 Generators are consumed once.
 
+</details>
+
 ---
 
-# 9. Dictionary Key Trick
+### 9. Dictionary Key Trick
 
 ```python
 d = {}
@@ -242,7 +287,10 @@ d[1] = "B"
 print(d)
 ```
 
-### Output
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
+#### Output
 
 ```python
 {True: 'B'}
@@ -256,9 +304,11 @@ True == 1
 
 and hash values are same.
 
+</details>
+
 ---
 
-# 10. Empty List Check
+### 10. Empty List Check
 
 ```python
 lst = []
@@ -268,6 +318,9 @@ if lst:
 else:
     print("No")
 ```
+
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
 
 Output:
 
@@ -288,13 +341,18 @@ None
 False
 ```
 
+</details>
+
 ---
 
-# 11. Set Duplicate Removal
+### 11. Set Duplicate Removal
 
 ```python
 print(len(set([1,1.0,True])))
 ```
+
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
 
 Output:
 
@@ -308,9 +366,11 @@ Because:
 1 == 1.0 == True
 ```
 
+</details>
+
 ---
 
-# 12. Shallow Copy
+### 12. Shallow Copy
 
 ```python
 import copy
@@ -324,6 +384,9 @@ b[0][0] = 100
 print(a)
 ```
 
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
 Output:
 
 ```python
@@ -336,9 +399,11 @@ Need:
 copy.deepcopy(a)
 ```
 
+</details>
+
 ---
 
-# 13. Finally Always Executes
+### 13. Finally Always Executes
 
 ```python
 def f():
@@ -350,6 +415,9 @@ def f():
 print(f())
 ```
 
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
 Output:
 
 ```python
@@ -358,9 +426,11 @@ Output:
 
 Finally overrides return.
 
+</details>
+
 ---
 
-# 14. String Interning
+### 14. String Interning
 
 ```python
 a = "hello"
@@ -368,6 +438,9 @@ b = "hello"
 
 print(a is b)
 ```
+
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
 
 Often:
 
@@ -383,9 +456,11 @@ Always use:
 ==
 ```
 
+</details>
+
 ---
 
-# 15. Mutable While Iterating
+### 15. Mutable While Iterating
 
 ```python
 nums = [1,2,3,4]
@@ -397,6 +472,9 @@ for n in nums:
 print(nums)
 ```
 
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
 Output:
 
 ```python
@@ -405,9 +483,13 @@ Output:
 
 Modifying during iteration can skip elements.
 
+</details>
+
 ---
 
-# 16. Class Variable vs Instance Variable
+## Classes, scope and expressions {#python-16}
+
+### 16. Class Variable vs Instance Variable
 
 ```python
 class A:
@@ -421,6 +503,9 @@ a1.x.append(1)
 print(a2.x)
 ```
 
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
 Output:
 
 ```python
@@ -429,9 +514,11 @@ Output:
 
 Shared class variable.
 
+</details>
+
 ---
 
-# 17. Exception Order
+### 17. Exception Order
 
 ```python
 try:
@@ -442,20 +529,28 @@ except ZeroDivisionError:
     print("Zero")
 ```
 
-### Result
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
 
-Syntax Error
+#### Result
 
-Specific exceptions must come first.
+It prints `Exception`.
+
+Python runs the first matching handler. `ZeroDivisionError` is a subclass of `Exception`, so the broader handler catches it. Put the specific handler first to print `Zero` instead.
+
+</details>
 
 ---
 
-# 18. Walrus Operator
+### 18. Walrus Operator
 
 ```python
 if (n := len([1,2,3])) > 2:
     print(n)
 ```
+
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
 
 Output:
 
@@ -465,9 +560,11 @@ Output:
 
 Introduced in Python 3.8.
 
+</details>
+
 ---
 
-# 19. List Comprehension Scope
+### 19. List Comprehension Scope
 
 ```python
 x = 10
@@ -477,6 +574,9 @@ lst = [x for x in range(3)]
 print(x)
 ```
 
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
 Output (Python 3):
 
 ```python
@@ -485,15 +585,20 @@ Output (Python 3):
 
 In Python 2 it would be 2.
 
+</details>
+
 ---
 
-# 20. Hashability
+### 20. Hashability
 
 ```python
 s = set()
 
 s.add([1,2])
 ```
+
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
 
 Output:
 
@@ -509,13 +614,18 @@ Works:
 s.add((1,2))
 ```
 
+</details>
+
 ---
 
-# 21. Strange Equality
+### 21. Strange Equality
 
 ```python
 print(float('nan') == float('nan'))
 ```
+
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
 
 Output:
 
@@ -533,13 +643,18 @@ import math
 math.isnan(x)
 ```
 
+</details>
+
 ---
 
-# 22. Chained Comparison
+### 22. Chained Comparison
 
 ```python
 print(1 < 2 < 3)
 ```
+
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
 
 Output:
 
@@ -553,9 +668,11 @@ Equivalent to:
 1 < 2 and 2 < 3
 ```
 
+</details>
+
 ---
 
-# 23. Tuple Comma Trick
+### 23. Tuple Comma Trick
 
 ```python
 a = (1)
@@ -564,6 +681,9 @@ b = (1,)
 print(type(a))
 print(type(b))
 ```
+
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
 
 Output:
 
@@ -574,15 +694,20 @@ tuple
 
 Comma creates tuple, not parentheses.
 
+</details>
+
 ---
 
-# 24. Negative Zero
+### 24. Negative Zero
 
 ```python
 print(-0 == 0)
 print(hash(-0))
 print(hash(0))
 ```
+
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
 
 Output:
 
@@ -592,9 +717,11 @@ True
 0
 ```
 
+</details>
+
 ---
 
-# 25. Deep Python Interview Favorite
+### 25. Deep Python Interview Favorite
 
 ```python
 a = [1,2,3]
@@ -606,6 +733,9 @@ a += [4]
 print(a)
 print(b)
 ```
+
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
 
 Output:
 
@@ -638,6 +768,8 @@ Output:
 
 Tuple is immutable, so a new object is created.
 
+</details>
+
 ---
 
 These are exactly the kinds of Python questions that appear in interviews for senior engineering roles because they test whether you understand Python's object model, not just syntax.
@@ -647,7 +779,9 @@ Here are some **more advanced Python interview traps** that frequently appear in
 
 ---
 
-# 26. Mutable Dictionary Keys
+## Function arguments, exceptions and dictionaries {#python-26}
+
+### 26. Mutable Dictionary Keys
 
 ```python
 d = {}
@@ -657,7 +791,10 @@ key = [1,2]
 d[key] = "hello"
 ```
 
-### Result
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
+#### Result
 
 ```python
 TypeError: unhashable type: 'list'
@@ -673,9 +810,11 @@ Works:
 d[(1,2)] = "hello"
 ```
 
+</details>
+
 ---
 
-# 27. Function Argument Passing
+### 27. Function Argument Passing
 
 ```python
 def func(x):
@@ -687,6 +826,9 @@ func(a)
 
 print(a)
 ```
+
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
 
 Output:
 
@@ -718,9 +860,11 @@ Why?
 * `+=` mutates existing object.
 * `x = x + [4]` creates new object.
 
+</details>
+
 ---
 
-# 28. Dictionary Iteration
+### 28. Dictionary Iteration
 
 ```python
 d = {"a":1, "b":2}
@@ -728,6 +872,9 @@ d = {"a":1, "b":2}
 for k in d:
     del d[k]
 ```
+
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
 
 Output:
 
@@ -743,9 +890,11 @@ for k in list(d.keys()):
     del d[k]
 ```
 
+</details>
+
 ---
 
-# 29. try/finally Return
+### 29. try/finally Return
 
 ```python
 def f():
@@ -756,6 +905,9 @@ def f():
 
 print(f())
 ```
+
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
 
 Output:
 
@@ -784,9 +936,11 @@ Exception
 
 The exception overrides the return.
 
+</details>
+
 ---
 
-# 30. else with try
+### 30. else with try
 
 ```python
 try:
@@ -798,6 +952,9 @@ else:
 finally:
     print("D")
 ```
+
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
 
 Output:
 
@@ -811,9 +968,11 @@ Many people forget `else`.
 
 `else` runs only if no exception occurred.
 
+</details>
+
 ---
 
-# 31. Dictionary View Object
+### 31. Dictionary View Object
 
 ```python
 d = {"a":1}
@@ -825,6 +984,9 @@ d["b"] = 2
 print(keys)
 ```
 
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
 Output:
 
 ```python
@@ -835,14 +997,21 @@ Why?
 
 `keys()` returns a dynamic view, not a copy.
 
+</details>
+
 ---
 
-# 32. Any vs All
+## Iterators, types and inheritance {#python-32}
+
+### 32. Any vs All
 
 ```python
 print(any([0, "", None, False]))
 print(all([1, True, "abc"]))
 ```
+
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
 
 Output:
 
@@ -867,13 +1036,18 @@ True
 
 (Vacuous truth)
 
+</details>
+
 ---
 
-# 33. String Multiplication
+### 33. String Multiplication
 
 ```python
 print("ab" * 3)
 ```
+
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
 
 Output:
 
@@ -913,9 +1087,11 @@ Output:
 
 Same reference issue.
 
+</details>
+
 ---
 
-# 34. Generator Function
+### 34. Generator Function
 
 ```python
 def f():
@@ -927,6 +1103,9 @@ g = f()
 print(next(g))
 print(next(g))
 ```
+
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
 
 Output:
 
@@ -947,14 +1126,19 @@ Output:
 StopIteration
 ```
 
+</details>
+
 ---
 
-# 35. Enumerate Start Value
+### 35. Enumerate Start Value
 
 ```python
 for i,v in enumerate(["a","b"], start=1):
     print(i,v)
 ```
+
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
 
 Output:
 
@@ -965,9 +1149,11 @@ Output:
 
 Useful but often forgotten.
 
+</details>
+
 ---
 
-# 36. Zip Exhaustion
+### 36. Zip Exhaustion
 
 ```python
 a = [1,2,3]
@@ -975,6 +1161,9 @@ b = [4,5]
 
 print(list(zip(a,b)))
 ```
+
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
 
 Output:
 
@@ -984,9 +1173,11 @@ Output:
 
 Stops at shortest iterable.
 
+</details>
+
 ---
 
-# 37. Class Attribute Lookup
+### 37. Class Attribute Lookup
 
 ```python
 class A:
@@ -1000,6 +1191,9 @@ print(A.x)
 print(a.x)
 ```
 
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
 Output:
 
 ```python
@@ -1009,9 +1203,11 @@ Output:
 
 Instance attribute shadows class attribute.
 
+</details>
+
 ---
 
-# 38. Method Resolution Order
+### 38. Method Resolution Order
 
 ```python
 class A:
@@ -1032,6 +1228,9 @@ class D(B,C):
 D().f()
 ```
 
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
 Output:
 
 ```python
@@ -1044,9 +1243,11 @@ MRO:
 D → B → C → A
 ```
 
+</details>
+
 ---
 
-# 39. isinstance vs type
+### 39. isinstance vs type
 
 ```python
 class A:
@@ -1061,6 +1262,9 @@ print(type(b) == A)
 print(isinstance(b, A))
 ```
 
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
 Output:
 
 ```python
@@ -1068,9 +1272,11 @@ False
 True
 ```
 
+</details>
+
 ---
 
-# 40. Open File Resource Leak
+### 40. Open File Resource Leak
 
 ```python
 f = open("file.txt")
@@ -1079,6 +1285,9 @@ f = open("file.txt")
 Interview Question:
 
 "When is file closed?"
+
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
 
 Answer:
 
@@ -1091,15 +1300,22 @@ with open("file.txt") as f:
     ...
 ```
 
+</details>
+
 ---
 
-# 41. Sorting with None
+## Sorting, closures and built-ins {#python-41}
+
+### 41. Sorting with None
 
 ```python
 arr = [1, None, 2]
 
 arr.sort()
 ```
+
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
 
 Output:
 
@@ -1109,9 +1325,11 @@ TypeError
 
 Python 3 doesn't compare unrelated types.
 
+</details>
+
 ---
 
-# 42. Lambda in Loop
+### 42. Lambda in Loop
 
 ```python
 funcs = []
@@ -1122,6 +1340,9 @@ for i in range(5):
 print(funcs[0]())
 ```
 
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
 Output:
 
 ```python
@@ -1130,9 +1351,11 @@ Output:
 
 Classic closure trap.
 
+</details>
+
 ---
 
-# 43. Default Dict Trap
+### 43. Default Dict Trap
 
 ```python
 from collections import defaultdict
@@ -1144,6 +1367,11 @@ d["a"].append(1)
 print(d)
 ```
 
+What does this print, and why does the first access to `d["a"]` succeed?
+
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
 Output:
 
 ```python
@@ -1151,15 +1379,13 @@ defaultdict(<class 'list'>,
 {'a':[1]})
 ```
 
-Question:
+The default factory calls `list()` to create and store an empty list for the missing key.
 
-Why no KeyError?
-
-Because list() is automatically called.
+</details>
 
 ---
 
-# 44. *args and **kwargs
+### 44. *args and **kwargs
 
 ```python
 def f(*args, **kwargs):
@@ -1169,6 +1395,9 @@ def f(*args, **kwargs):
 f(1,2,x=3,y=4)
 ```
 
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
 Output:
 
 ```python
@@ -1176,9 +1405,11 @@ Output:
 {'x':3,'y':4}
 ```
 
+</details>
+
 ---
 
-# 45. Identity of Empty Tuples
+### 45. Identity of Empty Tuples
 
 ```python
 a = ()
@@ -1186,6 +1417,9 @@ b = ()
 
 print(a is b)
 ```
+
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
 
 Output:
 
@@ -1195,9 +1429,11 @@ True
 
 CPython interns empty tuples.
 
+</details>
+
 ---
 
-# 46. Slice Assignment
+### 46. Slice Assignment
 
 ```python
 a = [1,2,3]
@@ -1209,6 +1445,9 @@ a[:] = [4,5]
 print(a)
 print(b)
 ```
+
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
 
 Output:
 
@@ -1239,9 +1478,11 @@ Output:
 [1,2,3]
 ```
 
+</details>
+
 ---
 
-# 47. Reversed Iterator
+### 47. Reversed Iterator
 
 ```python
 r = reversed([1,2,3])
@@ -1249,6 +1490,9 @@ r = reversed([1,2,3])
 print(list(r))
 print(list(r))
 ```
+
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
 
 Output:
 
@@ -1259,14 +1503,19 @@ Output:
 
 Iterator exhausted.
 
+</details>
+
 ---
 
-# 48. Boolean Arithmetic
+### 48. Boolean Arithmetic
 
 ```python
 print(True + True)
 print(False + True)
 ```
+
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
 
 Output:
 
@@ -1282,9 +1531,11 @@ True == 1
 False == 0
 ```
 
+</details>
+
 ---
 
-# 49. Dictionary Merge
+### 49. Dictionary Merge
 
 ```python
 d1 = {"a":1}
@@ -1292,6 +1543,9 @@ d2 = {"a":2}
 
 print({**d1, **d2})
 ```
+
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
 
 Output:
 
@@ -1301,9 +1555,11 @@ Output:
 
 Right-most wins.
 
+</details>
+
 ---
 
-# 50. Most Common Senior-Level Question
+### 50. Most Common Senior-Level Question
 
 ```python
 a = [1,2,3]
@@ -1311,21 +1567,18 @@ a = [1,2,3]
 print(a[::-1])
 ```
 
+What does this print? Does it reverse the list in place?
+
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
 Output:
 
 ```python
 [3,2,1]
 ```
 
-Question:
-
-Does this reverse in-place?
-
-Answer:
-
-No.
-
-Creates a new list.
+The slice creates a new list. The original list keeps its order.
 
 In-place:
 
@@ -1339,9 +1592,11 @@ or
 a[:] = a[::-1]
 ```
 
+</details>
+
 ---
 
-### One-Liner Rapid Fire
+#### One-Liner Rapid Fire
 
 Predict outputs:
 
@@ -1349,7 +1604,12 @@ Predict outputs:
 bool("False")
 ```
 
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
 → `True`
+
+</details>
 
 ---
 
@@ -1357,7 +1617,12 @@ bool("False")
 len({1,1,1,1})
 ```
 
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
 → `1`
+
+</details>
 
 ---
 
@@ -1365,7 +1630,12 @@ len({1,1,1,1})
 [1,2] + [3]
 ```
 
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
 → `[1,2,3]`
+
+</details>
 
 ---
 
@@ -1373,7 +1643,12 @@ len({1,1,1,1})
 [1,2] * 2
 ```
 
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
 → `[1,2,1,2]`
+
+</details>
 
 ---
 
@@ -1381,7 +1656,12 @@ len({1,1,1,1})
 "5" * 3
 ```
 
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
 → `"555"`
+
+</details>
 
 ---
 
@@ -1389,7 +1669,12 @@ len({1,1,1,1})
 3 * [1]
 ```
 
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
 → `[1,1,1]`
+
+</details>
 
 ---
 
@@ -1397,7 +1682,12 @@ len({1,1,1,1})
 {} == dict()
 ```
 
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
 → `True`
+
+</details>
 
 ---
 
@@ -1405,7 +1695,12 @@ len({1,1,1,1})
 bool({})
 ```
 
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
 → `False`
+
+</details>
 
 ---
 
@@ -1413,7 +1708,12 @@ bool({})
 bool(set())
 ```
 
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
 → `False`
+
+</details>
 
 ---
 
@@ -1421,9 +1721,14 @@ bool(set())
 min("abc")
 ```
 
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
 → `'a'`
 
 (lexicographical ordering)
+
+</details>
 
 These are the kinds of questions interviewers use to test whether you understand Python internals, references, mutability, iterators, scope, and object identity rather than just being able to write syntax.
 
@@ -1431,7 +1736,9 @@ Now we're getting into the kinds of Python questions that show up in **senior ba
 
 ---
 
-# 51. GIL Question
+## Threads, locks and the GIL {#python-51}
+
+### 51. GIL Question
 
 ```python
 import threading
@@ -1463,7 +1770,10 @@ Will output always be:
 200000
 ```
 
-### Answer
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
+#### Answer
 
 **No.**
 
@@ -1486,9 +1796,11 @@ Need:
 threading.Lock()
 ```
 
+</details>
+
 ---
 
-# 52. Is List Append Thread Safe?
+### 52. Is List Append Thread Safe?
 
 ```python
 lst = []
@@ -1502,7 +1814,10 @@ Question:
 
 Can append corrupt the list?
 
-### Answer
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
+#### Answer
 
 In CPython:
 
@@ -1523,9 +1838,11 @@ if len(lst) < 100:
 
 is NOT atomic.
 
+</details>
+
 ---
 
-# 53. Deadlock
+### 53. Deadlock
 
 ```python
 lock1.acquire()
@@ -1541,17 +1858,22 @@ lock1.acquire()
 
 Thread 2.
 
-Question?
+What happens if each thread acquires its first lock before either requests its second?
 
-### Answer
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
+#### Answer
 
 Classic deadlock.
 
 Both wait forever.
 
+</details>
+
 ---
 
-# 54. Lock vs RLock
+### 54. Lock vs RLock
 
 ```python
 lock = threading.Lock()
@@ -1560,7 +1882,10 @@ lock.acquire()
 lock.acquire()
 ```
 
-Result?
+What happens on the second call to `acquire()`? How would using `threading.RLock()` change the result?
+
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
 
 Deadlock.
 
@@ -1581,9 +1906,11 @@ RLock = Reentrant Lock.
 
 Same thread can acquire multiple times.
 
+</details>
+
 ---
 
-# 55. Multiprocessing vs Multithreading
+### 55. Multiprocessing vs Multithreading
 
 Question:
 
@@ -1599,7 +1926,10 @@ or
 multiprocessing
 ```
 
-### Answer
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
+#### Answer
 
 Usually:
 
@@ -1621,39 +1951,30 @@ matrix multiplication
 
 → multiprocessing
 
----
-
-# 56. I/O Bound vs CPU Bound
-
-Question:
-
-Which is better?
-
-Downloading 10,000 URLs.
-
-### Answer
-
-Threads or AsyncIO.
-
-Reason:
-
-Most time spent waiting for network.
+</details>
 
 ---
 
-Question:
+### 56. I/O Bound vs CPU Bound
 
-Computing Fibonacci(45) 100 times.
+Would you choose threads, async I/O or multiprocessing for each task?
 
-### Answer
+1. Downloading 10,000 URLs.
+2. Computing Fibonacci(45) 100 times in pure Python.
 
-Multiprocessing.
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
 
-CPU bound.
+#### Answer
+
+1. **Threads or async I/O** let other downloads progress while one waits for the network.
+2. **Multiprocessing** lets separate CPU cores run the computations in parallel on a GIL-enabled Python build.
+
+</details>
 
 ---
 
-# 57. Queue Thread Safety
+### 57. Queue Thread Safety
 
 ```python
 from queue import Queue
@@ -1665,7 +1986,10 @@ Question:
 
 Need lock?
 
-### Answer
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
+#### Answer
 
 No.
 
@@ -1673,15 +1997,20 @@ Queue is thread-safe.
 
 Very common interview question.
 
+</details>
+
 ---
 
-# 58. What Does GIL Protect?
+### 58. What Does GIL Protect?
 
 Question:
 
 Does GIL prevent race conditions?
 
-### Answer
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
+#### Answer
 
 No.
 
@@ -1695,43 +2024,36 @@ One thread executes Python bytecode at a time
 
 Race conditions still happen.
 
+</details>
+
 ---
 
-# 59. Atomic Operations
+### 59. Atomic Operations
 
-Which are atomic in CPython?
+Which of these operations are typically atomic in CPython with the GIL enabled?
 
 ```python
 a = b
 ```
 
-Generally yes.
-
 ```python
 lst.append(x)
 ```
-
-Generally yes.
 
 ```python
 count += 1
 ```
 
-No.
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
 
-Because:
+A simple name assignment and a single built-in list append are generally atomic under the GIL. The increment reads a value, adds one and stores the result. Use a lock when threads update a shared counter.
 
-```python
-LOAD
-ADD
-STORE
-```
-
-multiple bytecodes.
+</details>
 
 ---
 
-# 60. Daemon Threads
+### 60. Daemon Threads
 
 ```python
 import threading
@@ -1757,15 +2079,22 @@ Question:
 
 What happens?
 
-### Answer
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
+#### Answer
 
 Program exits.
 
 Daemon threads don't keep process alive.
 
+</details>
+
 ---
 
-# 61. Future Result
+## Futures, async and multiprocessing {#python-61}
+
+### 61. Future Result
 
 ```python
 from concurrent.futures import ThreadPoolExecutor
@@ -1777,23 +2106,22 @@ future = executor.submit(lambda: 10)
 print(future.result())
 ```
 
-Output?
+What does this print? What happens if the task is still running when `result()` is called?
+
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
 
 ```python
 10
 ```
 
-Question:
+`result()` waits for the task to finish before returning its value.
 
-What does result() do?
-
-### Answer
-
-Blocks until completion.
+</details>
 
 ---
 
-# 62. Async Function Trap
+### 62. Async Function Trap
 
 ```python
 async def f():
@@ -1803,6 +2131,9 @@ print(f())
 ```
 
 Output?
+
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
 
 ```python
 <coroutine object ...>
@@ -1820,9 +2151,11 @@ Need:
 await f()
 ```
 
+</details>
+
 ---
 
-# 63. Async Sleep
+### 63. Async Sleep
 
 ```python
 asyncio.sleep(1)
@@ -1832,7 +2165,10 @@ Question:
 
 Does it block?
 
-### Answer
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
+#### Answer
 
 No.
 
@@ -1840,18 +2176,23 @@ Suspends coroutine.
 
 Event loop can run others.
 
+</details>
+
 ---
 
-# 64. Time Sleep in Async
+### 64. Time Sleep in Async
 
 ```python
 async def worker():
     time.sleep(5)
 ```
 
-Question?
+What happens to other tasks on the same event loop while this call runs?
 
-### Answer
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
+#### Answer
 
 Blocks entire event loop.
 
@@ -1861,35 +2202,30 @@ Should use:
 await asyncio.sleep(5)
 ```
 
+</details>
+
 ---
 
-# 65. ThreadPool Execution Order
+### 65. ThreadPool Execution Order
 
 ```python
 executor.map(func, [1,2,3,4])
 ```
 
-Question:
+Do tasks finish in order? Does `map()` yield results in order?
 
-Do tasks finish in order?
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
 
-### Answer
+#### Answer
 
-No.
+Tasks can finish in any order. `map()` yields results in input order.
 
-Question:
-
-Do results come back in order?
-
-### Answer
-
-Yes.
-
-`map()` preserves input order.
+</details>
 
 ---
 
-# 66. ThreadPool vs ProcessPool
+### 66. ThreadPool vs ProcessPool
 
 Question:
 
@@ -1911,6 +2247,9 @@ Spark Driver CPU Work
 Heavy JSON Parsing
 ```
 
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
 Usually:
 
 ```python
@@ -1919,9 +2258,11 @@ ProcessPoolExecutor
 
 for CPU-heavy workloads.
 
+</details>
+
 ---
 
-# 67. Mutable Shared State
+### 67. Mutable Shared State
 
 ```python
 balance = 100
@@ -1933,11 +2274,12 @@ def withdraw():
         balance -= 50
 ```
 
-Two threads call simultaneously.
+If two threads call `withdraw()` simultaneously, what final balances are possible?
 
-Question?
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
 
-### Answer
+#### Answer
 
 Possible:
 
@@ -1955,9 +2297,11 @@ Race condition.
 
 Need lock.
 
+</details>
+
 ---
 
-# 68. Singleton Thread Safety
+### 68. Singleton Thread Safety
 
 ```python
 if instance is None:
@@ -1968,7 +2312,10 @@ Question:
 
 Safe?
 
-### Answer
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
+#### Answer
 
 No.
 
@@ -1976,9 +2323,11 @@ Two threads may create two objects.
 
 Need synchronization.
 
+</details>
+
 ---
 
-# 69. Producer Consumer
+### 69. Producer Consumer
 
 ```python
 producer -> queue
@@ -1989,7 +2338,10 @@ Question:
 
 Best synchronization primitive?
 
-### Answer
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
+#### Answer
 
 ```python
 queue.Queue
@@ -1999,9 +2351,11 @@ Not list.
 
 Not dictionary.
 
+</details>
+
 ---
 
-# 70. Multiprocessing Data Sharing
+### 70. Multiprocessing Data Sharing
 
 ```python
 x = 10
@@ -2019,7 +2373,10 @@ Question:
 
 Will parent see 20?
 
-### Answer
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
+#### Answer
 
 No.
 
@@ -2033,9 +2390,13 @@ multiprocessing.Manager
 SharedMemory
 ```
 
+</details>
+
 ---
 
-# 71. Copy vs DeepCopy Interview Favorite
+## Copying, memory and context managers {#python-71}
+
+### 71. Copy vs DeepCopy Interview Favorite
 
 ```python
 import copy
@@ -2049,6 +2410,9 @@ b[0].append(10)
 print(a)
 ```
 
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
 Output:
 
 ```python
@@ -2057,13 +2421,18 @@ Output:
 
 Shallow copy copies outer object only.
 
+</details>
+
 ---
 
-# 72. Iterator Protocol
+### 72. Iterator Protocol
 
 Question:
 
 What makes an object iterable?
+
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
 
 Must implement:
 
@@ -2077,9 +2446,11 @@ Iterator must implement:
 __next__()
 ```
 
+</details>
+
 ---
 
-# 73. Generator Memory Question
+### 73. Generator Memory Question
 
 ```python
 nums = [x for x in range(100000000)]
@@ -2093,13 +2464,18 @@ nums = (x for x in range(100000000))
 
 Which uses less memory?
 
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
 Generator.
 
 Classic Data Engineering question.
 
+</details>
+
 ---
 
-# 74. Context Manager
+### 74. Context Manager
 
 ```python
 with open("a.txt") as f:
@@ -2110,20 +2486,26 @@ Question:
 
 What methods are called?
 
-### Answer
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
+#### Answer
 
 ```python
 __enter__()
 __exit__()
 ```
 
+</details>
+
 ---
 
-# 75. Thread-safe Counter
+### 75. Thread-safe Counter
 
-Question:
+Implement a thread-safe counter. Why is relying on the GIL alone risky?
 
-Implement thread-safe counter.
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
 
 ```python
 class Counter:
@@ -2136,17 +2518,13 @@ class Counter:
             self.value += 1
 ```
 
-Interviewers often ask:
+The lock protects the entire read, increment and write sequence.
 
-"Why not rely on GIL?"
-
-Answer:
-
-Because increment is not atomic.
+</details>
 
 ---
 
-# 76. Threading Output Order
+### 76. Threading Output Order
 
 ```python
 import threading
@@ -2162,15 +2540,20 @@ Question:
 
 Output order guaranteed?
 
-### Answer
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
+#### Answer
 
 No.
 
 Scheduling dependent.
 
+</details>
+
 ---
 
-# 77. Python Memory Leak Question
+### 77. Python Memory Leak Question
 
 ```python
 a = []
@@ -2181,7 +2564,10 @@ Question:
 
 Can Python free it?
 
-### Answer
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
+#### Answer
 
 Yes.
 
@@ -2189,9 +2575,11 @@ Python's garbage collector handles cyclic references.
 
 Reference counting alone wouldn't.
 
+</details>
+
 ---
 
-# 78. `id()` Question
+### 78. `id()` Question
 
 ```python
 a = [1,2]
@@ -2199,6 +2587,9 @@ b = a
 
 print(id(a) == id(b))
 ```
+
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
 
 Output:
 
@@ -2208,9 +2599,11 @@ True
 
 Both variables reference same object.
 
+</details>
+
 ---
 
-# 79. Decorator Question
+### 79. Decorator Question
 
 ```python
 def deco(f):
@@ -2224,13 +2617,18 @@ Question:
 
 What is a decorator?
 
-### Answer
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
+#### Answer
 
 Function that takes another function and returns a function.
 
+</details>
+
 ---
 
-# 80. Python Interview Final Boss
+### 80. Python Interview Final Boss
 
 ```python
 def func(val=[]):
@@ -2244,7 +2642,10 @@ print(func())
 
 Output?
 
-### Answer
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
+#### Answer
 
 ```python
 [0]
@@ -2267,9 +2668,13 @@ and still trips up experienced engineers.
 
 These are the kinds of questions that make even senior engineers pause for a few seconds.
 
+</details>
+
 ---
 
-# 81. Mutable + Tuple
+## Assignment, collections and exceptions {#python-81}
+
+### 81. Mutable + Tuple
 
 ```python
 t = (1, 2, [3, 4])
@@ -2279,7 +2684,10 @@ t[2] += [5]
 print(t)
 ```
 
-### Answer
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
+#### Answer
 
 ```python
 TypeError
@@ -2303,9 +2711,11 @@ Python first mutates the list (`+=`), then tries to assign it back into the tupl
 
 One of the most famous Python gotchas.
 
+</details>
+
 ---
 
-# 82. Dictionary Key Mutation
+### 82. Dictionary Key Mutation
 
 ```python
 class A:
@@ -2327,7 +2737,10 @@ a.x = 2
 print(d[a])
 ```
 
-### Answer
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
+#### Answer
 
 May raise:
 
@@ -2337,9 +2750,11 @@ KeyError
 
 Never mutate objects used as dictionary keys.
 
+</details>
+
 ---
 
-# 83. Closure + Mutable State
+### 83. Closure + Mutable State
 
 ```python
 def outer():
@@ -2359,7 +2774,10 @@ print(f1())
 print(f2())
 ```
 
-### Output
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
+#### Output
 
 ```python
 1
@@ -2369,9 +2787,11 @@ print(f2())
 
 Each closure gets its own environment.
 
+</details>
+
 ---
 
-# 84. Generator + Exception
+### 84. Generator + Exception
 
 ```python
 def gen():
@@ -2385,7 +2805,10 @@ print(next(g))
 print(next(g))
 ```
 
-### Output
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
+#### Output
 
 ```python
 1
@@ -2394,9 +2817,11 @@ ValueError
 
 Generator stops permanently.
 
+</details>
+
 ---
 
-# 85. Multiple Assignment
+### 85. Multiple Assignment
 
 ```python
 a = b = []
@@ -2406,7 +2831,10 @@ a.append(1)
 print(b)
 ```
 
-### Output
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
+#### Output
 
 ```python
 [1]
@@ -2414,9 +2842,11 @@ print(b)
 
 Both variables reference the same list.
 
+</details>
+
 ---
 
-# 86. Swap Variables
+### 86. Swap Variables
 
 ```python
 a = 1
@@ -2431,7 +2861,10 @@ Question:
 
 Is there a temporary variable?
 
-### Answer
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
+#### Answer
 
 Conceptually yes.
 
@@ -2445,9 +2878,11 @@ a = temp[0]
 b = temp[1]
 ```
 
+</details>
+
 ---
 
-# 87. List Comprehension Memory
+### 87. List Comprehension Memory
 
 ```python
 sum([x*x for x in range(1000000)])
@@ -2459,15 +2894,20 @@ vs
 sum(x*x for x in range(1000000))
 ```
 
-### Answer
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
+#### Answer
 
 Second uses significantly less memory.
 
 Generator expression.
 
+</details>
+
 ---
 
-# 88. Deepcopy Trap
+### 88. Deepcopy Trap
 
 ```python
 import copy
@@ -2481,7 +2921,10 @@ b[0].append(10)
 print(a)
 ```
 
-### Output
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
+#### Output
 
 ```python
 [[1], [2]]
@@ -2489,9 +2932,11 @@ print(a)
 
 Completely independent.
 
+</details>
+
 ---
 
-# 89. Sorting Key Function
+### 89. Sorting Key Function
 
 ```python
 names = ["aaa", "bb", "c"]
@@ -2501,25 +2946,26 @@ names.sort(key=len)
 print(names)
 ```
 
+What does this print, and how many times is `len()` called?
+
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
 Output:
 
 ```python
 ['c', 'bb', 'aaa']
 ```
 
-Question:
-
-How many times is `len()` called?
-
-### Answer
-
-Once per element.
+Python calls `len()` once per element.
 
 Python caches keys internally during sorting.
 
+</details>
+
 ---
 
-# 90. Finally Overrides Exception
+### 90. Finally Overrides Exception
 
 ```python
 def f():
@@ -2531,7 +2977,10 @@ def f():
 print(f())
 ```
 
-### Output
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
+#### Output
 
 ```python
 done
@@ -2539,9 +2988,13 @@ done
 
 ZeroDivisionError disappears.
 
+</details>
+
 ---
 
-# 91. Set Ordering
+## Iteration, scope and Boolean logic {#python-91}
+
+### 91. Set Ordering
 
 ```python
 s = {1,2,3,4}
@@ -2553,15 +3006,20 @@ Question:
 
 Guaranteed order?
 
-### Answer
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
+#### Answer
 
 No.
 
 Sets are unordered collections.
 
+</details>
+
 ---
 
-# 92. Chained Assignment
+### 92. Chained Assignment
 
 ```python
 x = y = z = [0]
@@ -2571,6 +3029,9 @@ x.append(1)
 print(y)
 ```
 
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
 Output:
 
 ```python
@@ -2579,9 +3040,11 @@ Output:
 
 All point to same object.
 
+</details>
+
 ---
 
-# 93. Any Generator Execution
+### 93. Any Generator Execution
 
 ```python
 def f():
@@ -2595,7 +3058,10 @@ print("B")
 
 Output?
 
-### Answer
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
+#### Answer
 
 ```python
 B
@@ -2603,9 +3069,11 @@ B
 
 Generator code doesn't execute until iteration starts.
 
+</details>
+
 ---
 
-# 94. Iterator vs Iterable
+### 94. Iterator vs Iterable
 
 ```python
 nums = [1,2,3]
@@ -2616,6 +3084,11 @@ print(next(it))
 print(next(it))
 ```
 
+What does this print? Is the list itself an iterator?
+
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
 Output:
 
 ```python
@@ -2623,21 +3096,13 @@ Output:
 2
 ```
 
-Question:
+The list is iterable. `iter(nums)` returns a separate iterator that tracks the current position.
 
-Is list an iterator?
-
-### Answer
-
-No.
-
-List is iterable.
-
-Iterator is returned by `iter()`.
+</details>
 
 ---
 
-# 95. Global Keyword
+### 95. Global Keyword
 
 ```python
 x = 10
@@ -2651,6 +3116,9 @@ f()
 print(x)
 ```
 
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
 Output:
 
 ```python
@@ -2659,9 +3127,11 @@ Output:
 
 Without `global`, local variable created.
 
+</details>
+
 ---
 
-# 96. Nonlocal
+### 96. Nonlocal
 
 ```python
 def outer():
@@ -2677,6 +3147,9 @@ def outer():
 outer()
 ```
 
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
 Output:
 
 ```python
@@ -2685,14 +3158,19 @@ Output:
 
 Common closure interview question.
 
+</details>
+
 ---
 
-# 97. Boolean Operator Return Value
+### 97. Boolean Operator Return Value
 
 ```python
 print(0 or 5)
 print(3 and 7)
 ```
+
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
 
 Output:
 
@@ -2710,9 +3188,11 @@ True
 
 Python returns actual operand.
 
+</details>
+
 ---
 
-# 98. Short Circuit
+### 98. Short Circuit
 
 ```python
 def f():
@@ -2722,6 +3202,9 @@ def f():
 print(True or f())
 ```
 
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
 Output:
 
 ```python
@@ -2730,9 +3213,13 @@ True
 
 `f()` never runs.
 
+</details>
+
 ---
 
-# 99. Thread Race Condition
+## Concurrency and object behavior {#python-99}
+
+### 99. Thread Race Condition
 
 ```python
 import threading
@@ -2750,7 +3237,10 @@ Question:
 
 Final value after two threads?
 
-### Answer
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
+#### Answer
 
 Not guaranteed:
 
@@ -2760,9 +3250,11 @@ Not guaranteed:
 
 Race condition despite GIL.
 
+</details>
+
 ---
 
-# 100. Lock Granularity
+### 100. Lock Granularity
 
 ```python
 lock.acquire()
@@ -2777,7 +3269,10 @@ Question:
 
 Correct but bad. Why?
 
-### Answer
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
+#### Answer
 
 Lock held too long.
 
@@ -2785,9 +3280,11 @@ Reduces concurrency.
 
 Prefer locking only critical section.
 
+</details>
+
 ---
 
-# 101. Async Trap
+### 101. Async Trap
 
 ```python
 import asyncio
@@ -2799,6 +3296,9 @@ result = f()
 
 print(result)
 ```
+
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
 
 Output:
 
@@ -2818,9 +3318,11 @@ or
 asyncio.run(f())
 ```
 
+</details>
+
 ---
 
-# 102. Process Memory Sharing
+### 102. Process Memory Sharing
 
 ```python
 from multiprocessing import Process
@@ -2838,6 +3340,9 @@ p.join()
 print(x)
 ```
 
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
 Output:
 
 ```python
@@ -2846,9 +3351,11 @@ Output:
 
 Different process memory.
 
+</details>
+
 ---
 
-# 103. Decorator Execution Order
+### 103. Decorator Execution Order
 
 ```python
 def deco(f):
@@ -2860,6 +3367,9 @@ def hello():
     pass
 ```
 
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
 Output:
 
 ```python
@@ -2868,9 +3378,11 @@ decorating
 
 Runs during function definition, not function call.
 
+</details>
+
 ---
 
-# 104. Class Variable Mutation
+### 104. Class Variable Mutation
 
 ```python
 class A:
@@ -2884,6 +3396,9 @@ a.nums.append(1)
 print(b.nums)
 ```
 
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
 Output:
 
 ```python
@@ -2892,9 +3407,11 @@ Output:
 
 Shared class attribute.
 
+</details>
+
 ---
 
-# 105. MRO Question
+### 105. MRO Question
 
 ```python
 class A:
@@ -2914,7 +3431,10 @@ class D(B, C):
 D().show()
 ```
 
-### Output
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
+#### Output
 
 ```python
 C
@@ -2926,15 +3446,20 @@ MRO:
 D → B → C → A
 ```
 
+</details>
+
 ---
 
-# 106. Hashability
+### 106. Hashability
 
 ```python
 s = set()
 
 s.add((1,2,[3]))
 ```
+
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
 
 Output:
 
@@ -2946,9 +3471,11 @@ Tuple contains mutable list.
 
 Therefore tuple itself becomes unhashable.
 
+</details>
+
 ---
 
-# 107. Generator Exhaustion
+### 107. Generator Exhaustion
 
 ```python
 g = (x for x in range(3))
@@ -2956,6 +3483,9 @@ g = (x for x in range(3))
 print(sum(g))
 print(sum(g))
 ```
+
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
 
 Output:
 
@@ -2966,9 +3496,11 @@ Output:
 
 Generator already consumed.
 
+</details>
+
 ---
 
-# 108. Monkey Patching
+### 108. Monkey Patching
 
 ```python
 class A:
@@ -2982,6 +3514,9 @@ A.hello = hello
 print(A().hello())
 ```
 
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
 Output:
 
 ```python
@@ -2990,9 +3525,11 @@ hello
 
 Methods can be added dynamically at runtime.
 
+</details>
+
 ---
 
-# 109. Circular References
+### 109. Circular References
 
 ```python
 a = []
@@ -3006,15 +3543,20 @@ Question:
 
 Memory leak?
 
-### Answer
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
+#### Answer
 
 No.
 
 Python's cyclic garbage collector handles this.
 
+</details>
+
 ---
 
-# 110. Combined Final Boss
+### 110. Combined Final Boss
 
 ```python
 def f(x=[]):
@@ -3027,6 +3569,9 @@ b = f()
 print(a is b)
 print(a)
 ```
+
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
 
 Output:
 
@@ -3042,4 +3587,60 @@ Tests:
 * Identity (`is`)
 * Function definition timing
 
+</details>
+
 If a candidate gets all 30–40 of these right quickly, they usually have a very strong grasp of Python internals, which is what senior data engineering and backend interviews often probe.
+
+## Trace references through a generator
+
+A generator can observe later mutations because it reads objects as it advances. A shallow copy freezes which objects belong to the outer list while leaving the nested lists shared. Compare the three results before reading the output.
+
+```python
+rows = [[1], [2]]
+lazy = (row[0] for row in rows)
+shallow = rows.copy()
+snapshot = [row.copy() for row in rows]
+rows[0].append(9)
+rows[1][0] = 7
+print(list(lazy), list(lazy))
+print(shallow, snapshot)
+```
+
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
+```text
+[1, 7] []
+[[1, 9], [7]] [[1], [2]]
+```
+
+</details>
+
+## Review questions
+
+**1. Why is the second conversion empty?**
+
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
+The first list consumed the single generator iterator to exhaustion.
+
+</details>
+
+**2. Would rebinding rows change the generator source?**
+
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
+The outer iterable is evaluated at creation. Rebinding the name leaves that iterator pointing at the original list.
+
+</details>
+
+**3. When does the snapshot still share state?**
+
+<details class="mcq-answer" markdown="1">
+<summary><span>Show answer</span> <span>Hide answer</span></summary>
+
+Copying each row once still shares any mutable objects inside its cells. Choose the copy depth to match the ownership boundary.
+
+</details>

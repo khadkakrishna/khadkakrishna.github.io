@@ -95,6 +95,21 @@ loss = sum(comb(k + m, i) * p**i * (1 - p)**(k + m - i) for i in range(m + 1, k 
 print(f"RS(10,4) annual loss probability (no repair): {loss:.2e}")
 ```
 
+## Count independent failure domains
+
+Three replicas on three machines may share a single power domain. Remove one zone at a time and measure the worst number of survivors. This tests placement against one modeled failure only.
+
+```python
+for zones in ["AAA", "AAB", "ABC"]:
+    print(zones, min(sum(z != lost for z in zones) for lost in set(zones)))
+```
+
+```text
+AAA 0
+AAB 1
+ABC 2
+```
+
 ## Common Interview Questions
 
 - How does replication provide durability, and what is the role of failure domains?
@@ -108,6 +123,16 @@ print(f"RS(10,4) annual loss probability (no repair): {loss:.2e}")
 - **Amazon S3**: Achieves 11 nines of durability through synchronous replication across at least three Availability Zones, continuous background scrubbing, automatic re-replication when disk or node failures are detected, and erasure coding for Glacier/cold storage to reduce costs.
 - **Google Spanner**: Uses synchronous Paxos replication across data centers (typically 5 replicas) for both durability and linearizable consistency. Spanner's TrueTime API enables it to provide global consistency with multi-region replication, at the cost of higher write latency.
 - **Apache Kafka**: Uses in-sync replica (ISR) based replication. Producers can choose acknowledgment levels: acks=0 (no durability), acks=1 (leader only), acks=all (all ISR members). The ISR mechanism provides strong durability when acks=all while automatically handling slow or failed replicas.
+
+## Review questions
+
+**1. Which placement retains a majority after any one zone loss?**
+
+Only ABC always keeps two of three replicas.
+
+**2. Why still maintain backups?**
+
+A mistaken deletion can propagate to every healthy copy. Recovery requires an independent historical version.
 
 ## Useful Links
 

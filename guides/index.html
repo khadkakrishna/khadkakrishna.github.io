@@ -11,9 +11,9 @@ permalink: /guides/
   {% for slug in section.categories %}
   {% assign cat = site.data.guide_tree.categories[slug] %}
   <article class="feed-item">
-    <h3><a href="{{ cat.url | relative_url }}"{% if cat.external %} target="_blank" rel="noopener noreferrer"{% endif %}>{{ cat.title }}</a></h3>
+    <h3><a href="{{ cat.url | relative_url }}"{% if cat.external %} target="_blank" rel="noopener noreferrer"{% endif %}>{{ cat.title | escape }}</a></h3>
     <p class="feed-excerpt">{{ cat.description }}
-      <a class="more" href="{{ cat.url | relative_url }}"{% if cat.external %} target="_blank" rel="noopener noreferrer"{% endif %} aria-label="Open {{ cat.title }}">»</a></p>
+      <a class="more" href="{{ cat.url | relative_url }}"{% if cat.external %} target="_blank" rel="noopener noreferrer"{% endif %} aria-label="Open {{ cat.title | escape }}">»</a></p>
     <span class="date">{{ cat.label }}{% unless cat.external %} · {{ cat.count }} page{% if cat.count != 1 %}s{% endif %}{% endunless %}</span>
   </article>
   {% unless forloop.last %}<hr class="divider">{% endunless %}

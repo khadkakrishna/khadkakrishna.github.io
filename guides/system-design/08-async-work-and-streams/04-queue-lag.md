@@ -96,6 +96,21 @@ print(decide(total, prev_lag=total - 5_000, produce_rate=1200.0,
              consume_rate=900.0, consumers=3, partitions=6))
 ```
 
+## Compare offset distance and event age
+
+One quiet partition has a single very old record. Another holds hundreds of fresh events. Subtract the next unread offset from the end offset and inspect age separately. Assume consecutive offsets.
+
+```python
+now = 1000
+for end, cursor, oldest in [(101, 100, 100), (900, 300, 999)]:
+    print(end - cursor, now - oldest)
+```
+
+```text
+1 900
+600 1
+```
+
 ## Common Interview Questions
 
 - What is consumer lag, and why is it the most important metric for async systems?
@@ -109,6 +124,16 @@ print(decide(total, prev_lag=total - 5_000, produce_rate=1200.0,
 - **LinkedIn (Burrow)**: LinkedIn built Burrow, an open-source Kafka consumer lag monitoring tool, because consumer lag was their most critical operational metric. Burrow evaluates lag behavior over a sliding window rather than at a single point in time, distinguishing between transient spikes and persistent lag growth.
 - **Uber**: Monitors Kafka consumer lag across thousands of topic-consumer pairs. Auto-scaling rules adjust consumer fleet size based on lag thresholds. When lag spikes during peak ride request hours, additional consumer instances are spun up automatically.
 - **Datadog**: Provides built-in Kafka consumer lag monitoring as a first-class feature, reflecting its importance as a universal operational metric. Their monitoring dashboards show lag per partition, consumer group, and topic.
+
+## Review questions
+
+**1. Which partition misses a one-minute objective?**
+
+The first is 900 seconds behind even though only one event remains.
+
+**2. When can offset distance miscount actual records?**
+
+Compaction or skipped offsets can leave holes. Inspect readable records and event times.
 
 ## Useful Links
 

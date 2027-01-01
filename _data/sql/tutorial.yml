@@ -1,0 +1,657 @@
+# Use the lesson numbers and paths from DataLemur for stable links in both directions.
+source: https://datalemur.com/sql-tutorial
+setup: |
+  CREATE TEMP TABLE shoppers (
+    shopper_id integer PRIMARY KEY,
+    email text NOT NULL
+  );
+
+  INSERT INTO shoppers VALUES
+    (1, '  Ana@Market.test '),
+    (2, 'ben@market.test'),
+    (3, 'cy@pantry.test'),
+    (4, 'Dia@PANTRY.test'),
+    (5, 'eli@market.test');
+
+  CREATE TEMP TABLE baskets (
+    basket_id integer PRIMARY KEY,
+    shopper_id integer NOT NULL REFERENCES shoppers,
+    placed_at timestamp NOT NULL,
+    dept text NOT NULL,
+    amount numeric(8,2) NOT NULL,
+    discount numeric(8,2),
+    status text NOT NULL
+  );
+
+  -- One row per checkout. Amount already includes the discount.
+  INSERT INTO baskets VALUES
+    (101, 1, '2025-01-03 09:00', 'Produce', 24, 4,    'paid'),
+    (102, 2, '2025-01-05 11:00', 'Bakery',  12, 0,    'paid'),
+    (103, 1, '2025-01-12 16:00', 'Bakery',  18, NULL, 'paid'),
+    (104, 3, '2025-01-31 23:50', 'Produce', 30, 0,    'paid'),
+    (105, 2, '2025-02-01 00:00', 'Bakery',  12, 2,    'paid'),
+    (106, 3, '2025-02-02 08:30', 'Produce', 30, 5,    'cancelled'),
+    (107, 1, '2025-02-03 09:00', 'Produce', 36, NULL, 'paid'),
+    (108, 4, '2025-02-03 09:00', 'Produce', 18, 0,    'paid'),
+    (109, 2, '2025-02-06 17:00', 'Produce', 18, NULL, 'paid'),
+    (110, 4, '2025-02-08 10:00', 'Bakery',  24, 4,    'paid');
+
+levels:
+  - id: basic
+    title: Basic SQL
+    number: 101
+    path: intro-to-sql
+    intro: >-
+      A table describes one kind of record. Start by asking what one row represents.
+      Here a shopper can appear in several baskets. Counting rows in the two tables answers different questions.
+      First choose columns, then narrow the rows and specify their order.
+    lessons:
+      - number: 102
+        title: Choose columns with SELECT
+        path: sql-select
+        idea: >-
+          <code>FROM</code> names the table. <code>SELECT</code> lists what to return from each row. Name a calculated column with <code>AS</code> so other readers know what it measures.
+        task: Show the checkout number and the amount on each receipt.
+        sql: |
+          SELECT basket_id, amount AS receipt_total
+          FROM baskets;
+        result: >-
+          Ten rows with two columns. Basket 101 has a receipt_total of 24.00.
+          AS changes the output label. Selecting fewer columns keeps all the input rows, including duplicates.
+          Without ORDER BY, any row can come first.
+
+      - number: 103
+        title: Keep rows with WHERE
+        path: sql-where
+        idea: >-
+          A condition in <code>WHERE</code> is a test for each row. Use single quotes around a text value and leave column names unquoted unless they need special spelling.
+        task: Which checkouts became sales? Keep the basket ID so you can trace each result back to its source.
+        sql: |
+          SELECT basket_id, amount
+          FROM baskets
+          WHERE status = 'paid';
+        result: >-
+          Nine rows survive. Basket 106 is cancelled, so counting its 30.00 as revenue would overstate sales.
+          WHERE keeps rows only when its condition is true.
+
+      - number: 104
+        title: Combine AND, OR and NOT
+        path: sql-and-or-not
+        idea: >-
+          <code>AND</code> requires both conditions, <code>OR</code> allows either one, and <code>NOT</code> reverses a true or false result. Use parentheses to show which alternatives share a restriction.
+        task: Find checkouts that were not cancelled and either belong to shopper 1 or cost at least 30.
+        sql: |
+          SELECT basket_id
+          FROM baskets
+          WHERE NOT (status = 'cancelled')
+            AND (shopper_id = 1 OR amount >= 30)
+          ORDER BY basket_id;
+        result: >-
+          101, 103, 104 and 107. AND binds more tightly than OR.
+          Remove the parentheses around the last two tests and the cancelled basket 106 slips in through the amount condition.
+
+      - number: 105
+        title: Include both endpoints with BETWEEN
+        path: sql-between
+        idea: >-
+          Use <code>BETWEEN</code> for a closed interval. For neighboring time periods, make each upper bound exclusive so the next period can start at that instant.
+        task: Find the paid baskets in the 18 to 24 price band, including both prices.
+        sql: |
+          SELECT basket_id, amount
+          FROM baskets
+          WHERE status = 'paid'
+            AND amount BETWEEN 18 AND 24
+          ORDER BY amount, basket_id;
+        result: >-
+          103, 108 and 109 cost 18.00 each. Baskets 101 and 110 cost 24.00 each.
+          BETWEEN includes both bounds. Two adjacent bands that share an endpoint would count it twice.
+        question: 120
+
+      - number: 106
+        title: Match a list with IN
+        path: sql-in
+        idea: >-
+          <code>IN</code> is useful when several acceptable values belong to the same column. The list can also come from a query returning one column.
+        task: Pull the receipts for shoppers 1 and 4 using one test for the shopper ID.
+        sql: |
+          SELECT basket_id, shopper_id
+          FROM baskets
+          WHERE shopper_id IN (1, 4)
+            AND status = 'paid'
+          ORDER BY basket_id;
+        result: >-
+          101, 103 and 107 belong to shopper 1. Baskets 108 and 110 belong to shopper 4.
+          IN compares a value with each item for equality. Repeating 4 in the list would still return each matching row once.
+        question: 12
+
+      - number: 107
+        title: Match text with LIKE
+        path: sql-like-wildcard-pattern
+        idea: >-
+          <code>LIKE</code> tests the whole string against a pattern. Use <code>_</code> for a single character and <code>%</code> for a variable-length piece.
+        task: Which department names begin with B, have one more character and then a k?
+        sql: |
+          SELECT basket_id, dept
+          FROM baskets
+          WHERE dept LIKE 'B_k%'
+          ORDER BY basket_id;
+        result: >-
+          102, 103, 105 and 110 match Bakery. The underscore consumes exactly one character.
+          The percent sign covers any remaining characters, including an empty suffix.
+          PostgreSQL also offers ILIKE for case-insensitive matching.
+        question: 26
+
+      - number: 108
+        title: Combine filters on one receipt
+        path: sql-filter-data
+        idea: >-
+          Translate the request into separate conditions. Check the population first, then the category, numeric range and list of eligible shoppers.
+        task: Which paid Produce baskets cost 18 to 30 and came from shoppers 1, 2 or 3?
+        sql: |
+          SELECT basket_id, shopper_id, amount
+          FROM baskets
+          WHERE status = 'paid'
+            AND dept = 'Produce'
+            AND amount BETWEEN 18 AND 30
+            AND shopper_id IN (1, 2, 3)
+          ORDER BY basket_id;
+        result: >-
+          101, 104 and 109. Check the near misses one at a time. Basket 106 fails the payment check,
+          107 exceeds the price limit and 108 belongs to shopper 4. Use equality for an exact department name.
+
+      - number: 109
+        title: Break ties with ORDER BY
+        path: sql-order-by
+        idea: >-
+          <code>ORDER BY</code> sorts from the first key to the last. <code>DESC</code> puts larger values first. A later key only affects rows tied on the earlier ones.
+        task: Return the three largest paid baskets. At the cutoff, prefer the smaller basket ID.
+        sql: |
+          SELECT basket_id, amount
+          FROM baskets
+          WHERE status = 'paid'
+          ORDER BY amount DESC, basket_id ASC
+          LIMIT 3;
+        result: >-
+          Basket 107 leads at 36.00, followed by 104 at 30.00 and 101 at 24.00.
+          Basket 110 also costs 24.00. The unique second sort key makes the cutoff reproducible.
+        question: 21
+
+  - id: intermediate
+    title: Intermediate SQL
+    number: 201
+    path: intermediate-data-science-sql-intro
+    intro: >-
+      Before calculating a metric, decide which rows count and what one output row means.
+      A report by department, a report by shopper and a report by month can start from the same receipts.
+      Use the total for all paid baskets to check each breakdown.
+    lessons:
+      - number: 202
+        title: Summarize rows with SUM, AVG and COUNT
+        path: sql-aggregate-functions
+        idea: >-
+          An aggregate reduces many input values to one summary. Without a grouping key the entire filtered set forms one group. <code>MIN</code> and <code>MAX</code> give the endpoints of the same set.
+        task: Count paid baskets, add their receipts and compute the average sale. How many discounts were recorded?
+        sql: |
+          SELECT COUNT(*) AS sales,
+                 SUM(amount) AS revenue,
+                 ROUND(AVG(amount), 2) AS average_sale,
+                 COUNT(discount) AS recorded_discounts
+          FROM baskets
+          WHERE status = 'paid';
+        result: >-
+          Nine sales total 192.00 and average 21.33. Six have a recorded discount.
+          COUNT(discount) includes zero and skips missing values. COUNT(*) includes every qualifying row.
+        question: 45
+
+      - number: 203
+        title: Change the unit of analysis with GROUP BY
+        path: sql-group-by
+        idea: >-
+          Each distinct combination of grouping keys produces one result row. When a total changes unexpectedly, check whether you added another key or dropped some rows.
+        task: Split paid revenue by department. Check that the subtotals add up to the store total.
+        sql: |
+          SELECT dept, COUNT(*) AS sales, SUM(amount) AS revenue
+          FROM baskets
+          WHERE status = 'paid'
+          GROUP BY dept
+          ORDER BY revenue DESC;
+        result: >-
+          Produce has five sales worth 126.00. Bakery has four worth 66.00.
+          The two totals add to 192.00. Adding shopper_id to GROUP BY would produce a row per shopper and department.
+        question: 48
+
+      - number: 204
+        title: Filter groups with HAVING
+        path: sql-having
+        idea: >-
+          A test about one receipt belongs in <code>WHERE</code>. A test about a shopper's combined receipts belongs in <code>HAVING</code> after grouping.
+        task: Find shoppers with at least two paid baskets. Exclude cancellations before counting.
+        sql: |
+          SELECT shopper_id, COUNT(*) AS sales
+          FROM baskets
+          WHERE status = 'paid'
+          GROUP BY shopper_id
+          HAVING COUNT(*) >= 2
+          ORDER BY shopper_id;
+        result: >-
+          Shoppers 1, 2 and 4 qualify with three, three and two sales. Shopper 3 attempted two checkouts but paid once.
+          WHERE decides which baskets enter each group. HAVING decides which groups survive.
+        question: 51
+
+      - number: 205
+        title: Count distinct shoppers
+        path: sql-distinct
+        idea: >-
+          <code>SELECT DISTINCT</code> removes repeated output rows. <code>COUNT(DISTINCT ...)</code> counts unique values inside an aggregate. Decide what identifies one unit before counting.
+        task: How many different shoppers bought something, and how many shopper–department pairs did they create?
+        sql: |
+          SELECT COUNT(DISTINCT shopper_id) AS buyers,
+                 COUNT(DISTINCT (shopper_id, dept)) AS pairs
+          FROM baskets
+          WHERE status = 'paid';
+        result: >-
+          Four buyers made seven distinct pairs. Shoppers 1, 2 and 4 each bought from two departments.
+          Shopper 3 bought from one. SELECT DISTINCT shopper_id, dept would list the seven pairs.
+        question: 50
+
+      - number: 206
+        title: Calculate amounts and remainders
+        path: sql-arithmetic
+        idea: >-
+          Use <code>+</code>, <code>-</code>, <code>*</code> and <code>/</code> for row-level calculations. Multiply and divide before adding, or use parentheses to express the intended order. <code>%</code> returns the remainder.
+        task: Recover the price before the discount. The store grants one stamp for each full 10 spent after discounts. How much is left over?
+        sql: |
+          SELECT basket_id, amount + discount AS list_price,
+                 amount % 10 AS remainder
+          FROM baskets
+          WHERE basket_id IN (101, 103)
+          ORDER BY basket_id;
+        result: >-
+          Basket 101 originally cost 28.00 and has 4.00 left over. Basket 103 has 8.00 left over,
+          but its original price is unknown. The remainder operator uses the paid amount independently of the discount.
+        question: 16
+
+      - number: 207
+        title: Choose a rounding rule
+        path: sql-tutorial-mathematical-functions
+        idea: >-
+          Use <code>FLOOR</code> for completed units, <code>CEIL</code> for required capacity and <code>ROUND</code> for reporting precision. <code>ABS</code> measures distance without a sign.
+        task: For basket 101, compare full 10-unit stamps, the number of 10-unit vouchers needed to cover it and the distance from 25.
+        sql: |
+          SELECT FLOOR(amount / 10) AS stamps,
+                 CEIL(amount / 10) AS vouchers,
+                 ABS(amount - 25) AS distance,
+                 ROUND(amount * 0.075, 2) AS fee
+          FROM baskets
+          WHERE basket_id = 101;
+        result: >-
+          A receipt of 24.00 earns two full stamps and needs three vouchers. It is 1.00 away from 25.
+          A fee of 7.5% rounds to 1.80. FLOOR rounds toward negative infinity and CEIL toward positive infinity.
+
+      - number: 208
+        title: Divide safely and round last
+        path: sql-division
+        idea: >-
+          Define the numerator and denominator on the same population. A conditional <code>FILTER</code> can restrict one count while the other still sees every row.
+        task: What percentage of all checkout attempts became paid orders?
+        sql: |
+          SELECT ROUND(
+                   100.0 * COUNT(*) FILTER (WHERE status = 'paid')
+                   / NULLIF(COUNT(*), 0), 2
+                 ) AS paid_pct
+          FROM baskets;
+        result: >-
+          90.00%. Dividing the two integer counts first would truncate 9 / 10 to zero.
+          The decimal factor promotes the numerator before division. NULLIF makes the rate unknown for an empty input.
+        question: 115
+
+      - number: 209
+        title: Separate NULL from zero
+        path: sql-null
+        idea: >-
+          A missing value means the fact is unknown. Test it with <code>IS NULL</code>. <code>COALESCE</code> chooses the first available value, so a default of zero is a business assumption.
+        task: What is the average recorded discount? How would it change if missing entries meant zero?
+        sql: |
+          SELECT COUNT(*) FILTER (WHERE discount IS NULL) AS missing,
+                 ROUND(AVG(discount), 2) AS recorded_avg,
+                 ROUND(AVG(COALESCE(discount, 0)), 2) AS assumed_avg
+          FROM baskets
+          WHERE status = 'paid';
+        result: >-
+          Three receipts lack a discount. The known discounts total 10.00 across six receipts, averaging 1.67.
+          Treating all nine as known gives 1.11. Choose the denominator according to what a missing entry actually means.
+        question: 54
+
+      - number: 210
+        title: Classify receipts with CASE
+        path: sql-case-statement
+        idea: >-
+          A searched <code>CASE</code> puts each row into the first matching category. Write the most specific conditions first. A row that reaches the end without an <code>ELSE</code> gets NULL.
+        task: Count paid baskets in three groups so an unrecorded discount stays separate from a known zero.
+        sql: |
+          SELECT CASE
+                   WHEN discount IS NULL THEN 'unknown'
+                   WHEN discount > 0 THEN 'discounted'
+                   ELSE 'full price'
+                 END AS price_group,
+                 COUNT(*) AS sales
+          FROM baskets
+          WHERE status = 'paid'
+          GROUP BY price_group
+          ORDER BY price_group;
+        result: >-
+          Three receipts in each group. CASE takes the first true branch. A comparison with a missing discount is unknown,
+          so omitting the first branch would incorrectly put three extra receipts in the full-price group.
+        question: 17
+
+      - number: 211
+        title: Preserve unmatched shoppers with LEFT JOIN
+        path: sql-joins-inner-outer-left-right
+        idea: >-
+          An inner join keeps matching pairs. A left join also keeps unmatched rows from its left input. Decide which table defines the population before writing the join.
+        task: Count paid baskets for every registered shopper, including anyone who has never bought anything.
+        sql: |
+          SELECT s.shopper_id, COUNT(b.basket_id) AS sales
+          FROM shoppers AS s
+          LEFT JOIN baskets AS b
+            ON b.shopper_id = s.shopper_id
+           AND b.status = 'paid'
+          GROUP BY s.shopper_id
+          ORDER BY s.shopper_id;
+        result: >-
+          Shoppers 1 through 5 have 3, 3, 1, 2 and 0 sales. The unmatched shopper has a row with empty basket columns.
+          COUNT(*) would give that shopper one sale. Moving the payment condition to WHERE would remove the shopper entirely.
+        question: 62
+
+      - number: 212
+        title: Set date boundaries before grouping
+        path: sql-date-time-function
+        idea: >-
+          A timestamp includes the time of day. Use a start instant and the next period's start as boundaries. <code>EXTRACT</code> reads one field, while <code>DATE_TRUNC</code> gives the start of a period.
+        task: Find January sales by calendar day of the month. Include the final minute of January and exclude midnight on February 1.
+        sql: |
+          SELECT EXTRACT(DAY FROM placed_at) AS day_of_month,
+                 SUM(amount) AS revenue
+          FROM baskets
+          WHERE status = 'paid'
+            AND placed_at >= DATE '2025-01-01'
+            AND placed_at < DATE '2025-01-01' + INTERVAL '1 month'
+          GROUP BY day_of_month
+          ORDER BY day_of_month;
+        result: >-
+          January 3, 5, 12 and 31 contribute 24.00, 12.00, 18.00 and 30.00. The total is 84.00.
+          The open upper bound keeps basket 104 and excludes 105. Across multiple months, group by a full date or DATE_TRUNC to keep years and months distinct.
+        question: 36
+
+  - id: advanced
+    title: Advanced SQL
+    number: 301
+    path: advanced-sql-tutorial-intro
+    intro: >-
+      A shopper's history can change what a receipt means. Use one query step to define the eligible purchases,
+      another to compare rows, and a final step to report the result. The last exercise combines these ideas to measure repeat purchases.
+    lessons:
+      - number: 302
+        title: Use a CTE and a scalar subquery
+        path: sql-cte-subquery
+        idea: >-
+          <code>WITH</code> gives a query result a name for one statement. A scalar subquery supplies a single value where an expression is allowed. Combining them can make the units in a comparison explicit.
+        task: Which shoppers spent more than the average paying shopper over the full period?
+        sql: |
+          WITH spend AS (
+            SELECT shopper_id, SUM(amount) AS total
+            FROM baskets
+            WHERE status = 'paid'
+            GROUP BY shopper_id
+          )
+          SELECT shopper_id, total
+          FROM spend
+          WHERE total > (SELECT AVG(total) FROM spend)
+          ORDER BY shopper_id;
+        result: >-
+          Only shopper 1 qualifies, with 78.00. The common table expression (CTE) produces one row per buyer.
+          The inner query reduces those four rows to one value, 48.00. Including shopper 5 with zero spend
+          would lower the threshold to 38.40 and admit shoppers 2 and 4.
+        question: 65
+
+      - number: 303
+        title: Compute running totals with a window
+        path: sql-aggregate-window-functions
+        idea: >-
+          A window function adds a value to each row. The partition sets the comparison group, the window ordering sets the sequence, and the frame sets the rows included in a running aggregate.
+        task: For each of shopper 1's paid receipts, show the amount so far and the final total alongside it.
+        sql: |
+          SELECT basket_id, amount,
+                 SUM(amount) OVER (
+                   PARTITION BY shopper_id
+                   ORDER BY placed_at, basket_id
+                   ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
+                 ) AS running_spend,
+                 SUM(amount) OVER (PARTITION BY shopper_id) AS total
+          FROM baskets
+          WHERE status = 'paid' AND shopper_id = 1
+          ORDER BY placed_at, basket_id;
+        result: >-
+          Running spend goes from 24.00 to 42.00 to 78.00. Each row also shows 78.00 in the total column.
+          PARTITION BY resets the calculation for each shopper. ROWS defines which receipts contribute at each step.
+          GROUP BY shopper_id alone would leave just one row.
+        question: 108
+
+      - number: 304
+        title: Rank buyers and handle ties
+        path: sql-rank-dense_rank-row_number-window-function
+        idea: >-
+          <code>ROW_NUMBER</code> gives every row a distinct position. <code>RANK</code> leaves a gap after ties. <code>DENSE_RANK</code> counts distinct score levels.
+        task: Hand out exactly two vouchers. Compare that rule with rewarding everyone in the two highest spending tiers.
+        sql: |
+          WITH spend AS (
+            SELECT shopper_id, SUM(amount) AS total
+            FROM baskets
+            WHERE status = 'paid'
+            GROUP BY shopper_id
+          )
+          SELECT shopper_id, total,
+                 ROW_NUMBER() OVER (ORDER BY total DESC, shopper_id) AS slot,
+                 RANK() OVER (ORDER BY total DESC) AS place,
+                 DENSE_RANK() OVER (ORDER BY total DESC) AS tier
+          FROM spend
+          ORDER BY slot;
+        result: >-
+          Shoppers 1, 2, 4 and 3 spend 78, 42, 42 and 30. Slots are 1, 2, 3, 4. Places are 1, 2, 2, 4.
+          Tiers are 1, 2, 2, 3. The first two slots give two vouchers. The first two tiers give three.
+          Adding shopper_id to the tier ordering would break the tie.
+        question: 106
+
+      - number: 305
+        title: Compare visits with LAG and LEAD
+        path: sql-time-series-window-function-lead-lag
+        idea: >-
+          <code>LAG</code> and <code>LEAD</code> look backward and forward in an ordered partition. An offset of one means one recorded row. Visits can be days apart.
+        task: For each paid visit by shopper 2, find the days since the previous visit and the next basket ID.
+        sql: |
+          SELECT basket_id,
+                 placed_at::date - LAG(placed_at::date) OVER visits AS gap_days,
+                 LEAD(basket_id) OVER visits AS next_basket
+          FROM baskets
+          WHERE status = 'paid' AND shopper_id = 2
+          WINDOW visits AS (PARTITION BY shopper_id ORDER BY placed_at, basket_id)
+          ORDER BY placed_at, basket_id;
+        result: >-
+          Basket 102 has no previous visit and leads to 105. Basket 105 follows 27 days later and leads to 109.
+          Basket 109 follows five days later and has no next visit. The date cast measures calendar days.
+          Subtract the original timestamps when elapsed hours matter.
+        question: 114
+
+      - number: 306
+        title: Find pairs with a self-join
+        path: self-join
+        idea: >-
+          A self-join uses two aliases for the same table. Give each alias a role and specify whether a pair and its reverse should both count.
+        task: Find different shoppers who placed paid orders at exactly the same time. Return each pair only once.
+        sql: |
+          SELECT a.shopper_id AS first_shopper, b.shopper_id AS second_shopper
+          FROM baskets AS a
+          JOIN baskets AS b
+            ON b.placed_at = a.placed_at
+           AND a.shopper_id < b.shopper_id
+          WHERE a.status = 'paid' AND b.status = 'paid'
+          ORDER BY first_shopper, second_shopper;
+        result: >-
+          Shoppers 1 and 4 share the February 3 checkout time. The strict inequality rules out self-pairs and the mirror pair (4, 1).
+          If a shopper can have several baskets at the same instant, deduplicate shopper and timestamp first.
+        question: 63
+
+      - number: 307
+        title: Combine sets with UNION, INTERSECT and EXCEPT
+        path: sql-union-intercept-except
+        idea: >-
+          A join puts columns from matching rows side by side. Set operators compare or stack complete result rows. Use <code>UNION ALL</code> when each occurrence matters.
+        task: Which shoppers paid in both months? Try changing just the set operator to ask three different questions.
+        sql: |
+          WITH jan AS (
+            SELECT DISTINCT shopper_id FROM baskets
+            WHERE status = 'paid'
+              AND placed_at >= DATE '2025-01-01' AND placed_at < DATE '2025-02-01'
+          ), feb AS (
+            SELECT DISTINCT shopper_id FROM baskets
+            WHERE status = 'paid'
+              AND placed_at >= DATE '2025-02-01' AND placed_at < DATE '2025-03-01'
+          )
+          SELECT shopper_id FROM jan
+          INTERSECT
+          SELECT shopper_id FROM feb
+          ORDER BY shopper_id;
+        result: >-
+          INTERSECT finds shoppers 1 and 2. UNION gives all four buyers. UNION ALL keeps six shopper-month rows,
+          including two appearances each for 1 and 2. EXCEPT gives shopper 3, who bought only in January.
+          Set operators align columns by position, so check the column order and types on both sides.
+        question: 116
+
+      - number: 308
+        title: Write a query someone else can audit
+        path: best-practices-for-writing-sql-queries
+        idea: >-
+          Choose names that describe the metric, keep each transformation in one place and document assumptions that the column names cannot explain.
+        task: Report average revenue per paying shopper by department. Make the denominator easy to inspect.
+        sql: |
+          WITH buyer_spend AS (
+            -- One row per buyer in each department.
+            SELECT dept, shopper_id, SUM(amount) AS spend
+            FROM baskets
+            WHERE status = 'paid'
+            GROUP BY dept, shopper_id
+          )
+          SELECT dept, COUNT(*) AS buyers,
+                 ROUND(AVG(spend), 2) AS revenue_per_buyer
+          FROM buyer_spend
+          GROUP BY dept
+          ORDER BY dept;
+        result: >-
+          Bakery averages 22.00 across three buyers. Produce averages 31.50 across four.
+          The intermediate name and comment identify what one row means. Explicit column names keep the report stable
+          when the source table changes. Averaging the raw receipts would answer a different question.
+
+      - number: 309
+        title: Filter ranked rows in the right order
+        path: query-order-of-execution
+        idea: >-
+          A window value becomes available after the current query's <code>WHERE</code> clause. Use an outer query to filter it. This logical order explains which expressions are available even when the database chooses a different physical plan.
+        task: Return the largest paid basket in each department. Prefer the smaller basket ID when amounts tie.
+        sql: |
+          WITH ranked AS (
+            SELECT dept, basket_id, amount,
+                   ROW_NUMBER() OVER (
+                     PARTITION BY dept ORDER BY amount DESC, basket_id
+                   ) AS position_in_dept
+            FROM baskets
+            WHERE status = 'paid'
+          )
+          SELECT dept, basket_id, amount
+          FROM ranked
+          WHERE position_in_dept = 1
+          ORDER BY dept;
+        result: >-
+          Bakery returns 110 at 24.00. Produce returns 107 at 36.00.
+          Logically, FROM and WHERE choose rows before grouping and HAVING. Windows then operate on the surviving rows.
+          The outer query can filter the resulting rank. Final ordering and LIMIT apply to that output.
+        question: 110
+
+      - number: 310
+        title: Pivot and unpivot department totals
+        path: pivoting-unpivoting
+        idea: >-
+          A pivot maps categories to columns using conditional aggregates. An unpivot maps those columns back to category rows. Specify how a missing category should appear before choosing a default.
+        task: Turn department values into two monthly revenue columns. Then turn those columns back into rows.
+        sql: |
+          WITH monthly AS (
+            SELECT DATE_TRUNC('month', placed_at)::date AS month_start,
+                   SUM(CASE WHEN dept = 'Bakery' THEN amount ELSE 0 END) AS bakery,
+                   SUM(CASE WHEN dept = 'Produce' THEN amount ELSE 0 END) AS produce
+            FROM baskets
+            WHERE status = 'paid'
+            GROUP BY month_start
+          )
+          SELECT m.month_start, d.dept, d.revenue
+          FROM monthly AS m
+          CROSS JOIN LATERAL (
+            VALUES ('Bakery', m.bakery), ('Produce', m.produce)
+          ) AS d(dept, revenue)
+          ORDER BY m.month_start, d.dept;
+        result: >-
+          To see the pivot, replace the outer query with SELECT * FROM monthly ORDER BY month_start.
+          January has 30.00 for Bakery and 54.00 for Produce. February has 36.00 and 72.00.
+          The lateral VALUES expression produces four department-month rows. It cannot recover individual receipts after the aggregation.
+        question: 124
+
+      - number: 311
+        title: Clean text before grouping
+        path: sql-string-text
+        idea: >-
+          Normalize the parts of a text value that the business treats as equivalent. Keep the original field available for audits, especially when several spellings collapse into one.
+        task: Count registrations by email domain. Ignore accidental spaces and capitalization in the sample.
+        sql: |
+          WITH cleaned AS (
+            SELECT LOWER(TRIM(email)) AS email
+            FROM shoppers
+          )
+          SELECT SPLIT_PART(email, '@', 2) AS domain,
+                 COUNT(*) AS signups
+          FROM cleaned
+          GROUP BY domain
+          ORDER BY domain;
+        result: >-
+          market.test has three registrations and pantry.test has two. TRIM cleans the edges, LOWER normalizes case,
+          and SPLIT_PART extracts the second field. This assumes one @ per address. Inspect malformed addresses separately
+          before treating an empty domain as a real group.
+        question: 31
+
+      - number: 312
+        title: Grocery case study — who bought again?
+        path: instacart-sql-data-analytics-case-study
+        idea: >-
+          Choose the unit of the rate before writing SQL. For a basket-level rate, preserve one row per paid basket while finding whether a previous purchase exists. A join to every earlier receipt could count a repeat more than once.
+        task: >-
+          Of February's paid baskets in each department, what percentage came from a shopper who had already bought
+          in that department? Count each basket once. Use all available earlier purchases, even those in January.
+        sql: |
+          WITH history AS (
+            SELECT basket_id, placed_at, dept,
+                   LAG(basket_id) OVER (
+                     PARTITION BY shopper_id, dept
+                     ORDER BY placed_at, basket_id
+                   ) AS prior_basket
+            FROM baskets
+            WHERE status = 'paid'
+          )
+          SELECT dept, COUNT(*) AS sales, COUNT(prior_basket) AS repeats,
+                 ROUND(100.0 * COUNT(prior_basket) / NULLIF(COUNT(*), 0), 2) AS repeat_pct
+          FROM history
+          WHERE placed_at >= DATE '2025-02-01'
+            AND placed_at < DATE '2025-03-01'
+          GROUP BY dept
+          ORDER BY dept;
+        result: >-
+          Bakery has one repeat in two sales (50.00%). Produce has one in three (33.33%).
+          Basket 105 follows 102 and basket 107 follows 101. Filtering to February inside the CTE would erase both earlier purchases.
+          The overall rate is two out of five (40.00%). Averaging the department percentages would weight the departments equally.
+        question: 125

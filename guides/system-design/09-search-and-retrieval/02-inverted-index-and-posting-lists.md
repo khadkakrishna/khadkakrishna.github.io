@@ -106,6 +106,22 @@ print(intersect(idx["distributed"], idx["system"]))            # AND query -> [1
 print(b"".join(varint(g) for g in delta_encode([3, 7, 9, 2000])).hex())
 ```
 
+## Distinguish a phrase from a conjunction
+
+Document IDs alone establish co-occurrence. To find a phrase, check whether one position in the second list is exactly one beyond a position in the first. Keep tokenization consistent between index and query.
+
+```python
+red = {1: [2, 7], 2: [5]}
+fox = {1: [8], 2: [3]}
+for doc in sorted(red.keys() & fox.keys()):
+    print(doc, any(p + 1 in fox[doc] for p in red[doc]))
+```
+
+```text
+1 True
+2 False
+```
+
 ## Common Interview Questions
 
 - What is an inverted index, and how does it differ from a forward index?
@@ -119,6 +135,16 @@ print(b"".join(varint(g) for g in delta_encode([3, 7, 9, 2000])).hex())
 - **Apache Lucene**: The most widely used inverted index implementation, powering Elasticsearch and Solr. Lucene uses an FST (finite state transducer) for the term dictionary and block-compressed posting lists with skip pointers. It supports positional indexes, per-field analyzers, and real-time indexing.
 - **Google Search**: Uses a massively distributed inverted index that spans thousands of servers. The index is sharded by document (each shard contains a complete inverted index for a subset of the web) and replicated for availability. Google's index covers hundreds of billions of web pages.
 - **GitHub Code Search**: Built a custom inverted index (using trigrams as index terms) to enable fast code search across hundreds of millions of repositories. The trigram approach allows substring matching without requiring exact word boundaries.
+
+## Review questions
+
+**1. Why keep every occurrence of red?**
+
+Its first occurrence in document one fails but its second forms the phrase.
+
+**2. What does the extra capability cost?**
+
+Position lists occupy more index bytes and require additional decoding during phrase evaluation.
 
 ## Useful Links
 

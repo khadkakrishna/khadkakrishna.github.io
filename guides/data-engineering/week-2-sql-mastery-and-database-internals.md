@@ -183,6 +183,26 @@
 
 ---
 
+## Make a running total deterministic
+
+Two transactions share a timestamp. Use a unique tie breaker for an event-by-event statement. A peer group total can be useful for an end-of-timestamp balance but obscures the state between those transactions.
+
+```python
+import sqlite3
+db = sqlite3.connect(":memory:")
+sql = """
+WITH tx(t, id, amount) AS (VALUES (1,2,7),(1,1,5),(2,3,-2))
+SELECT id, SUM(amount) OVER (
+  ORDER BY t, id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
+) FROM tx ORDER BY t, id
+"""
+print(db.execute(sql).fetchall())
+```
+
+```text
+[(1, 5), (2, 12), (3, 10)]
+```
+
 ## Scenario-Based Interview Questions — Week 2
 
 ### Q1. A production query that used to run in 2 seconds is now taking 45 seconds. Nothing in the query or data model has changed. What are the most likely causes and how do you diagnose?
@@ -200,6 +220,7 @@
    - **Plan cache issue:** In some databases, a bad plan is cached. Force a replan or use plan hints.
 
 3. **Quick diagnostic queries:**
+
    ```sql
    -- Check for bloat
    SELECT schemaname, relname, n_dead_tup, n_live_tup, last_autovacuum FROM pg_stat_user_tables;
@@ -270,6 +291,7 @@ WHERE backend_xid IS NOT NULL ORDER BY xact_start LIMIT 5;
 2. **Set `idle_in_transaction_session_timeout`** to auto-kill idle transactions: `SET idle_in_transaction_session_timeout = '10min';`
 3. **Set `statement_timeout`** for analytical queries to prevent unbounded execution.
 4. **Tune autovacuum for the hot table:**
+
    ```sql
    ALTER TABLE hot_table SET (autovacuum_vacuum_scale_factor = 0.01, -- vacuum at 1% dead tuples instead of 20%
                               autovacuum_vacuum_cost_delay = 2);    -- be more aggressive
@@ -341,6 +363,7 @@ SELECT * FROM orders WHERE id > :last_seen_id ORDER BY id LIMIT 100;
 **Pre-PostgreSQL 11 approach (or if the default is a volatile function):**
 1. Add the column as nullable (instant, metadata-only): `ALTER TABLE t ADD COLUMN new_col INT;`
 2. Backfill in batches to avoid long locks:
+
    ```sql
    UPDATE t SET new_col = 42 WHERE id BETWEEN 1 AND 100000;
    UPDATE t SET new_col = 42 WHERE id BETWEEN 100001 AND 200000;
@@ -552,6 +575,7 @@ PostgreSQL would detect the conflict and abort one of the transactions with a se
 **Options:**
 
 1. **Reverse index (for suffix matching):**
+
    ```sql
    CREATE INDEX idx_email_reverse ON users (REVERSE(email));
    -- Query:
@@ -560,6 +584,7 @@ PostgreSQL would detect the conflict and abort one of the transactions with a se
    ```
 
 2. **Trigram index (pg_trgm extension — best for general pattern matching):**
+
    ```sql
    CREATE EXTENSION pg_trgm;
    CREATE INDEX idx_email_trgm ON users USING GIN (email gin_trgm_ops);
@@ -568,6 +593,7 @@ PostgreSQL would detect the conflict and abort one of the transactions with a se
    Supports: `LIKE '%pattern%'`, `ILIKE`, similarity search, fuzzy matching.
 
 3. **Computed column for the domain:**
+
    ```sql
    ALTER TABLE users ADD COLUMN email_domain VARCHAR GENERATED ALWAYS AS (SPLIT_PART(email, '@', 2)) STORED;
    CREATE INDEX idx_email_domain ON users (email_domain);
@@ -575,6 +601,7 @@ PostgreSQL would detect the conflict and abort one of the transactions with a se
    ```
 
 4. **Full-text search (if doing general text search):**
+
    ```sql
    CREATE INDEX idx_email_fts ON users USING GIN (to_tsvector('simple', email));
    ```
@@ -675,18 +702,21 @@ FROM pg_stat_user_tables WHERE relname = 'large_table';
 **Solutions:**
 
 1. **For immediate space recovery (with downtime):**
+
    ```sql
    VACUUM FULL large_table;  -- Exclusive lock, rewrites table, returns space to OS
    ```
 
 2. **For zero-downtime space recovery:**
    - Use `pg_repack` extension — rewrites the table online without exclusive lock:
+
      ```sql
      pg_repack --table large_table --no-superuser-check
      ```
 
 3. **Prevention:**
    - Tune autovacuum to be more aggressive on this table:
+
      ```sql
      ALTER TABLE large_table SET (autovacuum_vacuum_scale_factor = 0.05,
                                    autovacuum_vacuum_cost_delay = 2);
@@ -777,12 +807,14 @@ def is_rate_limited(user_id, limit=100, window_seconds=60):
 **Solutions:**
 
 1. **Partition the table** by date (monthly range partitions). Each partition has its own indexes — much smaller, fit in memory. Old partitions can be detached and archived:
+
    ```sql
    CREATE TABLE events (id BIGINT, data JSONB, created_at TIMESTAMP) PARTITION BY RANGE (created_at);
    CREATE TABLE events_2024_01 PARTITION OF events FOR VALUES FROM ('2024-01-01') TO ('2024-02-01');
    ```
 
 2. **Review the 5 indexes** — are all necessary? Use `pg_stat_user_indexes` to find unused indexes:
+
    ```sql
    SELECT indexrelname, idx_scan FROM pg_stat_user_indexes WHERE idx_scan = 0 AND schemaname = 'public';
    ```
@@ -791,6 +823,7 @@ def is_rate_limited(user_id, limit=100, window_seconds=60):
 3. **Use COPY instead of INSERT** for batch loading. COPY is significantly faster — it bypasses the SQL parser, uses bulk loading, and batches WAL writes.
 
 4. **Disable indexes during load, then rebuild:**
+
    ```sql
    ALTER INDEX idx_name SET (disabled);  -- Not standard; instead:
    DROP INDEX idx_name;
@@ -889,6 +922,7 @@ unique_count = r.pfcount("unique_visitors:2024-03-15")
 **Common reasons partition pruning fails:**
 
 1. **Type mismatch in the WHERE clause:**
+
    ```sql
    -- Partition key is DATE, but filter uses a string without explicit cast
    WHERE event_date = '2024-03-15'  -- Works (implicit cast)
@@ -897,23 +931,27 @@ unique_count = r.pfcount("unique_visitors:2024-03-15")
    Ensure the filter type exactly matches the partition key type.
 
 2. **Function on the partition key:**
+
    ```sql
    WHERE DATE_TRUNC('month', event_date) = '2024-03-01'  -- Function prevents pruning
    WHERE event_date >= '2024-03-01' AND event_date < '2024-04-01'  -- Pruning works
    ```
 
 3. **Using a subquery or variable:**
+
    ```sql
    WHERE event_date = (SELECT MAX(event_date) FROM events)  -- Runtime value, no static pruning
    ```
    PostgreSQL can do runtime pruning (Postgres 11+), but some cases still fail.
 
 4. **Constraint exclusion not enabled:**
+
    ```sql
    SET constraint_exclusion = 'partition';  -- Should be 'partition' (default) or 'on'
    ```
 
 5. **Join pushing partition filter down:**
+
    ```sql
    SELECT * FROM events e JOIN dim_date d ON e.event_date = d.date WHERE d.year = 2024;
    ```
@@ -928,6 +966,7 @@ unique_count = r.pfcount("unique_visitors:2024-03-15")
 **Answer:** Several possible causes:
 
 1. **Non-deterministic ORDER:** If the query lacks an `ORDER BY` clause (or has an ambiguous one), the database returns rows in whatever order it reads them — which can change based on parallel query plans, index usage changes, or buffer cache state.
+
    ```sql
    SELECT * FROM users LIMIT 10;  -- No ORDER BY: results can vary!
    SELECT * FROM users ORDER BY id LIMIT 10;  -- Deterministic
@@ -940,6 +979,7 @@ unique_count = r.pfcount("unique_visitors:2024-03-15")
 4. **Non-deterministic functions:** `RANDOM()`, `NOW()`, `CURRENT_TIMESTAMP` in WHERE clauses produce different results each execution.
 
 5. **Floating-point comparison issues:**
+
    ```sql
    WHERE amount = 19.99  -- Floating-point: might match sometimes, not others
    WHERE amount = 19.99::numeric  -- NUMERIC is exact
@@ -968,6 +1008,7 @@ unique_count = r.pfcount("unique_visitors:2024-03-15")
 - **Continuous aggregates:** Materialized views that auto-update — precompute hourly/daily averages.
 - **Retention policies:** Automatically drop chunks older than N days.
 - **Architecture:**
+
   ```sql
   CREATE TABLE sensor_readings (
     time TIMESTAMPTZ NOT NULL,
@@ -1184,3 +1225,17 @@ redis.publish("cache_invalidation", json.dumps({"key": f"user:{user_id}"}))
 ```
 
 **My recommendation:** Cache-Aside with TTL for most cases (simple, predictable). Add Write-Through invalidation for frequently updated, consistency-sensitive data. Use CDC for critical data where stale cache is unacceptable.
+
+## Review questions
+
+**1. What does the outer ordering do?**
+
+The window defines calculation order. The final ORDER BY specifies presentation order.
+
+**2. Why specify ROWS?**
+
+It advances one row at a time. A range ending at the current value can include all peers if the ordering is tied.
+
+**3. What if balances belong to separate accounts?**
+
+Partition the window by account and order events within each partition.

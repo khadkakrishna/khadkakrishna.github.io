@@ -114,6 +114,25 @@ if lock:
     release("invoice-42", owner)
 ```
 
+## Reject a stale writer at the resource
+
+A delayed write with fence 41 arrives after a write with fence 42. The destination remembers its greatest accepted fence. This example accepts one update per grant and assumes an authoritative monotonically increasing issuer.
+
+```python
+highest = 40
+for token in [42, 41, 42, 43]:
+    accepted = token > highest
+    highest = max(highest, token)
+    print(token, accepted)
+```
+
+```text
+42 True
+41 False
+42 False
+43 True
+```
+
 ## Common Interview Questions
 
 - **Explain the Redlock algorithm step by step. What happens if some Redis instances are down?** The client generates a unique ID, records the current time, and attempts to acquire the lock on all N instances with a short per-instance timeout. It counts how many instances granted the lock. If a majority (N/2 + 1 or more) granted it and the elapsed time is less than the TTL, the lock is acquired with a reduced validity period. If fewer than a majority, the client releases the lock on all instances. If some instances are down, the algorithm still succeeds as long as a majority are reachable.
@@ -133,6 +152,16 @@ if lock:
 - **Distributed rate limiting with Redis**: Services like API gateways use Redis to track request counts per client within a time window. A Redis lock can coordinate updates to the counter, but since slightly exceeding the rate limit is tolerable, this is another efficiency lock scenario. Redlock is sometimes used here for higher availability, though the timing-dependence criticism applies less because approximate behavior is acceptable.
 
 - **The Redlock debate as a design lesson**: The 2016 exchange between Kleppmann and antirez is itself a widely-referenced real-world example in system design education. It demonstrates how to reason about distributed system correctness: identify the assumptions your algorithm depends on, consider what happens when those assumptions are violated, and match your approach to the actual safety requirements of your application.
+
+## Review questions
+
+**1. Why is a random lock value insufficient?**
+
+It can identify an owner during release but gives the resource no ordering between owners.
+
+**2. What if one grant authorizes several writes?**
+
+Track the grant plus an operation sequence or deduplication key. Persist the comparison with the effect.
 
 ## Useful Links
 

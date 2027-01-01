@@ -107,6 +107,20 @@ class FailoverController:
             time.sleep(self.PROBE_INTERVAL)
 ```
 
+## Compose a recovery timeline
+
+Detection takes four minutes. Compute startup and data restoration can then run in parallel. Verification and traffic switching follow both branches. Compare the critical path with a 30-minute recovery objective.
+
+```python
+detect, boot, restore, verify, switch = 4, 8, 17, 6, 5
+elapsed = detect + max(boot, restore) + verify + switch
+print(elapsed, 30 - elapsed)
+```
+
+```text
+32 -2
+```
+
 ## Common Interview Questions
 
 - How would you design a disaster recovery strategy for a payment processing system that cannot lose any transactions?
@@ -120,6 +134,16 @@ class FailoverController:
 - **Netflix**: Pioneered chaos engineering with the Simian Army (Chaos Monkey, Chaos Kong), regularly simulating region-level failures in production to validate their active-active multi-region architecture.
 - **AWS**: Provides detailed DR architecture patterns (backup-restore, pilot light, warm standby, multi-site active-active) in their Well-Architected Framework, with reference implementations for each tier.
 - **Cloudflare**: Operates an active-active architecture across hundreds of data centers globally, using Anycast routing so that the failure of any data center is automatically handled by traffic shifting to the nearest healthy one.
+
+## Review questions
+
+**1. How far does the plan miss?**
+
+It takes 32 minutes. Shortening the eight-minute boot alone cannot close the gap.
+
+**2. Does meeting this objective bound data loss?**
+
+No. Verify the latest recoverable write separately against the recovery point objective.
 
 ## Useful Links
 

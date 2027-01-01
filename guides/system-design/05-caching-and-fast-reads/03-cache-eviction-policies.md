@@ -106,6 +106,34 @@ assert cache.get("b") is None and cache.get("a") == 1
 print(f"hit ratio: {cache.hit_ratio:.2f}")
 ```
 
+## Replay a scan against LRU
+
+A cache holds three objects. Two frequently used keys fit comfortably until a sequential scan displaces them. Keep the most recent item on the right and inspect the final two accesses.
+
+```python
+from collections import OrderedDict
+cache = OrderedDict()
+for key in "ABABXYZAB":
+    hit = key in cache
+    cache[key] = True
+    cache.move_to_end(key)
+    if len(cache) > 3:
+        cache.popitem(last=False)
+    print(key, hit, "".join(cache))
+```
+
+```text
+A False A
+B False AB
+A True BA
+B True AB
+X False ABX
+Y False BXY
+Z False XYZ
+A False YZA
+B False ZAB
+```
+
 ## Common Interview Questions
 
 1. **Implement an LRU cache with O(1) get and put operations.** Walk through the hash map plus doubly linked list design. Explain how `get` promotes an entry to the head, and `put` either updates an existing entry or inserts a new one (evicting the tail if at capacity).
@@ -125,6 +153,16 @@ print(f"hit ratio: {cache.hit_ratio:.2f}")
 - **Redis eviction in a rate-limiting service:** A rate-limiting service stores per-client request counters in Redis with `allkeys-lfu` eviction. The LFU policy ensures that high-traffic clients (whose counters are accessed most frequently) remain in cache, while counters for rare, low-traffic clients are evicted first. This keeps the cache focused on the clients that matter most for rate enforcement.
 
 - **CDN edge cache with LRU:** A CDN serving video content uses LRU eviction at each edge node. Recently requested video chunks stay cached, benefiting from temporal locality (users watching the same content in sequence). During viral events, the hot video's chunks naturally dominate the head of the LRU list, ensuring high hit ratios without manual intervention.
+
+## Review questions
+
+**1. Why do A and B miss after the scan?**
+
+Three newer keys filled the entire cache regardless of previous frequency.
+
+**2. What admission rule could help?**
+
+Admit a new key on its second observation within a window. This sacrifices some early hits to resist scans.
 
 ## Useful Links
 

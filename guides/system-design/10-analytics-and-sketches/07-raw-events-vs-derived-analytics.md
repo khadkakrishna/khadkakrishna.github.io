@@ -97,6 +97,21 @@ GROUP BY country
 ORDER BY views DESC;
 ```
 
+## Recompute a changed business definition
+
+A dashboard originally counted paid orders. The new definition excludes orders later refunded. A daily count alone cannot associate refunds with individual sales. Retained event identities support reconstruction.
+
+```python
+events = [(1, "paid"), (2, "paid"), (1, "refund")]
+paid = {i for i, e in events if e == "paid"}
+refunded = {i for i, e in events if e == "refund"}
+print(len(paid), len(paid - refunded))
+```
+
+```text
+2 1
+```
+
 ## Common Interview Questions
 
 - Should you store raw events or pre-computed aggregates for a real-time analytics dashboard? What are the trade-offs?
@@ -110,6 +125,16 @@ ORDER BY views DESC;
 - **Netflix** -- Maintains a massive data lake of raw streaming events (play starts, pauses, quality switches, errors) in S3 using Parquet format, while serving real-time dashboards from pre-aggregated tables in Druid and Elasticsearch. When they change a streaming quality algorithm, they reprocess months of raw events to evaluate the impact.
 - **Uber** -- Uses a Kappa-like architecture with Apache Kafka as the event log and Apache Flink for stream processing. Raw ride events feed derived tables for surge pricing, ETA estimation, and driver dispatch. Raw events are retained in HDFS for ML model training and regulatory compliance.
 - **Snowflake / BigQuery** -- Cloud data warehouses that make the hybrid approach practical by offering cheap columnar storage for raw events (pennies per GB/month) with powerful SQL engines for both ad-hoc queries on raw data and fast queries on materialized views, blurring the line between raw and derived storage.
+
+## Review questions
+
+**1. Why version the derived table?**
+
+Historical reports need to identify which definition produced their numbers.
+
+**2. What changes for partial refunds?**
+
+Model amounts and refund identities. Set subtraction treats every refund as complete.
 
 ## Useful Links
 

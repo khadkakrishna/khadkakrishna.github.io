@@ -174,6 +174,20 @@
 
 ---
 
+## Estimate scan savings from pruning
+
+A warehouse stores daily file groups with minimum and maximum dates. A half-open query for days 4 through 6 can skip groups entirely outside that interval. Boundary groups may contain nonmatching rows and still require reading.
+
+```python
+groups = [(1, 3, 80), (4, 5, 60), (6, 9, 100)]
+read = [mb for low, high, mb in groups if high >= 4 and low < 7]
+print(sum(read), sum(mb for _, _, mb in groups))
+```
+
+```text
+160 240
+```
+
 ## Scenario-Based Interview Questions — Week 3
 
 ### Q1. Your Snowflake data warehouse has 50 analysts running ad-hoc queries and 3 automated ETL pipelines. The analysts complain that their queries are slow when ETL is running. How do you solve this?
@@ -186,6 +200,7 @@
    - `WH_DATA_SCIENCE` (Large, auto-suspend 120s) — for heavy ML/notebook queries.
 
 2. **Assign roles to warehouses:**
+
    ```sql
    GRANT USAGE ON WAREHOUSE WH_ANALYTICS TO ROLE ANALYST;
    GRANT USAGE ON WAREHOUSE WH_ETL TO ROLE ETL_SERVICE;
@@ -194,6 +209,7 @@
 3. **Multi-cluster warehouse** for analysts: set `MIN_CLUSTER_COUNT = 1`, `MAX_CLUSTER_COUNT = 3`, scaling policy = `STANDARD`. Snowflake auto-scales when query queuing is detected.
 
 4. **Resource monitors:** Set credit limits per warehouse to control costs:
+
    ```sql
    CREATE RESOURCE MONITOR rm_analytics WITH CREDIT_QUOTA = 100
    TRIGGERS ON 80 PERCENT DO NOTIFY ON 100 PERCENT DO SUSPEND;
@@ -209,6 +225,7 @@
 **Answer:** Replace batch COPY with **Snowpipe** for continuous auto-ingestion:
 
 1. **Set up Snowpipe:**
+
    ```sql
    CREATE PIPE my_pipe AUTO_INGEST = TRUE AS
    COPY INTO raw.events FROM @my_s3_stage
@@ -232,6 +249,7 @@
 **Answer:** The table is not partitioned or the analyst isn't filtering on the partition column. Systematic cost reduction:
 
 1. **Partition the table:**
+
    ```sql
    CREATE TABLE dataset.events
    PARTITION BY DATE(event_timestamp)
@@ -243,18 +261,21 @@
 2. **Cluster the table:** Clustering by frequently filtered columns (user_id, event_type) further reduces bytes scanned within each partition.
 
 3. **Use preview features:** Before running expensive queries, estimate cost:
+
    ```sql
    -- Dry run (no cost): shows bytes that would be scanned
    SELECT * FROM dataset.events WHERE ... -- run with "Dry Run" enabled in UI
    ```
 
 4. **Require partition filters:** Prevent full table scans:
+
    ```sql
    ALTER TABLE dataset.events SET OPTIONS (require_partition_filter = true);
    ```
    Now queries without a partition filter fail with an error.
 
 5. **Materialized views** for repeated queries:
+
    ```sql
    CREATE MATERIALIZED VIEW dataset.monthly_summary AS
    SELECT DATE_TRUNC(event_timestamp, MONTH) AS month, COUNT(*) AS events
@@ -300,6 +321,7 @@
 **Fix:**
 
 1. **Add a sort key on `order_date`:**
+
    ```sql
    CREATE TABLE fact_orders_new
    DISTSTYLE KEY DISTKEY(customer_id)
@@ -310,6 +332,7 @@
    - Compound sort key `(order_date, customer_id)` optimizes queries filtering by date (primary) and customer (secondary).
 
 2. **Consider INTERLEAVED sort key** if both columns are filtered equally often:
+
    ```sql
    INTERLEAVED SORTKEY(order_date, customer_id)
    ```
@@ -317,6 +340,7 @@
 
 3. **Alternative — change distribution style if customer_id joins aren't common:**
    If the main access pattern is date-range queries (not customer joins), switch to:
+
    ```sql
    DISTSTYLE EVEN  -- or DISTSTYLE AUTO
    SORTKEY(order_date)
@@ -355,10 +379,12 @@ Check with the source system team. Discovery: a deployment on March 15 introduce
 
 **Fix:**
 1. **Immediate:** Add a Silver-layer transformation that separates refunds from sales:
+
    ```sql
    CASE WHEN amount < 0 THEN 'refund' ELSE 'sale' END AS transaction_type
    ```
 2. **Gold layer:** Adjust `fct_daily_revenue` to handle refunds:
+
    ```sql
    SUM(CASE WHEN transaction_type = 'sale' THEN amount ELSE 0 END) AS gross_revenue,
    SUM(CASE WHEN transaction_type = 'refund' THEN ABS(amount) ELSE 0 END) AS refunds,
@@ -382,6 +408,7 @@ Check with the source system team. Discovery: a deployment on March 15 introduce
 **Fixes:**
 
 1. **Compaction (immediate fix):**
+
    ```python
    # Read all small files and write as fewer large files
    df = spark.read.parquet("s3://bucket/data/partition=X/")
@@ -390,12 +417,14 @@ Check with the source system team. Discovery: a deployment on March 15 introduce
    ```
 
 2. **Delta Lake / Iceberg OPTIMIZE:**
+
    ```sql
    OPTIMIZE delta.`s3://bucket/data/` WHERE partition = 'X';
    -- Automatically bin-packs small files into ~1GB files
    ```
 
 3. **Prevention — configure upstream writes:**
+
    ```python
    df.coalesce(10).write.parquet(...)  # Control output file count
    # Or set max records per file:
@@ -405,6 +434,7 @@ Check with the source system team. Discovery: a deployment on March 15 introduce
 4. **For streaming ingestion (root cause of small files):**
    - Streaming writes produce one file per micro-batch (every 10 seconds = 8,640 files/day per partition).
    - Schedule a compaction job (hourly or daily) that merges small files:
+
      ```sql
      -- Delta Lake auto-compaction
      ALTER TABLE events SET TBLPROPERTIES ('delta.autoOptimize.optimizeWrite' = 'true');
@@ -548,6 +578,7 @@ If Company B doesn't use Snowflake, use Delta Sharing (open protocol by Databric
 - **Landing/Bronze layer:** Keep in Avro temporarily (or convert to Parquet on landing).
 - **Silver/Gold layers:** Always Parquet (or Delta/Iceberg which are Parquet-based). Analytical queries are 10–100x faster on columnar data.
 - **Conversion:** A simple Spark job reads Avro, writes Parquet:
+
   ```python
   spark.read.format("avro").load("s3://bronze/events/").write.parquet("s3://silver/events/")
   ```
@@ -569,6 +600,7 @@ CALL SYSTEM$CANCEL_QUERY('<query_id>');
 **Prevention measures:**
 
 1. **Statement timeout:**
+
    ```sql
    ALTER WAREHOUSE WH_ANALYTICS SET STATEMENT_TIMEOUT_IN_SECONDS = 3600;  -- 1 hour max
    -- Or at session level for analysts:
@@ -576,11 +608,13 @@ CALL SYSTEM$CANCEL_QUERY('<query_id>');
    ```
 
 2. **Query execution limits:**
+
    ```sql
    ALTER WAREHOUSE WH_ANALYTICS SET STATEMENT_QUEUED_TIMEOUT_IN_SECONDS = 300;  -- Queue timeout
    ```
 
 3. **Resource monitors with credit limits:**
+
    ```sql
    CREATE RESOURCE MONITOR analyst_monitor WITH CREDIT_QUOTA = 50
    TRIGGERS ON 80 PERCENT DO NOTIFY ON 100 PERCENT DO SUSPEND_IMMEDIATE;
@@ -588,6 +622,7 @@ CALL SYSTEM$CANCEL_QUERY('<query_id>');
 
 4. **Row limit governance (Snowflake Query Acceleration):**
    Set up alert rules in Snowflake Access History or use Account Usage views to detect expensive queries:
+
    ```sql
    SELECT query_id, user_name, total_elapsed_time, bytes_scanned
    FROM SNOWFLAKE.ACCOUNT_USAGE.QUERY_HISTORY
@@ -608,18 +643,21 @@ CALL SYSTEM$CANCEL_QUERY('<query_id>');
 **Solution using Delta Lake / Iceberg:**
 
 1. **Delta Lake DELETE:**
+
    ```sql
    DELETE FROM delta_table WHERE user_id = 'user_to_delete';
    ```
    Delta Lake handles this by: (a) identifying affected Parquet files, (b) rewriting them without the deleted user's rows, (c) updating the transaction log. Old file versions are retained for Time Travel but removed by VACUUM.
 
 2. **VACUUM to actually remove data:**
+
    ```sql
    VACUUM delta_table RETAIN 0 HOURS;  -- Remove all old versions (set retention to 0 for GDPR)
    ```
    After VACUUM, the old Parquet files containing the deleted user's data are physically removed from S3.
 
 3. **Multi-layer deletion pipeline:**
+
    ```
    Erasure request → Airflow DAG triggers:
    1. DELETE FROM bronze.raw_events WHERE user_id = :id
@@ -653,6 +691,7 @@ CALL SYSTEM$CANCEL_QUERY('<query_id>');
 
 2. **Ingestion routing:**
    - At ingestion time, route data based on customer's country:
+
      ```python
      if customer_country in EU_COUNTRIES:
          write_to_s3("s3://datalake-eu-west-1/bronze/...")
@@ -769,18 +808,21 @@ GROUP BY 1;
 **Fixes:**
 
 1. **OPTIMIZE (bin-packing):**
+
    ```sql
    OPTIMIZE delta.`s3://lake/table/` ZORDER BY (customer_id);
    ```
    Combines small files into larger ones (~1GB target). Z-ordering co-locates related data for faster filtered queries.
 
 2. **VACUUM (remove old versions):**
+
    ```sql
    VACUUM delta.`s3://lake/table/` RETAIN 168 HOURS;  -- Keep 7 days of history
    ```
    Removes Parquet files no longer referenced by any version within the retention period.
 
 3. **Auto-optimization (prevent future issues):**
+
    ```sql
    ALTER TABLE delta.`s3://lake/table/` SET TBLPROPERTIES (
      'delta.autoOptimize.optimizeWrite' = 'true',   -- Coalesce small files on write
@@ -792,6 +834,7 @@ GROUP BY 1;
    Delta Lake checkpoints every 10 commits by default (creates a Parquet summary of the log). With 50,000 commits, ensure checkpointing is working.
 
 5. **Schedule regular maintenance:**
+
    ```python
    # Airflow DAG — daily maintenance
    spark.sql("OPTIMIZE table ZORDER BY (date, customer_id)")
@@ -813,6 +856,7 @@ GROUP BY 1;
    - Cost: per GB processed.
 
 2. **Federated queries (no data movement) — Best for ad-hoc:**
+
    ```sql
    SELECT * FROM EXTERNAL_QUERY(
      "projects/my-project/locations/us/connections/my-pg-connection",
@@ -933,6 +977,7 @@ ALTER TABLE orders CLUSTER BY (order_date, customer_id);
 **Impact of changing:**
 - **Immediate:** Snowflake begins **automatic reclustering** in the background. This rewrites micro-partitions to group data by the new key. For a large table (1TB+), this takes hours to days and consumes credits.
 - **Reclustering cost:** Snowflake charges serverless compute for reclustering. Monitor with:
+
   ```sql
   SELECT * FROM SNOWFLAKE.ACCOUNT_USAGE.AUTOMATIC_CLUSTERING_HISTORY;
   ```
@@ -964,6 +1009,7 @@ SELECT SYSTEM$CLUSTERING_INFORMATION('orders', '(order_date)');
 **Fixes:**
 
 1. **Distribute files across prefixes:**
+
    ```
    -- Bad (hot prefix):
    s3://bucket/data/events/2024-03-15/file_*.parquet
@@ -975,12 +1021,14 @@ SELECT SYSTEM$CLUSTERING_INFORMATION('orders', '(order_date)');
    S3 internally partitions by prefix, so spreading files across prefixes increases aggregate throughput.
 
 2. **Reduce parallelism:**
+
    ```python
    spark.conf.set("spark.sql.files.maxPartitionBytes", "256m")  # Fewer, larger partitions
    df = spark.read.parquet("s3://...").coalesce(100)  # Reduce task count
    ```
 
 3. **Enable S3 request retry with backoff:**
+
    ```python
    spark.conf.set("spark.hadoop.fs.s3a.retry.limit", "10")
    spark.conf.set("spark.hadoop.fs.s3a.retry.interval", "500ms")
@@ -1000,11 +1048,13 @@ SELECT SYSTEM$CLUSTERING_INFORMATION('orders', '(order_date)');
 
 **Short-term — cost controls:**
 1. **Custom quotas:** Set per-project daily query byte limits:
+
    ```
    BigQuery → Admin → Quotas → Custom quota: 50TB/day per project
    ```
 
 2. **Maximum bytes billed per query:**
+
    ```sql
    -- In BigQuery UI settings or API:
    SELECT * FROM table OPTIONS(maximum_bytes_billed=1000000000000); -- 1TB max
@@ -1062,6 +1112,7 @@ JOIN ext_server_logs l ON o.server_id = l.server_id
 **Performance considerations:**
 - External tables are **slower** than native Snowflake tables (no micro-partitioning, no pruning optimization).
 - For frequently queried external data, create a **materialized view** that caches results in Snowflake:
+
   ```sql
   CREATE MATERIALIZED VIEW mv_recent_logs AS
   SELECT * FROM ext_server_logs WHERE timestamp > DATEADD(day, -7, CURRENT_TIMESTAMP);
@@ -1086,6 +1137,7 @@ If logs are in Iceberg format on S3, Snowflake can read them as native Iceberg t
 
 2. **Federation via query engines:**
    - Use **Trino/Starcountess** as a federated query engine that connects to both Snowflake and BigQuery simultaneously:
+
      ```sql
      SELECT s.customer_id, s.revenue, b.marketing_spend
      FROM snowflake.analytics.customers s
@@ -1116,6 +1168,7 @@ If logs are in Iceberg format on S3, Snowflake can read them as native Iceberg t
 **Options:**
 
 1. **Secondary index via Z-ordering / clustering:**
+
    ```sql
    -- Delta Lake: Z-order by customer within date partitions
    OPTIMIZE orders ZORDER BY (customer_id);
@@ -1126,6 +1179,7 @@ If logs are in Iceberg format on S3, Snowflake can read them as native Iceberg t
 
 2. **Duplicate table with different partitioning:**
    Create a second copy partitioned by `customer_id`:
+
    ```sql
    CREATE TABLE orders_by_customer AS
    SELECT * FROM orders DISTRIBUTE BY customer_id;
@@ -1134,6 +1188,7 @@ If logs are in Iceberg format on S3, Snowflake can read them as native Iceberg t
 
 3. **Materialized view / pre-computed table:**
    If the common query is "customer order history," pre-compute:
+
    ```sql
    CREATE TABLE customer_order_summary AS
    SELECT customer_id, ARRAY_AGG(STRUCT(order_id, date, amount) ORDER BY date) AS orders
@@ -1141,6 +1196,7 @@ If logs are in Iceberg format on S3, Snowflake can read them as native Iceberg t
    ```
 
 4. **Bloom filter index (Delta Lake):**
+
    ```sql
    CREATE BLOOMFILTER INDEX ON orders(customer_id);
    ```
@@ -1155,12 +1211,14 @@ If logs are in Iceberg format on S3, Snowflake can read them as native Iceberg t
 **Answer:**
 
 1. **Run only what changed (slim CI):**
+
    ```bash
    dbt run --select state:modified+  # Only modified models and their downstream dependencies
    ```
    Requires comparing against a production `manifest.json`. Reduces 200 models to 5–10 on typical PRs.
 
 2. **Increase Snowflake warehouse size during dbt runs:**
+
    ```sql
    ALTER WAREHOUSE WH_DBT SET WAREHOUSE_SIZE = 'XLARGE';
    -- After dbt run completes:
@@ -1234,12 +1292,14 @@ CREATE TABLE dim_customer (...) DISTSTYLE ALL;
 **Recommended architecture:**
 
 1. **Operational data store for real-time:**
+
    ```
    Source DB → CDC (Debezium) → Kafka → Consumer → Redis/PostgreSQL (operational view)
    Dashboard → Redis API (5-second polling or WebSocket)
    ```
 
 2. **Redis for the dashboard:**
+
    ```python
    # Consumer updates Redis on each order event
    redis.hset("current_orders:processing", order_id, json.dumps(order_data))
@@ -1251,6 +1311,7 @@ CREATE TABLE dim_customer (...) DISTSTYLE ALL;
 
 3. **Real-time OLAP (if complex aggregations needed):**
    Use ClickHouse, Druid, or Pinot for real-time analytical queries:
+
    ```sql
    -- ClickHouse: materialized view auto-aggregates streaming inserts
    SELECT status, COUNT(*) FROM orders_live 
@@ -1277,6 +1338,7 @@ CREATE TABLE dim_customer (...) DISTSTYLE ALL;
 **Cleanup:**
 
 1. **Inventory:** Scan all S3 prefixes and catalog every dataset:
+
    ```bash
    aws s3 ls s3://data-lake/ --recursive | grep -E '\.(csv|parquet|json)$' | awk '{print $4}' > file_inventory.txt
    ```
@@ -1292,6 +1354,7 @@ CREATE TABLE dim_customer (...) DISTSTYLE ALL;
 **Prevention — Data Lake Governance Framework:**
 
 1. **Enforce structure:** Define a standard layout and enforce it:
+
    ```
    s3://data-lake/{layer}/{domain}/{entity}/
    s3://data-lake/bronze/sales/orders/dt=2024-03-15/
@@ -1312,3 +1375,17 @@ CREATE TABLE dim_customer (...) DISTSTYLE ALL;
    - Restrict `PutObject` to specific pipeline IAM roles for each prefix.
 
 5. **Automated cleanup:** Lambda/Airflow job that scans for files not registered in the catalog and alerts the team.
+
+## Review questions
+
+**1. Why read the last group?**
+
+It may contain day six. Its maximum alone cannot rule that out.
+
+**2. Can you infer billed cost directly?**
+
+No. Compare measured bytes, execution duration and the warehouse pricing model.
+
+**3. How would scattered late writes change the estimate?**
+
+Broad overlapping date ranges weaken pruning. Measure the benefit of reorganizing against rewrite costs.

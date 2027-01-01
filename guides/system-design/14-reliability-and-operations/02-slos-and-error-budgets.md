@@ -96,6 +96,21 @@ print("page:", should_page(one_hour, five_min))
 print("budget left:", f"{budget_remaining(Window(10_000_000, 4_000)):.0%}")
 ```
 
+## Calculate request-based budget burn
+
+A 99.9% success objective permits one failure per thousand requests. Compare the recent failure fraction with that allowance. Use request counts for the full period when deciding how much budget actually remains.
+
+```python
+for failed, total in [(2, 2000), (30, 2000), (0, 500)]:
+    print((failed / total) / 0.001)
+```
+
+```text
+1.0
+15.0
+0.0
+```
+
 ## Common Interview Questions
 
 - How would you set an SLO for a new service with no historical data?
@@ -109,6 +124,16 @@ print("budget left:", f"{budget_remaining(Window(10_000_000, 4_000)):.0%}")
 - **Google**: Pioneered the SLO/error-budget framework through their SRE practice. Google uses error budgets across all production services to negotiate between feature velocity and reliability, documented extensively in the SRE Book.
 - **Slack**: Uses SLOs to manage reliability for their messaging platform, with error budgets determining when engineering investment shifts from features to infrastructure stability.
 - **Datadog**: Both practices SLO-based operations internally and provides SLO tracking as a product feature, allowing customers to define, monitor, and alert on their own SLOs.
+
+## Review questions
+
+**1. What does fifteen mean?**
+
+The recent error fraction is fifteen times the sustainable fraction. Persistent failures at that rate consume the budget quickly.
+
+**2. Why also inspect a longer window?**
+
+A short burst on very little traffic may have small cumulative impact. The longer view helps distinguish sustained burn from noise.
 
 ## Useful Links
 

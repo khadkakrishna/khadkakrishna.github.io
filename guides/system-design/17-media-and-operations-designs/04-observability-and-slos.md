@@ -81,6 +81,22 @@ groups:
           summary: "Checkout burning error budget 14.4x faster than allowed"
 ```
 
+## Count user journeys across retries
+
+A gateway records one failed attempt followed by a successful retry for journey A. Journey B fails once. Compute success separately for attempts and final user outcomes. Assume successful responses arrived within the promised deadline.
+
+```python
+attempts = [("A", False), ("A", True), ("B", False)]
+finished = {key for key, ok in attempts if ok}
+print(sum(ok for _, ok in attempts) / len(attempts))
+print(len(finished) / len({key for key, _ in attempts}))
+```
+
+```text
+0.3333333333333333
+0.5
+```
+
 ## Common Interview Questions
 
 - Design a metrics ingestion pipeline that handles 10 million data points per second from 100,000 hosts.
@@ -94,6 +110,16 @@ groups:
 - **Datadog**: Built a cloud-scale observability platform that ingests trillions of data points per day, with a custom time-series database optimized for high cardinality and fast queries, plus integrated SLO tracking and burn-rate alerting.
 - **Google**: Developed the SLO/error-budget framework through their SRE practice, using Monarch (their internal time-series database) to compute SLIs and track error budgets across all of Google's production services.
 - **Netflix**: Built Atlas, an in-memory dimensional time-series database, for real-time metrics and alerting, designed for sub-second query latency across their global streaming infrastructure.
+
+## Review questions
+
+**1. Why keep the attempt metric too?**
+
+Retries increase load and can hide deteriorating backend reliability while users still see success.
+
+**2. What if A finishes after the deadline?**
+
+It misses a latency-qualified objective even though the backend eventually returns success.
 
 ## Useful Links
 

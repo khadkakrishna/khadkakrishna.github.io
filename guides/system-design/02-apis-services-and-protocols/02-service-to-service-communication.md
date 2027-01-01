@@ -112,6 +112,21 @@ for i in range(5):
         print(f"call {i}: downstream error: {e}")
 ```
 
+## Pass a shrinking deadline
+
+A caller spends part of its budget before invoking inventory. Giving inventory the original timeout lets work continue after the client has left. Keep a reserve for response processing.
+
+```python
+budget, reserve = 300, 40
+for elapsed in [80, 280]:
+    print(max(0, budget - elapsed - reserve))
+```
+
+```text
+180
+0
+```
+
 ## Common Interview Questions
 
 - When would you choose synchronous communication over asynchronous, and vice versa?
@@ -125,6 +140,16 @@ for i in range(5):
 - **Netflix's Hystrix (now Resilience4j):** Netflix pioneered the circuit breaker pattern at scale with Hystrix, which provided circuit breaking, bulkheading, and fallback mechanisms for their hundreds of microservices communicating over HTTP.
 - **Uber's saga orchestration:** Uber uses a centralized saga orchestrator called Cadence (now Temporal) to coordinate complex multi-service workflows like ride booking, which involves matching, pricing, payment, and notification services.
 - **LinkedIn's event-driven architecture:** LinkedIn processes trillions of events per day through Kafka, using event streaming to decouple services that power the feed, notifications, analytics, and recommendation systems.
+
+## Review questions
+
+**1. What should happen at zero?**
+
+Skip the call and return the agreed degraded result or timeout.
+
+**2. Why avoid sending a raw local monotonic timestamp?**
+
+Its origin is process or machine specific. Propagate remaining time with transit costs accounted for.
 
 ## Useful Links
 

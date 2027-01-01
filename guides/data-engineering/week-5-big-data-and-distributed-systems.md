@@ -178,6 +178,22 @@
 
 ---
 
+## Combine partial averages correctly
+
+Two workers report different sample counts. Averaging their final averages gives the smaller partition equal influence. Send a sum and count per partition, then divide once after merging.
+
+```python
+parts = [[100], [0, 0, 0, 0]]
+pairs = [(sum(p), len(p)) for p in parts]
+print(sum(s / n for s, n in pairs) / len(parts))
+print(sum(s for s, n in pairs) / sum(n for s, n in pairs))
+```
+
+```text
+50.0
+20.0
+```
+
 ## Scenario-Based Interview Questions — Week 5
 
 ### Q1. Your Spark job processes 2TB of data daily but takes 6 hours. The cluster has 100 executors with 4 cores and 16GB each. Spark UI shows that 90% of the time is spent on one stage. What's happening?
@@ -196,6 +212,7 @@
 **Fixes:**
 
 1. **Salting (for joins on skewed keys):**
+
    ```python
    from pyspark.sql.functions import rand, concat, lit, col
 
@@ -212,6 +229,7 @@
    ```
 
 2. **Adaptive Query Execution (Spark 3.0+):**
+
    ```python
    spark.conf.set("spark.sql.adaptive.enabled", "true")
    spark.conf.set("spark.sql.adaptive.skewJoin.enabled", "true")
@@ -221,6 +239,7 @@
    AQE automatically detects skewed partitions during shuffle and splits them.
 
 3. **Filter/separate the hot key:**
+
    ```python
    hot_key_df = df.filter(col("key") == "hot_value")
    normal_df = df.filter(col("key") != "hot_value")
@@ -281,6 +300,7 @@ kafka-topics.sh --alter --topic events --partitions 20
 **Step 3 — Optimize consumer processing:**
 
 1. **Batch processing:**
+
    ```python
    # Instead of processing one message at a time:
    consumer.poll(max_records=500, timeout_ms=1000)
@@ -288,6 +308,7 @@ kafka-topics.sh --alter --topic events --partitions 20
    ```
 
 2. **Async processing:**
+
    ```python
    # Consume → put in local queue → process asynchronously
    # Commit offsets after processing completes
@@ -359,6 +380,7 @@ producer.produce(topic='orders', value={"order_id": "123", "amount": 99.99})
 **Common causes:**
 
 1. **`collect()` or `toPandas()` pulling all data to the driver:**
+
    ```python
    # Bad — pulls entire DataFrame to driver memory
    result = df.collect()  # 100M rows → driver OOM
@@ -371,6 +393,7 @@ producer.produce(topic='orders', value={"order_id": "123", "amount": 99.99})
    ```
 
 2. **`broadcast()` a large table:**
+
    ```python
    # Bad — broadcasts 10GB table to the driver, then to all executors
    result = df.join(broadcast(large_dim), "key")
@@ -448,6 +471,7 @@ spark.conf.set("spark.sql.autoBroadcastJoinThreshold", "100m")  # Auto-broadcast
    - **No data loss** as long as ISR has ≥ 1 replica besides the dead one.
 
 2. **Producer configuration determines error handling:**
+
    ```python
    # acks=all (safest): Wait for all ISR replicas to acknowledge
    producer = KafkaProducer(
@@ -654,6 +678,7 @@ events
 - **Underutilized cluster** — only 200 tasks run at a time, 200 cores idle.
 - Each core processes one partition (task). With 200 partitions, you're using 50% of available parallelism.
 - **Fix:** Repartition to ~400 (1 partition per core) or 800-1200 (2-3x cores for better load balancing):
+
   ```python
   df = df.repartition(800)
   ```
@@ -664,6 +689,7 @@ events
   - Shuffle with 10,000 partitions creates 10,000 output files per stage — massive small file problem.
   - Each partition may have very little data (overhead exceeds processing time).
 - **Fix:** Coalesce to reduce partitions:
+
   ```python
   df = df.coalesce(400)  # Reduce without shuffle
   # Or use repartition if data is skewed
@@ -742,6 +768,7 @@ result = df \
    - All operators snapshot at the same logical point in the stream.
 
 3. **State persistence:** Snapshots are stored in a durable backend (S3, HDFS):
+
    ```java
    env.setStateBackend(new EmbeddedRocksDBStateBackend());
    env.getCheckpointConfig().setCheckpointStorage("s3://checkpoints/payments/");
@@ -847,6 +874,7 @@ producer.produce(
 3. **Consumer processing:** The consumer must process events sequentially within each partition (default behavior). If the consumer processes events in parallel (multi-threaded), order is NOT guaranteed. Process each partition's events single-threaded.
 
 4. **Retries and ordering:** If a producer retries a failed send, it might reorder messages. Fix:
+
    ```python
    producer = KafkaProducer(
        enable_idempotence=True,
@@ -951,6 +979,7 @@ parsed.repartition("level").write \
 **State management strategies:**
 
 1. **Use RocksDB state backend (not heap):**
+
    ```java
    env.setStateBackend(new EmbeddedRocksDBStateBackend(true));  // Incremental checkpoints
    ```
@@ -959,6 +988,7 @@ parsed.repartition("level").write \
 
 2. **Reduce state with pre-aggregation:**
    Instead of storing every raw event, maintain running statistics:
+
    ```java
    // Bad: Store all 8.64B events in the window
    // Good: Maintain count + sum, compute average on output
@@ -980,6 +1010,7 @@ parsed.repartition("level").write \
    - Tumbling window of 1 hour = 24 non-overlapping windows. Compute 24-hour average by aggregating the last 24 tumbling windows. **Dramatically less state.**
 
 4. **State TTL:**
+
    ```java
    StateTtlConfig ttlConfig = StateTtlConfig
        .newBuilder(Time.hours(25))  // Clean up state after 25 hours
@@ -989,6 +1020,7 @@ parsed.repartition("level").write \
    ```
 
 5. **Incremental checkpoints:** Only checkpoint the delta (changed state) instead of full state snapshot:
+
    ```java
    env.setStateBackend(new EmbeddedRocksDBStateBackend(true));  // true = incremental
    ```
@@ -1148,12 +1180,14 @@ def replay_dlq(filter_criteria=None):
 **Optimizations:**
 
 1. **Increase parallelism (more concurrent S3 readers):**
+
    ```python
    spark.conf.set("spark.sql.files.maxPartitionBytes", "128m")  # Smaller partitions = more tasks = more parallel reads
    # 2TB / 128MB = ~16,000 parallel read tasks
    ```
 
 2. **Optimize S3 connection settings:**
+
    ```python
    spark.conf.set("spark.hadoop.fs.s3a.connection.maximum", "200")  # Max S3 connections per executor (default: 15)
    spark.conf.set("spark.hadoop.fs.s3a.threads.max", "100")  # Concurrent S3 operations
@@ -1162,6 +1196,7 @@ def replay_dlq(filter_criteria=None):
    ```
 
 3. **Use Parquet with column pruning:**
+
    ```python
    # Only read needed columns
    df = spark.read.parquet("s3://data/").select("col1", "col2", "col3")
@@ -1169,6 +1204,7 @@ def replay_dlq(filter_criteria=None):
    ```
 
 4. **Enable S3 Select pushdown (for CSV/JSON):**
+
    ```python
    spark.conf.set("spark.hadoop.fs.s3a.select.enabled", "true")
    # S3 filters rows server-side before returning data to Spark
@@ -1179,6 +1215,7 @@ def replay_dlq(filter_criteria=None):
 6. **Use S3 Express One Zone** for hot data — 10x higher throughput and lower latency.
 
 7. **Cache frequently read data:** If the same dataset is read by multiple jobs:
+
    ```python
    df.cache()  # Keep in executor memory for subsequent actions
    # Or persist to local SSD:
@@ -1322,6 +1359,7 @@ replay_consumer = Consumer({
 **Optimization strategies for large-large joins:**
 
 1. **Bucketing (pre-shuffle join):**
+
    ```python
    # Pre-bucket both tables by join key (one-time operation)
    df_orders.write.bucketBy(256, "customer_id").sortBy("customer_id").saveAsTable("orders_bucketed")
@@ -1335,6 +1373,7 @@ replay_consumer = Consumer({
    **How it works:** Both tables are pre-partitioned by the same key into the same number of buckets. Spark recognizes this and performs a sort-merge join without any shuffle.
 
 2. **Repartition before join:**
+
    ```python
    # If bucketing isn't pre-computed, repartition on the join key
    orders_repartitioned = df_orders.repartition(500, "customer_id")
@@ -1344,6 +1383,7 @@ replay_consumer = Consumer({
    Still shuffles, but once — and the join is then local (no second shuffle).
 
 3. **Filter before join (reduce data volume):**
+
    ```python
    # Push down filters to reduce data before the expensive join
    df_orders_filtered = df_orders.filter(col("order_date") >= "2024-01-01")
@@ -1351,12 +1391,14 @@ replay_consumer = Consumer({
    ```
 
 4. **AQE skew handling:**
+
    ```python
    spark.conf.set("spark.sql.adaptive.enabled", "true")
    spark.conf.set("spark.sql.adaptive.skewJoin.enabled", "true")
    ```
 
 5. **Map-side join with bloom filter:**
+
    ```python
    # Build a bloom filter from the smaller table's join keys
    # Use it to pre-filter the larger table before the join
@@ -1383,6 +1425,7 @@ curl http://connect:8083/connectors/pg-source/tasks/0/status
 **Tuning strategies:**
 
 1. **Increase tasks (parallelism):**
+
    ```json
    {
      "tasks.max": "10",
@@ -1392,6 +1435,7 @@ curl http://connect:8083/connectors/pg-source/tasks/0/status
    Each task handles a subset of tables. More tasks = more parallel reads. **But:** JDBC source distributes tables across tasks, not rows. If one table is huge, increasing tasks doesn't help for that table.
 
 2. **Increase batch size:**
+
    ```json
    {
      "batch.max.rows": "5000",
@@ -1402,6 +1446,7 @@ curl http://connect:8083/connectors/pg-source/tasks/0/status
    Larger batches reduce overhead per row.
 
 3. **Use query mode for large tables:**
+
    ```json
    {
      "mode": "timestamp+incrementing",
@@ -1413,6 +1458,7 @@ curl http://connect:8083/connectors/pg-source/tasks/0/status
    Push filtering to the database — don't transfer rows you don't need.
 
 4. **Switch to CDC (Debezium) instead of JDBC polling:**
+
    ```json
    {
      "connector.class": "io.debezium.connector.postgresql.PostgresConnector",
@@ -1423,6 +1469,7 @@ curl http://connect:8083/connectors/pg-source/tasks/0/status
    JDBC polling queries the database repeatedly, increasing load. CDC reads the WAL — minimal database impact, captures all changes instantly.
 
 5. **Optimize Kafka Connect workers:**
+
    ```properties
    # Connect worker config
    offset.flush.interval.ms=10000  # Flush offsets every 10s instead of 60s
@@ -1440,6 +1487,7 @@ curl http://connect:8083/connectors/pg-source/tasks/0/status
 **Cost reduction strategies (targeting $200/night savings):**
 
 1. **Use Spot instances for executors (30-70% savings on compute):**
+
    ```json
    {
      "InstanceFleets": [{
@@ -1460,6 +1508,7 @@ curl http://connect:8083/connectors/pg-source/tasks/0/status
    - Check Spark UI: if executors have <50% CPU utilization, the cluster is oversized.
    - Check memory: if GC time is <5%, reduce executor memory.
    - Use Spark's dynamic allocation:
+
      ```python
      spark.conf.set("spark.dynamicAllocation.enabled", "true")
      spark.conf.set("spark.dynamicAllocation.minExecutors", "10")
@@ -1475,6 +1524,7 @@ curl http://connect:8083/connectors/pg-source/tasks/0/status
    Switch from x86 (r5.4xlarge) to ARM (r6g.4xlarge).
 
 5. **Auto-terminate idle clusters:** Set EMR to auto-terminate after the last step completes:
+
    ```
    --auto-terminate
    ```
@@ -1500,6 +1550,7 @@ curl http://connect:8083/connectors/pg-source/tasks/0/status
    Flink has built-in backpressure — when a downstream operator is slow, upstream operators slow down automatically. But the source (Kafka) keeps producing, so consumer lag grows.
 
 2. **Scale Flink horizontally:**
+
    ```bash
    # Increase parallelism from 10 to 50 task slots
    flink modify <job-id> -p 50
@@ -1518,6 +1569,7 @@ curl http://connect:8083/connectors/pg-source/tasks/0/status
 1. **Kafka as a buffer:** Kafka absorbs the spike (500K/sec is within Kafka's capability). Consumers process at their own pace. Set topic retention to handle hours of lag.
 
 2. **Auto-scaling Flink on Kubernetes:**
+
    ```yaml
    apiVersion: flink.apache.org/v1beta1
    kind: FlinkDeployment
@@ -1564,3 +1616,17 @@ curl http://connect:8083/connectors/pg-source/tasks/0/status
 - **Need Kafka Connect ecosystem:** → **Kafka** (MSK or Confluent Cloud). Cloud-native services have limited connector ecosystems.
 
 **Hybrid option:** Use **Confluent Cloud** or **AWS MSK Serverless** — get the Kafka API and ecosystem without the operational burden. Best of both worlds for most teams.
+
+## Review questions
+
+**1. Why can the merge tree change safely?**
+
+Integer addition of sums and counts is associative. Floating-point addition may introduce small rounding differences.
+
+**2. How should empty partitions contribute?**
+
+Send zero sum and count. Handle a zero global count as an undefined average.
+
+**3. Can you combine medians this way?**
+
+Two numbers cannot generally reconstruct the distribution. Retain observations or a suitable mergeable summary.

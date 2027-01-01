@@ -108,6 +108,22 @@ g.unfollow(3, 11)
 print(g.mutual_followers(10, 11))  # {1, 2}
 ```
 
+## Reconcile both directions of a follow
+
+A write updates the outgoing list before the incoming projection catches up. Transpose both into follower and followee pairs to find missing derived edges. Preserve direction throughout.
+
+```python
+outgoing = {"A": ["B", "C"], "B": ["C"]}
+incoming = {"B": ["A"], "C": ["B"]}
+edges = {(u, v) for u, vs in outgoing.items() for v in vs}
+reverse = {(u, v) for v, us in incoming.items() for u in us}
+print(sorted(edges - reverse))
+```
+
+```text
+[('A', 'C')]
+```
+
 ## Common Interview Questions
 
 - How would you design a data store to handle the social graph for a platform with 500 million users, where some accounts have 50 million followers?
@@ -121,6 +137,16 @@ print(g.mutual_followers(10, 11))  # {1, 2}
 - **Twitter (FlockDB)** -- Built FlockDB to manage its follow graph, which at peak contained over 100 billion edges. FlockDB's design reflected Twitter's specific access pattern: extremely high volumes of "does A follow B?" checks (for timeline assembly and privacy enforcement) and periodic large fan-outs (delivering a tweet to all followers). After Twitter's acquisition by X, FlockDB was deprecated in favor of newer internal systems, but its design principles remain influential.
 - **Meta (TAO)** -- Meta's TAO system manages the Facebook social graph (friends, likes, group memberships, page follows) as a unified graph-aware storage layer. TAO serves over a billion reads per second with a 99%+ cache hit rate by using a write-through caching layer. Unlike FlockDB, TAO supports richer association queries including range scans and count queries, reflecting Facebook's more diverse relationship types.
 - **LinkedIn** -- Uses a custom graph infrastructure to power its professional network features. "People You May Know" (PYMK) relies on second-degree graph traversals (friends-of-friends) computed offline and served from an in-memory graph index, demonstrating the distinction between online adjacency queries and offline graph analytics.
+
+## Review questions
+
+**1. Why avoid treating this as an unfollow?**
+
+The incoming projection may simply lag. Compare its checkpoint with the authority before repair.
+
+**2. How should repair handle a concurrent unfollow?**
+
+Check the edge revision and propagate the newest state, including deletion.
 
 ## Useful Links
 

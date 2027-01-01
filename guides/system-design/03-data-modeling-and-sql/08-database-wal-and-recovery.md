@@ -111,6 +111,24 @@ class WalKV:
         self.wal.truncate(0)                            # old WAL no longer needed for recovery
 ```
 
+## Replay a page twice
+
+A page stores the highest log sequence number it reflects. Redo compares this marker with each record before applying its delta. The toy log contains only committed changes to one page.
+
+```python
+page_lsn, value = 5, 20
+log = [(5, 3), (6, 2), (7, -1)]
+for lsn, delta in log * 2:
+    if lsn > page_lsn:
+        value += delta
+        page_lsn = lsn
+print(page_lsn, value)
+```
+
+```text
+7 21
+```
+
 ## Common Interview Questions
 
 - Explain the write-ahead logging principle and why it is essential for database durability.
@@ -124,6 +142,16 @@ class WalKV:
 - **Crunchy Data's pgBackRest:** pgBackRest is one of the most popular backup tools for PostgreSQL, built entirely around WAL archiving and PITR. It supports incremental backups, parallel backup/restore, and encryption, and is used by organizations running some of the largest PostgreSQL deployments.
 - **Debezium CDC:** Debezium uses PostgreSQL's logical decoding to stream row-level changes to Kafka topics. Companies like Zalando and Wepay use this pattern to keep search indexes, caches, and analytical databases in sync with their PostgreSQL source of truth.
 - **Amazon RDS for PostgreSQL:** AWS RDS automates WAL management, including continuous archiving to S3, point-in-time recovery with 5-minute granularity, and automated failover using streaming replication, abstracting away the operational complexity of WAL management.
+
+## Review questions
+
+**1. Why must the log be durable before its page?**
+
+Recovery needs a durable account of any changes that reach storage, including those requiring rollback.
+
+**2. What is missing for uncommitted changes?**
+
+Recovery must track transaction outcomes and apply undo or visibility rules appropriate to the engine.
 
 ## Useful Links
 

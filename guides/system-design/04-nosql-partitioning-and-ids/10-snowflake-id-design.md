@@ -98,6 +98,22 @@ if __name__ == "__main__":
     print(ids, ids == sorted(ids))           # strictly increasing per node
 ```
 
+## Test a sequence counter at its boundary
+
+Use two sequence bits for a miniature generator. The first four calls in a tick fit. The fifth would spill into the worker field if packed without checking. Reserve a later tick or reject the request.
+
+```python
+def pack(tick, worker, seq):
+    if not (0 <= worker < 4 and 0 <= seq < 4):
+        return None
+    return (tick << 4) + (worker << 2) + seq
+print([pack(7, 1, s) for s in range(5)])
+```
+
+```text
+[116, 117, 118, 119, None]
+```
+
 ## Common Interview Questions
 
 - **"Implement a Snowflake ID generator. Walk me through the code."** The interviewer expects you to define the bit layout constants, implement a `nextId()` method that reads the current timestamp, handles clock skew, manages the sequence counter, and assembles the ID via bit shifts and OR operations. Key details: the method must be synchronized, must detect backward clock movement, and must spin-wait on sequence overflow. Bonus points for explaining why the custom epoch matters and how you would unit-test the clock skew path.
@@ -111,6 +127,16 @@ if __name__ == "__main__":
 - **Twitter's Original Deployment:** Twitter built Snowflake to replace MySQL auto-incrementing IDs that could not scale across their sharded infrastructure. The service ran as a Thrift server, with each instance assigned a unique machine ID via ZooKeeper. At peak, Twitter generated hundreds of thousands of Snowflake IDs per second across their fleet. The project was open-sourced in Scala and later archived, but its design became the de facto standard for distributed ID generation.
 - **Discord's Message and Entity IDs:** Discord adopted the Snowflake format for all entity IDs (messages, users, channels, guilds) with a custom epoch of January 1, 2015. The timestamp component is central to Discord's architecture: message pagination uses ID comparisons instead of timestamp queries, and their migration from MongoDB to Cassandra used the Snowflake ID as the clustering column. Discord's developer documentation explicitly describes how to extract timestamps from their IDs.
 - **Instagram's PostgreSQL-Based Generator:** Rather than running a separate ID generation service, Instagram implemented Snowflake-style IDs directly in PostgreSQL using PL/pgSQL functions. Each shard has a dedicated sequence, and the function composes the ID from the current timestamp, shard ID, and next sequence value within a single database transaction. This approach eliminates the operational overhead of a separate service and ensures the ID is generated atomically with the row insert.
+
+## Review questions
+
+**1. Why avoid wrapping to zero?**
+
+Reusing the same time, worker and sequence would repeat the first ID.
+
+**2. How do worker leases affect uniqueness?**
+
+Two active generators using one worker number can emit identical tuples. Fence old owners before reassignment.
 
 ## Useful Links
 

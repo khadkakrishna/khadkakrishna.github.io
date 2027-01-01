@@ -91,6 +91,22 @@ def backfill(old, new, cursor=0, batch=1000, max_lag=5.0):
             time.sleep(1)
 ```
 
+## Verify a cutover at a common checkpoint
+
+Equal source and target row counts conceal changed values and swapped keys. Compare snapshots at the same replication position. Classify missing, extra and different rows before deciding whether to switch traffic.
+
+```python
+source = {1: "a", 2: "b", 3: "c"}
+target = {1: "a", 2: "B", 4: "d"}
+print(sorted(source.keys() - target.keys()), sorted(target.keys() - source.keys()))
+print([k for k in source if k in target and source[k] != target[k]])
+```
+
+```text
+[3] [4]
+[2]
+```
+
 ## Common Interview Questions
 
 - Walk through how you would migrate a production MySQL database to PostgreSQL with zero downtime.
@@ -104,6 +120,16 @@ def backfill(old, new, cursor=0, batch=1000, max_lag=5.0):
 - **Stripe**: Published the definitive guide to online migrations at scale, describing their four-phase approach (dual-write, backfill, shadow-read, cutover) that has been adopted by countless engineering teams across the industry.
 - **GitLab**: Conducted several large-scale database migrations, including their experience (and famous 2017 incident) that reinforced the importance of backup verification and rollback planning during migration operations.
 - **Shopify**: Regularly performs MySQL upgrades and shard migrations across their massive e-commerce platform, sharing detailed post-migration write-ups about their tooling and processes.
+
+## Review questions
+
+**1. Why align the checkpoints?**
+
+A comparison during replication lag mixes real corruption with updates still in transit.
+
+**2. When is routing back insufficient?**
+
+Once the new store accepts writes absent from the old store, rollback requires a safe way to synchronize those changes.
 
 ## Useful Links
 

@@ -107,6 +107,25 @@ t = SSTable({f"user:{i:03d}": i for i in range(100)})
 print(t.get("user:042"), t.get("user:999"), f"bloom k={t.bloom.k}, bits={t.bloom.m}")
 ```
 
+## Narrow a lookup to one block
+
+After a membership filter says “possibly present,” search the sparse index for the greatest block start at or below the key. The final equality test handles false positives.
+
+```python
+from bisect import bisect_right
+starts = [10, 20, 40]
+blocks = [{10, 13}, {20, 35}, {40, 50}]
+for key in (5, 20, 33):
+    i = bisect_right(starts, key) - 1
+    print(key, i >= 0 and key in blocks[i])
+```
+
+```text
+5 False
+20 True
+33 False
+```
+
 ## Common Interview Questions
 
 - How do Bloom filters help reduce read amplification in an LSM-tree?
@@ -120,6 +139,16 @@ print(t.get("user:042"), t.get("user:999"), f"bloom k={t.bloom.k}, bits={t.bloom
 - **RocksDB (Meta/Facebook)**: Uses full or partitioned Bloom filters with configurable bits per key, block-based SSTables with sparse indexes, and an LRU block cache. Meta tunes Bloom filter bits per key differently for each workload -- higher bits for read-heavy services, lower for write-heavy ones where Bloom filter memory competes with memtable memory.
 - **Apache Cassandra**: Each SSTable includes a Bloom filter (configurable false positive rate per table) and a partition index with a summary (sparse) index. The summary index maps token ranges to positions in the partition index, which in turn maps to data file offsets.
 - **Google Bigtable**: The original system that paired Bloom filters with SSTables. Bigtable's use of per-SSTable Bloom filters was one of the key innovations that made range-partitioned distributed storage practical at Google's scale.
+
+## Review questions
+
+**1. Why guard a negative index?**
+
+Python would otherwise select the final block for a key below the smallest start.
+
+**2. Why use the right insertion point?**
+
+An exact boundary belongs to the block starting at that key.
 
 ## Useful Links
 

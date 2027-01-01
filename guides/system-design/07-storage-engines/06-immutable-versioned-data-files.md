@@ -107,6 +107,22 @@ t.update(lambda r: r["id"] == 2, lambda r: {**r, "v": "B"})
 print(t.read(version=2), t.read())  # old and new views coexist
 ```
 
+## Pin a manifest for a reader
+
+A writer replaces one part during a long scan. Capture the file list once so the reader never combines files selected from different generations. Immutable file names allow the old reader to finish.
+
+```python
+manifests = {1: ("a1", "b1"), 2: ("a2", "b1")}
+current = 1
+reader = manifests[current]
+current = 2
+print(reader, manifests[current])
+```
+
+```text
+('a1', 'b1') ('a2', 'b1')
+```
+
 ## Common Interview Questions
 
 - How does immutability simplify concurrency control in a distributed storage system?
@@ -120,6 +136,16 @@ print(t.read(version=2), t.read())  # old and new views coexist
 - **Delta Lake (Databricks)**: Uses a transaction log (`_delta_log/`) that records every file-level change as a JSON entry, with periodic Parquet checkpoint files for fast log replay. Supports time travel, ACID transactions, and schema enforcement over Parquet files on S3/ADLS/GCS.
 - **Apache Iceberg (Netflix, Apple)**: Uses a manifest-based approach with a metadata tree (metadata file -> manifest list -> manifest files -> data files). Supports hidden partitioning, partition evolution, and row-level deletes via positional and equality delete files.
 - **Git**: While not a data lake format, Git is the most familiar example of immutable versioned storage. Commits are immutable snapshots of the file tree, the commit log is an append-only chain, and branches are just pointers to commits. Old versions are retained until garbage collected.
+
+## Review questions
+
+**1. Can the collector remove a1 immediately?**
+
+No. A pinned reader or retained snapshot may still reference it.
+
+**2. Why publish the manifest last?**
+
+Readers following it must be able to fetch every named part as soon as it becomes visible.
 
 ## Useful Links
 

@@ -93,6 +93,22 @@ champs = build_champions(index, r=2)
 print(search("the redis cache", index, champs, {1: 0.5}, stop))
 ```
 
+## Find a candidate missed by two short lists
+
+Keep only the highest scoring document per term. A document that ranks second for both terms can still have the best combined score. Compute both results for a two-term query.
+
+```python
+a = {"x": 9, "y": 8}
+b = {"z": 9, "y": 8}
+print(max(a, key=a.get), max(b, key=b.get))
+print(max(sorted(set(a).union(b)), key=lambda d: a.get(d, 0) + b.get(d, 0)))
+```
+
+```text
+x z
+y
+```
+
 ## Common Interview Questions
 
 - What are stop words, and why might you want to remove them from a search index?
@@ -106,6 +122,16 @@ print(search("the redis cache", index, champs, {1: 0.5}, stop))
 - **Google Search**: Uses a combination of stop word handling, tiered indexing, and champion-list-like optimizations to serve queries in milliseconds across an index of hundreds of billions of pages. Terms like "the" and "is" are indexed but given minimal weight, preserving phrase query capability while avoiding performance degradation.
 - **Elasticsearch**: Provides a configurable stop token filter that can remove stop words during analysis. By default, Elasticsearch indexes all terms (including stop words) and relies on BM25's IDF component to naturally downweight common terms. Users can add custom stop word lists for domain-specific corpora.
 - **Apache Lucene**: Implements stop word filtering as an optional analyzer component and supports champion-list-like optimizations through its impact-sorted posting lists, where high-scoring entries are stored first in each posting list for fast early termination.
+
+## Review questions
+
+**1. Why does y disappear?**
+
+Neither term puts it first individually, yet its combined score is sixteen.
+
+**2. Why preserve common terms for phrase search?**
+
+Removing a common word can erase a distinguishing part of a title or phrase. Retain positional evidence where needed.
 
 ## Useful Links
 

@@ -93,6 +93,21 @@ print(to_pixels(tag, 1080, 1350))   # full-screen viewer
 print(to_pixels(tag, 150, 150))     # thumbnail, same tag, no data change
 ```
 
+## Project a tag through a crop
+
+Store a tag as fractions of the original oriented image. A crop changes the origin before scaling. Here a centered square removes 200 pixels from each horizontal edge of a 1200 by 800 image.
+
+```python
+for u, v in [(0.5, 0.25), (0.1, 0.5)]:
+    x, y = u * 1200 - 200, v * 800
+    print((x / 2, y / 2) if 0 <= x < 800 else "outside")
+```
+
+```text
+(200.0, 100.0)
+outside
+```
+
 ## Common Interview Questions
 
 - How would you design the coordinate system to ensure tags remain accurate when an image is cropped to different aspect ratios for different feed placements?
@@ -106,6 +121,16 @@ print(to_pixels(tag, 150, 150))     # thumbnail, same tag, no data change
 - **Facebook** -- Pioneered photo tagging at scale, processing billions of photos with face detection suggestions. Their DeepFace system achieved near-human accuracy in face recognition, enabling "tag suggestions" that could identify people across photos. Privacy backlash led to granular controls and eventual removal of the face-recognition feature in some regions.
 - **Instagram** -- Supports both person and product tagging. Person tags are stored with normalized coordinates and require approval. Product tags link to the Instagram Shopping catalog, enabling tap-to-purchase flows directly from photos in the feed.
 - **Flickr** -- One of the earliest platforms to support photo annotations with coordinate-based "notes" that display as hover-activated text boxes on specific regions of the image, demonstrating the text/label tag pattern.
+
+## Review questions
+
+**1. Why avoid clamping an outside tag to the edge?**
+
+It would label an unrelated visible object after the original subject was cropped away.
+
+**2. What if the file carries a rotation flag?**
+
+Normalize orientation or apply the same transform to the coordinates before cropping.
 
 ## Useful Links
 

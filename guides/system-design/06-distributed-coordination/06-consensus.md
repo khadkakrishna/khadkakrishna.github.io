@@ -113,6 +113,20 @@ func GrantVote(myLastTerm, myLastIdx, candLastTerm, candLastIdx int) bool {
 }
 ```
 
+## Check quorum intersection
+
+Enumerate every majority of a fixed five-member cluster. Even the least overlapping pair shares a voter. A protocol must also preserve what that voter has accepted across restarts and election rounds.
+
+```python
+from itertools import combinations
+groups = [set(g) for g in combinations(range(5), 3)]
+print(len(groups), min(len(a & b) for a in groups for b in groups))
+```
+
+```text
+10 1
+```
+
 ## Common Interview Questions
 
 - **What is the consensus problem and why is it hard?** Explain the formal requirements (agreement, validity, termination), the challenges (asynchronous network, node failures, no global clock), and the FLP impossibility result that shows deterministic consensus is impossible in purely asynchronous systems.
@@ -132,6 +146,16 @@ func GrantVote(myLastTerm, myLastIdx, candLastTerm, candLastIdx int) bool {
 - **Apache ZooKeeper (Zab)**: ZooKeeper uses the Zab (ZooKeeper Atomic Broadcast) protocol, which is similar to Raft in that it uses a leader-based approach with log replication. ZooKeeper provides primitives (znodes, watches, ephemeral nodes) that enable higher-level coordination recipes like distributed locks, leader election, and configuration management. It has been a foundational infrastructure component for systems like Kafka, HBase, and Hadoop.
 
 - **Google Spanner (Paxos)**: Spanner uses Paxos groups to replicate data across data centers, with each Paxos group responsible for a subset of the data (a "split"). Each group runs an independent Paxos instance to agree on the order of writes within its split. Combined with TrueTime for cross-group transaction ordering and two-phase commit for cross-group transactions, Spanner achieves externally consistent (linearizable) transactions across a globally distributed database. This demonstrates how consensus can be used as a building block for higher-level distributed protocols.
+
+## Review questions
+
+**1. Why is overlap alone insufficient?**
+
+A shared voter that forgets its state or accepts incompatible proposals cannot carry earlier decisions forward.
+
+**2. Can the smaller side of a three-two split commit?**
+
+It lacks three votes. It must wait under this fixed majority rule.
 
 ## Useful Links
 

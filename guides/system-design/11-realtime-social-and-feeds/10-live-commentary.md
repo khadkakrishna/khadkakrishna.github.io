@@ -103,6 +103,22 @@ class EventRoom:
             cb(payload)
 ```
 
+## Replay corrections in live commentary
+
+A goal is corrected after a later play appears. Keep display sequence separate from edit revision so a correction updates its original slot. Ignore delayed earlier revisions.
+
+```python
+plays = {}
+for seq, rev, text in [(1, 1, "goal"), (2, 1, "restart"), (1, 2, "no goal"), (1, 1, "goal")]:
+    if rev > plays.get(seq, (0, ""))[0]:
+        plays[seq] = (rev, text)
+print([plays[i][1] for i in sorted(plays)])
+```
+
+```text
+['no goal', 'restart']
+```
+
 ## Common Interview Questions
 
 - How would you architect a system to handle 10 million concurrent viewers during a World Cup final, each receiving comments in under 500ms?
@@ -116,6 +132,16 @@ class EventRoom:
 - **ESPN** -- Powers real-time play-by-play commentary for major sporting events, combining editorial commentary from analysts with user-generated reactions. Their system handles massive traffic spikes correlated with game events (touchdowns, goals, buzzer-beaters) and must keep editorial content visible above the noise.
 - **Twitch** -- Handles millions of concurrent chat participants across thousands of live streams. Their chat system uses IRC-derived protocols and supports features like subscriber-only mode, slow mode (rate limiting), emote-only mode, and channel-specific custom emotes. During peak events, individual channels can have hundreds of thousands of concurrent chatters.
 - **Facebook/Meta Live** -- Powers live video comments at scale, synchronizing comment display with video playback. Their system uses a combination of MQTT for mobile push and WebSockets for web, with a fan-out architecture that scales to millions of concurrent viewers per stream.
+
+## Review questions
+
+**1. Why avoid sorting by last edit time?**
+
+The correction belongs at the original play time. Moving it rewrites the chronology.
+
+**2. How can a reconnecting client see an old edit?**
+
+Resume from an update log cursor covering edits as well as new plays, or fetch a fresh snapshot.
 
 ## Useful Links
 

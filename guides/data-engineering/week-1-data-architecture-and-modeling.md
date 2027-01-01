@@ -172,6 +172,23 @@
 
 ---
 
+## Choose the grain before a join
+
+An order has two lines and three payments. Joining both child tables through the order ID yields six rows. Every line appears once per payment, inflating revenue even though every foreign key is valid.
+
+```python
+lines = [40, 60]
+payments = [20, 30, 50]
+joined = [(l, p) for l in lines for p in payments]
+print(len(joined), sum(l for l, p in joined))
+print(sum(lines), sum(payments))
+```
+
+```text
+6 300
+100 100
+```
+
 ## Scenario-Based Interview Questions — Week 1
 
 ### Q1. You're designing the data model for a new e-commerce marketplace. The product team tells you that a single product can belong to multiple categories, and categories form a hierarchy (e.g., Electronics → Phones → Smartphones). How would you model this?
@@ -266,6 +283,7 @@ SELECT customer_id, COUNT(*) FROM dim_customer GROUP BY customer_id HAVING COUNT
 **Fixes depending on the business need:**
 1. **Current state only:** Add `WHERE is_current = true` to the dimension join. This gives one row per customer with their latest attributes.
 2. **Point-in-time accuracy:** Join using the fact's date falling between `effective_date` and `end_date`:
+
    ```sql
    JOIN dim_customer d ON f.customer_key = d.surrogate_key
    -- OR for natural key joins:
@@ -301,6 +319,7 @@ SELECT customer_id, COUNT(*) FROM dim_customer GROUP BY customer_id HAVING COUNT
 1. **Never use natural keys as warehouse PKs** — this is exactly why Kimball advocates surrogate keys. My `dim_customer` already uses `surrogate_key` (auto-increment or hash), with `customer_id` as a natural key.
 
 2. **Add a source system identifier:**
+
    ```sql
    ALTER TABLE dim_customer ADD COLUMN source_system VARCHAR(50);
    -- Existing: source_system = 'company_a'
@@ -350,6 +369,7 @@ SELECT customer_id, COUNT(*) FROM dim_customer GROUP BY customer_id HAVING COUNT
    Create a `map_customer_identity` table that links all identifiers to a single `master_customer_id`. Match on: email (exact), phone (normalized), name + address (fuzzy). Use deterministic matching first, then probabilistic for harder cases.
 
 3. **Conformed customer dimension:**
+
    ```sql
    dim_customer_360 (
      master_customer_id, -- unified ID
@@ -458,6 +478,7 @@ reservation_modifications (mod_id PK, reservation_id FK, mod_type,
 1. **Keep the normalized OLTP schema** — this is the source of truth for data integrity, used by applications.
 
 2. **Create a denormalized analytical table in the warehouse** (the "One Big Table" or OBT pattern). This is what data scientists query:
+
    ```sql
    -- dbt model: analytics.wide_user_events
    SELECT 
@@ -499,6 +520,7 @@ reservation_modifications (mod_id PK, reservation_id FK, mod_type,
 - **Exchange rate fact table:** `fact_daily_exchange_rates (date_key, from_currency, to_currency, rate)` — useful for "what if we'd used today's rate" analysis.
 
 - **Conversion logic in dbt:**
+
   ```sql
   SELECT amount * exchange_rate AS usd_amount
   FROM stg_orders o
@@ -530,6 +552,7 @@ reservation_modifications (mod_id PK, reservation_id FK, mod_type,
 4. **Fact tables:** New business unit gets its own fact tables (`fact_account_transactions`). Cross-business reporting uses `dim_party` as the conformed dimension.
 
 5. **dbt implementation:** Create a `dim_party` model that UNIONs customers and accounts:
+
    ```sql
    SELECT customer_id AS party_id, 'individual' AS party_type, name AS party_name FROM dim_customer WHERE is_current
    UNION ALL
@@ -669,6 +692,7 @@ WITH subscription_months AS (
 **Answer:** **Create a semantic/presentation layer without touching the existing model:**
 
 1. **Build star schema views or materialized views** on top of the 3NF tables. Each view pre-joins the normalized tables into a denormalized star:
+
    ```sql
    CREATE MATERIALIZED VIEW mart_sales AS
    SELECT o.order_id, o.order_date, 
@@ -699,12 +723,14 @@ WITH subscription_months AS (
 
 **Implementation:**
 1. Insert a default row in `dim_customer` with a well-known surrogate key (e.g., `-1` or `0`):
+
    ```sql
    INSERT INTO dim_customer (surrogate_key, customer_id, name, ...) 
    VALUES (-1, 'UNKNOWN', 'Unknown/Guest Customer', ...);
    ```
 
 2. In the ETL, map NULL or unresolvable customer references to surrogate_key `-1`:
+
    ```sql
    COALESCE(dim_customer.surrogate_key, -1) AS customer_key
    ```
@@ -722,6 +748,7 @@ WITH subscription_months AS (
 **Defensive ingestion pattern:**
 
 1. **Schema-on-read at Bronze layer:** Store the raw API response as-is (JSON/JSONB) in the Bronze layer. Never parse into rigid columns at ingestion time.
+
    ```sql
    raw_api_responses (response_id, endpoint, raw_json JSONB, ingested_at)
    ```
@@ -729,6 +756,7 @@ WITH subscription_months AS (
 2. **Schema validation at Silver layer:** Use dbt or Great Expectations to validate the JSON structure before extracting into typed columns. If schema changes, the Bronze layer still has all data — only the Silver transformation needs updating.
 
 3. **Explicit field extraction with fallbacks:**
+
    ```sql
    -- dbt model
    SELECT
@@ -811,6 +839,7 @@ This pre-computed bridge table enables single-join queries: "What raw materials 
 1. **CDC (Change Data Capture):** Use Debezium on the source database's transaction log (WAL in PostgreSQL, binlog in MySQL). This captures every change reliably without needing timestamps. **Best approach if you have access to the source database.**
 
 2. **Hash-based comparison:** During each load, compute a hash of all non-key columns:
+
    ```sql
    MD5(CONCAT(col1, '|', col2, '|', col3, ...)) AS row_hash
    ```
@@ -819,6 +848,7 @@ This pre-computed bridge table enables single-join queries: "What raw materials 
    **Trade-off:** Requires full table scan of the source every time, but only transfers changed rows.
 
 3. **Full table snapshot with EXCEPT:**
+
    ```sql
    -- New/changed rows
    SELECT * FROM source_current EXCEPT SELECT * FROM staging_previous;
@@ -830,6 +860,7 @@ This pre-computed bridge table enables single-join queries: "What raw materials 
 4. **Audit columns fallback:** Check if there's a `created_at`, `id` (auto-increment), or `version` column that increases monotonically — these can serve as a high-water mark even without `updated_at`.
 
 5. **Request the source team add `updated_at`** — this is the right long-term fix. A trigger or application-level default:
+
    ```sql
    ALTER TABLE orders ADD COLUMN updated_at TIMESTAMP DEFAULT NOW();
    CREATE TRIGGER set_updated_at BEFORE UPDATE ON orders 
@@ -843,6 +874,7 @@ This pre-computed bridge table enables single-join queries: "What raw materials 
 **Answer:** This is expected — Data Vault is an **integration model**, not a **presentation model.** The solution is **Point-in-Time (PIT) tables** and **Bridge tables** for query performance:
 
 1. **PIT (Point-in-Time) tables:** Pre-join a hub with all its satellites for a given effective date:
+
    ```sql
    pit_customer (
      hub_customer_hashkey,
@@ -855,6 +887,7 @@ This pre-computed bridge table enables single-join queries: "What raw materials 
    PIT tables are loaded daily and eliminate the need for complex temporal joins in queries.
 
 2. **Bridge tables:** Pre-join hubs through links:
+
    ```sql
    bridge_customer_order (
      hub_customer_hashkey,
@@ -864,6 +897,7 @@ This pre-computed bridge table enables single-join queries: "What raw materials 
    ```
 
 3. **Information Marts (star schemas):** Build Kimball-style star schemas on top of the Data Vault. These are the BI-facing layer:
+
    ```
    Data Vault (Raw + Business Vault) → dbt models → Star Schema Marts → BI Tools
    ```
@@ -941,3 +975,17 @@ dim_party (
 - Decommission Oracle after validation period.
 
 **Key risk mitigations:** Never migrate all at once. Always run parallel with validation. Convert transformations to dbt (not Snowflake stored procedures) to avoid vendor lock-in again.
+
+## Review questions
+
+**1. Where should payments be joined?**
+
+Aggregate both children to one row per order before joining for an order-level report.
+
+**2. Why can a distinct sum still fail?**
+
+Two legitimate lines can carry the same amount. Deduplicate by business identity.
+
+**3. What if analysis needs payments by product?**
+
+Define an explicit allocation rule and reconcile allocated amounts to payment totals.

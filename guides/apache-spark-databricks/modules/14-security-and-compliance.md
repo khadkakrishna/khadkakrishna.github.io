@@ -36,11 +36,11 @@
 
 ---
 
-# Core concepts
+## Core concepts
 
-## 1. Network Security
+### 1. Network Security
 
-### Control plane and compute plane
+#### Control plane and compute plane
 
 ```
                         Databricks control plane (Databricks-owned account)
@@ -68,7 +68,7 @@ Three network paths to secure:
 | **Back-end** (classic compute plane to control plane) | Cluster registration/heartbeat/REST (workspace) and relay (SCC) | Secure cluster connectivity (outbound-only), back-end Private Link |
 | **Data / egress** (compute to storage, other systems) | S3/ADLS/GCS, Kafka, JDBC sources, PyPI/Maven | Gateway/Interface VPC endpoints (AWS), service endpoints / private endpoints (Azure), firewall/NAT allow-lists, serverless egress controls |
 
-### VPC / VNet injection
+#### VPC / VNet injection
 
 By default Databricks creates and manages the network for classic compute in your account (AWS: Databricks-managed VPC; Azure: managed VNet in a locked managed resource group). **Customer-managed VPC (AWS) / VNet injection (Azure)** deploys the data plane into a network you own and control:
 
@@ -79,13 +79,13 @@ By default Databricks creates and manages the network for classic compute in you
 
 Sizing rule of thumb (AWS): each cluster node needs one IP; plan for peak autoscaling x number of concurrent clusters + pools + headroom; undersized subnets surface as `CLOUD_PROVIDER_LAUNCH_FAILURE` / `INSUFFICIENT_INSTANCE_CAPACITY` / `SUBNET_EXHAUSTED_FAILURE` in cluster events.
 
-### Secure cluster connectivity (SCC / no public IP)
+#### Secure cluster connectivity (SCC / no public IP)
 
 - Compute nodes get **no public IPs and no open inbound ports**. Cluster nodes open an outbound HTTPS (443) tunnel to the control plane SCC relay; the control plane uses this tunnel to send commands. No inbound from the internet is ever needed.
 - On Azure and GCP, SCC is the default-recommended mode; on AWS, SCC is enabled via the network configuration with private subnets and the relay endpoint.
 - With SCC and **no NAT**, you must give nodes a route to the relay (via back-end PrivateLink) and to storage (via endpoints) or via NAT/firewall.
 
-### Private Link
+#### Private Link
 
 | Type | What it privatizes | Notes |
 |---|---|---|
@@ -96,7 +96,7 @@ Sizing rule of thumb (AWS): each cluster node needs one IP; plan for peak autosc
 
 PrivateLink caveats: DNS is the most common failure (browser resolves public name), each Databricks region has region-specific service endpoint names, and a workspace with **public network access disabled** cannot be reached from the internet at all (including from CI runners and the account console APIs that call workspace endpoints). Plan automation runners inside the network.
 
-### IP access lists
+#### IP access lists
 
 Allow/block lists on **front-end** access only (UI, REST API, JDBC/ODBC, CLI). They apply at the workspace level (and a separate account-console IP access list on the account). They do not affect compute-to-storage traffic or SCC.
 
@@ -118,7 +118,7 @@ databricks ip-access-lists create --json '{
 
 Semantics: if any ALLOW list exists and is enabled, only IPs in the union of ALLOW lists (minus anything in BLOCK) may connect. BLOCK is evaluated first. Changes take a few minutes to propagate. A lockout is possible (you add an ALLOW list without your own IP); recover via the account owner/cloud console or support. Max entries per workspace is documented (hundreds to ~1000 IPs/CIDRs; verify).
 
-### Data exfiltration controls
+#### Data exfiltration controls
 
 - **Egress firewall**: classic compute uses NAT + firewall (AWS Network Firewall, Azure Firewall, third-party) with FQDN allow-lists for required Databricks endpoints (control plane, SCC relay, artifact buckets, metastore, log delivery, S3/ADLS regional endpoints) plus package repos (or a private mirror).
 - **Unity Catalog and credentials**: external data is only accessible via governed external locations and storage credentials, not arbitrary credentials in notebooks (use dedicated/standard access modes; avoid instance profiles with `s3:*` on `*`).
@@ -126,7 +126,7 @@ Semantics: if any ALLOW list exists and is enabled, only IPs in the union of ALL
 - **Workspace settings**: disable DBFS root writes by users (use Unity Catalog volumes), disable `Download results` / export notebooks if needed, restrict public repos, disable `Web terminal` and `%sh` in locked-down environments via compute policies and admin settings.
 - **Storage side**: bucket policies requiring `aws:SourceVpce`/`aws:PrincipalArn`, ADLS firewall rules, VPC Service Controls (GCP).
 
-### Cluster-level network hardening in code (Terraform)
+#### Cluster-level network hardening in code (Terraform)
 
 ```hcl
 resource "databricks_mws_networks" "this" {
@@ -152,7 +152,7 @@ resource "databricks_mws_private_access_settings" "pas" {
 
 (Argument names follow the Terraform provider at time of writing; check provider docs for your version.)
 
-### Pitfalls
+#### Pitfalls
 
 - IP access lists do not protect storage paths: a leaked cloud credential bypasses Databricks entirely.
 - Back-end PrivateLink with an incomplete DNS/route design gives clusters stuck in "Pending" and `INIT_SCRIPT` / `BOOTSTRAP_TIMEOUT` errors.
@@ -161,9 +161,9 @@ resource "databricks_mws_private_access_settings" "pas" {
 
 ---
 
-## 2. Encryption
+### 2. Encryption
 
-### In transit
+#### In transit
 
 | Hop | Mechanism |
 |---|---|
@@ -174,7 +174,7 @@ resource "databricks_mws_private_access_settings" "pas" {
 | Spark Connect / Databricks Connect | gRPC over TLS (HTTPS) with token/OAuth |
 | JDBC/ODBC to SQL warehouses | TLS (HTTPS); `ssl=1`, `AuthMech` per auth type |
 
-### Spark's built-in security settings (open-source)
+#### Spark's built-in security settings (open-source)
 
 ```properties
 # Authentication of Spark RPC (shared secret). On YARN generated automatically; on K8s/standalone you must configure.
@@ -200,7 +200,7 @@ spark.ssl.protocol                         TLSv1.2
 
 Defaults: all of `spark.authenticate`, `spark.network.crypto.enabled`, `spark.io.encryption.enabled`, `spark.ssl.enabled` are **false** by default. The legacy `spark.authenticate.enableSaslEncryption` is SASL-based and superseded by AES crypto. `spark.network.crypto.cipher=AES/GCM/NoPadding` is more secure (authenticated) than CTR. Shuffle service encryption requires the external shuffle service to share the secret. Local-disk encryption does not cover the event log or driver logs.
 
-### At rest
+#### At rest
 
 | Layer | Default encryption | Customer-managed key option |
 |---|---|---|
@@ -213,7 +213,7 @@ Defaults: all of `spark.authenticate`, `spark.network.crypto.enabled`, `spark.io
 
 Key principle: **Databricks Delta data never lives in Databricks' account** (for classic compute plus your storage); encrypt it with your cloud KMS/keys at the bucket/container level. Databricks CMK features concern workspace artifacts and disks, not your lake data (although you often use the same key policy approach).
 
-### Parquet modular encryption and column-level encryption
+#### Parquet modular encryption and column-level encryption
 
 For field-level protection that survives copies of files and works regardless of storage-layer keys:
 
@@ -227,13 +227,13 @@ SELECT cast(aes_decrypt(unhex(ssn_enc), unbase64(secret('pii_scope','aes_key')),
 
 (`secret()` is the Databricks SQL function reading secret scopes; open-source Spark would use a different key supply.) `aes_encrypt(expr, key [, mode [, padding [, iv [, aad]]]])`: default mode is `GCM` with a random IV prepended to the output (non-deterministic: the same plaintext gives different ciphertexts, so you cannot join on ciphertext; use `ECB`/deterministic HMAC tokens for joins at the cost of leaking equality).
 
-### Credentials and secrets hygiene
+#### Credentials and secrets hygiene
 
 - Never embed keys in notebooks or cluster Spark config in plaintext; use secret scopes (`{{secrets/scope/key}}` in Spark conf, `dbutils.secrets.get`) backed by Databricks or Azure Key Vault / AWS Secrets Manager via your own integration.
 - Secret values are redacted in notebook output (`[REDACTED]`) but this is trivially bypassed (printing characters in a loop); secrets are not a security boundary against a user with execute permission on the cluster running code that reads them.
 - UC **service credentials** and **storage credentials** avoid long-lived keys entirely (IAM role assumption / managed identity / service account).
 
-### Pitfalls
+#### Pitfalls
 
 - Believing TLS covers all Spark traffic: executors talking on RPC/shuffle ports are in plaintext unless you opt in.
 - `spark.io.encryption.enabled` adds CPU cost on spill-heavy jobs; benchmark.
@@ -242,9 +242,9 @@ SELECT cast(aes_decrypt(unhex(ssn_enc), unbase64(secret('pii_scope','aes_key')),
 
 ---
 
-## 3. Authentication
+### 3. Authentication
 
-### Identity model
+#### Identity model
 
 ```
 Account (identity source of truth)
@@ -256,7 +256,7 @@ Account (identity source of truth)
 
 **Identity federation (account-level identity)** is the default for new workspaces: users, groups and service principals are managed in the **account console**, then assigned to workspaces. Legacy workspace-local groups/users exist but are discouraged; Unity Catalog requires account-level principals. Group names in grants refer to account groups.
 
-### Single sign-on
+#### Single sign-on
 
 | Protocol | Notes |
 |---|---|
@@ -267,7 +267,7 @@ Account (identity source of truth)
 
 Always configure an **emergency access** account (non-SSO) before enforcing SSO to avoid lock-out when the IdP is misconfigured. MFA is enforced at the IdP; Databricks does not provide its own MFA.
 
-### SCIM provisioning
+#### SCIM provisioning
 
 SCIM 2.0 syncs users/groups/service principals from the IdP to the account:
 
@@ -280,7 +280,7 @@ IdP (Entra/Okta) --SCIM v2 (account-level token or OAuth)--> https://accounts.cl
 - Group sync: nested group behavior depends on IdP and Databricks support; verify. Entra ID provisioning interval is typically ~40 minutes for incremental cycles; plan for lag in access revocation (and use IdP-side revocation of sessions if urgent).
 - Automatic Identity Management (Azure/Entra, newer): syncs Entra users/groups/service principals into Databricks without SCIM app setup (verify availability).
 
-### Programmatic authentication
+#### Programmatic authentication
 
 | Method | Use | Security properties |
 |---|---|---|
@@ -305,17 +305,17 @@ w = WorkspaceClient()   # unified auth: env vars, ~/.databrickscfg profile, Azur
 print(w.current_user.me().user_name)
 ```
 
-### Service principals in jobs
+#### Service principals in jobs
 
 - Set the job's `run_as` to a service principal (not a person) so schedules survive offboarding and permissions are least-privilege. The deployer needs `CAN_USE` / `Service Principal User` role on the SP.
 - Grant the SP only the UC privileges the job needs (`USE CATALOG`, `USE SCHEMA`, `SELECT`, `MODIFY`, `READ VOLUME`...).
 - Separate SPs per environment (dev/staging/prod) and per domain; avoid one global "etl-sp".
 
-### Access modes and user isolation
+#### Access modes and user isolation
 
 Compute **access mode** determines isolation (see Module 08/15): *standard* (formerly shared; user isolation, UC enforcement, row filters and masks supported; some restrictions on languages/APIs), *dedicated* (formerly single user / assigned to a user or group; full API; fine-grained access control for row/column policies is brokered via serverless background compute on newer runtimes; verify), and legacy *no isolation shared* (not UC compatible, avoid). Governance (UC row filters, column masks, ABAC) is enforced only on isolation-capable compute.
 
-### Token governance checklist
+#### Token governance checklist
 
 1. Disable PAT creation for non-admins or cap lifetime (`maxLifetimeDays` in token management settings).
 2. Report: `GET /api/2.0/token-management/tokens` (workspace) to list tokens and owners.
@@ -323,7 +323,7 @@ Compute **access mode** determines isolation (see Module 08/15): *standard* (for
 4. Alert on `tokens`/`accounts` audit events (`createToken`, `generateDbToken`).
 5. Rotate OAuth secrets; prefer federation to avoid secrets.
 
-### Pitfalls
+#### Pitfalls
 
 - SCIM at workspace level only: users exist in the workspace but not in the account, so UC grants by group fail or behave unexpectedly.
 - PAT of an offboarded user continues to work until revoked if the user remains active in the workspace.
@@ -332,9 +332,9 @@ Compute **access mode** determines isolation (see Module 08/15): *standard* (for
 
 ---
 
-## 4. Authorization
+### 4. Authorization
 
-### Layers
+#### Layers
 
 ```
  Account-level:   account admin, metastore admin, workspace assignment (entitlements)
@@ -344,7 +344,7 @@ Compute **access mode** determines isolation (see Module 08/15): *standard* (for
  Storage-level:   external locations + storage credentials; cloud IAM underneath
 ```
 
-### Unity Catalog securable hierarchy and inheritance
+#### Unity Catalog securable hierarchy and inheritance
 
 ```
 metastore
@@ -392,7 +392,7 @@ SHOW GRANTS `analysts` ON CATALOG prod;
 
 **Workspace-catalog binding** limits which workspaces can see a catalog (isolating prod from dev), and storage **external location workspace binding** limits path access per workspace.
 
-### Views, row filters, and column masks
+#### Views, row filters, and column masks
 
 1. **Dynamic views** (the older approach): a view whose definition uses `is_account_group_member('group')` / `current_user()` to filter rows or mask columns; grant `SELECT` on the view only, not the base table. View owner must have access to underlying data. Cross-cutting policy duplicated per view; hard to audit.
 2. **Row filters** (Unity Catalog, attached to the table itself): a SQL UDF returning BOOLEAN applied automatically on every read.
@@ -423,7 +423,7 @@ ALTER TABLE prod.hr.employees ALTER COLUMN ssn DROP MASK;
 
 Properties and limits: filter/mask functions are evaluated per query with the **querying user's** identity (`current_user()`, `is_account_group_member()`; `is_member()` refers to workspace groups and is discouraged for UC). Mask can take extra columns (`USING COLUMNS`) for context-based masking. A table with row filters or masks cannot be used as a source for some features (for example some streaming/CDF/clone/sharing paths historically; many restrictions have been relaxed - verify per feature), and **on dedicated compute** these policies are enforced via a serverless fine-grained access control path (cost; verify); on standard access mode they are enforced natively. Performance: filters with subqueries/joins (e.g. entitlements lookup table) can block pushdown and data skipping; keep predicate simple, use `is_account_group_member` over lookups when possible.
 
-### Attribute-based access control (ABAC)
+#### Attribute-based access control (ABAC)
 
 Unity Catalog **governed tags** and **ABAC policies** allow defining a rule once and applying it to all objects carrying matching tags, instead of attaching a mask/filter per table:
 
@@ -439,7 +439,7 @@ ABAC in Databricks (policies on tags) is in Public Preview / rolling GA as of th
 
 Other "attribute-based" mechanisms available regardless: group membership attributes, `current_user()`, session variables; and **tags as metadata** (non-enforcing) for discovery.
 
-### Workspace-object ACLs
+#### Workspace-object ACLs
 
 Clusters (`CAN_ATTACH_TO`, `CAN_RESTART`, `CAN_MANAGE`), jobs (`CAN_VIEW`, `CAN_MANAGE_RUN`, `IS_OWNER`, `CAN_MANAGE`), SQL warehouses (`CAN_USE`, `CAN_MONITOR`, `CAN_MANAGE`), secret scopes (`READ`, `WRITE`, `MANAGE`), notebooks/folders (`CAN_READ`, `CAN_RUN`, `CAN_EDIT`, `CAN_MANAGE`), cluster policies (`CAN_USE`), tokens, pools. Apply via groups and via Terraform `databricks_permissions`.
 
@@ -454,11 +454,11 @@ Clusters (`CAN_ATTACH_TO`, `CAN_RESTART`, `CAN_MANAGE`), jobs (`CAN_VIEW`, `CAN_
 }
 ```
 
-### Storage-level authorization
+#### Storage-level authorization
 
 External locations bind a cloud path to a storage credential; grant `READ FILES`/`WRITE FILES` narrowly. Managed tables live under the metastore/catalog/schema managed storage location; **never** allow users direct cloud IAM access to managed storage paths (bypasses UC governance, and managed-table file layout may change). Prevent overlap of external locations with managed storage.
 
-### Pitfalls
+#### Pitfalls
 
 - Granting `SELECT` on a table to `account users` is global within the metastore.
 - View owner loses access to base tables: the view breaks for everybody (a classic dynamic view outage).
@@ -468,11 +468,11 @@ External locations bind a cloud path to a storage credential; grant `READ FILES`
 
 ---
 
-## 5. Unity Catalog Audit and Compliance
+### 5. Unity Catalog Audit and Compliance
 
 Module 13 covered the mechanics of `system.access.audit`. Here the focus is on using audit, lineage, and governance features to meet compliance requirements.
 
-### Evidence sources
+#### Evidence sources
 
 | Question an auditor asks | Source |
 |---|---|
@@ -485,7 +485,7 @@ Module 13 covered the mechanics of `system.access.audit`. Here the focus is on u
 | Which external parties received data? | `deltaSharing*` audit events, `system.access.clean_room_events`; shares/recipients in `information_schema` |
 | Were changes to code/pipelines reviewed? | Git + deployment (DAB) logs outside Databricks |
 
-### Information schema and tags
+#### Information schema and tags
 
 Every UC catalog has `information_schema`; privileges and tags are queryable:
 
@@ -503,7 +503,7 @@ WHERE ct.tag_name = 'pii' AND tp.privilege_type = 'SELECT';
 
 (Inherited privileges from schema/catalog grants appear in `schema_privileges`/`catalog_privileges`; a correct report unions all three.)
 
-### Diagnosing "why was access denied/allowed"
+#### Diagnosing "why was access denied/allowed"
 
 Effective access = UC privileges (inherited) AND workspace binding AND compute access mode support AND (row filter / mask semantics). Use:
 
@@ -514,7 +514,7 @@ SELECT current_user(), is_account_group_member('analysts');
 DESCRIBE EXTENDED prod.sales.orders;               -- row filter / mask metadata, owner
 ```
 
-### Continuous compliance monitoring
+#### Continuous compliance monitoring
 
 Implement detective controls as scheduled SQL alerts over audit data:
 
@@ -535,12 +535,12 @@ WHERE action_name IN ('generateDbToken','createToken')
 -- (join audit to an allow-list table maintained by compliance)
 ```
 
-### Retention and immutability
+#### Retention and immutability
 
 - System table audit retention is finite (about one year; verify). Compliance regimes often require 6 years (HIPAA documentation) or 7 (SOX); archive audit data to an append-only location: S3 Object Lock (WORM, compliance mode), Azure immutable blob storage, GCS retention policies. Use the audit log delivery to your bucket plus the system-table copy.
 - Delta `VACUUM` and time travel are not audit trails; use `DESCRIBE HISTORY` for operation history (user, operation, parameters, `operationMetrics`) limited by `delta.logRetentionDuration` (default 30 days). For regulatory retention keep a copy of history in a table.
 
-### Compliance security profile (workspace-level hardening)
+#### Compliance security profile (workspace-level hardening)
 
 Databricks offers a **compliance security profile** (AWS and Azure; enable per workspace, cannot be turned off once on) that:
 - Uses hardened images (CIS Level 1 style hardening, FIPS 140-2 validated modules where applicable), enforces automatic cluster update / security patching, encrypts inter-node traffic, and restricts instance types to those supporting required encryption (AWS Nitro-based instance types).
@@ -549,12 +549,12 @@ Databricks offers a **compliance security profile** (AWS and Azure; enable per w
 
 Exact standard names, supported regions, and which compute types qualify differ; always check the compliance documentation for your region.
 
-### Delta Sharing and clean rooms from a compliance angle
+#### Delta Sharing and clean rooms from a compliance angle
 
 - Delta Sharing recipients (open or Databricks-to-Databricks) are access-controlled by recipient tokens or identity; audit events record queries; revoking a recipient removes access to subsequent reads but not data already copied.
 - **Clean rooms** (Delta Sharing based) allow multi-party analysis without sharing raw data; events logged in `system.access.clean_room_events`.
 
-### Pitfalls
+#### Pitfalls
 
 - Auditing relies on UC-enabled compute; access to underlying storage with cloud credentials does not pass through Databricks. Close the gap by blocking direct IAM access to managed storage and enabling cloud storage access logs.
 - Query text containing literals (PII) is stored in query history and verbose audit logs: restrict access to those datasets.
@@ -562,9 +562,9 @@ Exact standard names, supported regions, and which compute types qualify differ;
 
 ---
 
-## 6. Data Masking and Anonymization
+### 6. Data Masking and Anonymization
 
-### Terminology (GDPR-relevant)
+#### Terminology (GDPR-relevant)
 
 | Technique | Reversible? | GDPR status | Example |
 |---|---|---|---|
@@ -578,7 +578,7 @@ Exact standard names, supported regions, and which compute types qualify differ;
 
 True anonymization is hard: GDPR Recital 26 requires that re-identification is not reasonably likely given all means. Quasi-identifiers (ZIP + birthdate + gender) can re-identify.
 
-### Dynamic masking in Unity Catalog
+#### Dynamic masking in Unity Catalog
 
 Covered in Section 4 (column masks, row filters, ABAC). Design principles:
 - Mask at the **table**, not in every consumer view, so every access path (SQL, notebooks, BI, Delta Sharing where supported) gets the policy.
@@ -598,7 +598,7 @@ RETURN CASE
 ALTER TABLE prod.crm.customers ALTER COLUMN email SET MASK prod.security.mask_email;
 ```
 
-### Static masking in pipelines (silver/gold)
+#### Static masking in pipelines (silver/gold)
 
 When the downstream zone should never contain raw PII (cross-team gold, ML features, dev copies), transform in the pipeline:
 
@@ -643,12 +643,12 @@ def hmac_sha256(s: pd.Series) -> pd.Series:
 
 (The key is captured in the closure and serialized to executors: acceptable inside the trust boundary of the cluster, but remember anyone who can run code on the cluster can read it.)
 
-### Data classification and discovery
+#### Data classification and discovery
 
 - **Auto-classification / data classification** (Unity Catalog) scans columns and suggests or applies system tags for PII classes (email, SSN, phone, credit card...). Verify the current feature name and availability. Always review output: false negatives happen for free-text columns.
 - In pipelines, scan free text with regex or NER (Presidio) before landing in silver; log counts of detections via expectations.
 
-### Right to erasure (GDPR Art. 17) on Delta
+#### Right to erasure (GDPR Art. 17) on Delta
 
 Deleting a row in Delta does **not** physically remove the data immediately:
 
@@ -665,7 +665,7 @@ VACUUM prod.crm.customers RETAIN 168 HOURS;                -- after retention el
 
 Design to make erasure cheap: store PII in a narrow **identity table** keyed by a surrogate id, keep facts keyed by surrogate only (crypto-shredding style: delete the person row and key and facts become non-personal), partition/cluster by the erasure key where practical (liquid clustering on `customer_id` makes deletes touch few files), and batch erasure requests (a MERGE/DELETE with a list of ids) to limit rewrite cost. Crypto-shredding: encrypt per-subject data with a per-subject data key; deleting the key renders all copies (including backups) unreadable.
 
-### Pitfalls
+#### Pitfalls
 
 - Masking by view while base-table access remains granted elsewhere.
 - Hashing low-entropy fields (phone numbers, SSNs, dates of birth) without a secret key: trivially reversible by enumeration.
@@ -674,11 +674,11 @@ Design to make erasure cheap: store PII in a narrow **identity table** keyed by 
 
 ---
 
-## 7. Compliance Frameworks
+### 7. Compliance Frameworks
 
 > Databricks provides infrastructure controls and attestations; **compliance is a shared responsibility**. Using a compliant platform does not make your pipeline compliant. This section maps the main frameworks to concrete controls. Verify current certifications for your cloud and region in the Databricks Trust Center.
 
-### Shared responsibility
+#### Shared responsibility
 
 ```
 Databricks:  control plane security, SOC reports, platform patching, product features, BAA/DPA terms
@@ -687,19 +687,19 @@ You:         identity lifecycle, network design, UC permissions, data classifica
              choosing compliant workspace configuration (compliance security profile), cloud account controls
 ```
 
-### SOC 2
+#### SOC 2
 
 - Databricks publishes SOC 2 Type II reports (security, availability, confidentiality; request via account team / trust portal under NDA).
 - Your side (as a service organization or customer with own SOC 2 scope): access control reviews (UC grants, SCIM groups), change management (Git/DAB/CI approvals, job `run_as` SPs), logging and monitoring (audit logs archived, alerts), encryption, incident response, vendor management (subservice orgs).
 - Typical evidence: periodic access review exports (`SHOW GRANTS` / information_schema), audit log samples, cluster policy definitions, IaC repos with PR approvals.
 
-### HIPAA
+#### HIPAA
 
 - Requires a **Business Associate Agreement (BAA)** with Databricks and with the cloud provider; run PHI workloads only in a workspace with the **compliance security profile** and HIPAA standard enabled (AWS/Azure; verify); use only HIPAA-eligible features (some preview or serverless features may be excluded; consult the HIPAA list).
 - Safeguards mapping: Access control (164.312(a)) -> UC RBAC, row/column controls, SSO+MFA; Audit controls (164.312(b)) -> audit logs, 6-year retention; Integrity (164.312(c)) -> Delta ACID, checksums, versioning; Transmission security (164.312(e)) -> TLS, inter-node encryption; Encryption at rest -> CMK; Minimum necessary -> masking, views, purpose-limited schemas; De-identification: Safe Harbor (remove 18 identifiers) or Expert Determination.
 - Do not put PHI in notebook names, job names, tags, query text (verbose audit), cluster names, or Spark config (these live in the control plane and logs).
 
-### GDPR (and UK GDPR, CCPA/CPRA analogues)
+#### GDPR (and UK GDPR, CCPA/CPRA analogues)
 
 | Requirement | Databricks implementation |
 |---|---|
@@ -735,13 +735,13 @@ for row in tables:
 
 (Illustrative: `system.information_schema` availability, tag semantics and column names for the subject key must be adapted to your catalog design; ids list should be bounded or loaded via a join, not collected for millions of ids.)
 
-### PCI-DSS, FedRAMP, others
+#### PCI-DSS, FedRAMP, others
 
 - PCI-DSS: use the compliance security profile with PCI standard (AWS/Azure; verify), segment cardholder data (dedicated workspace/catalog), tokenize PANs, restrict network egress, quarterly access reviews, log retention 12 months (3 months immediately available).
 - FedRAMP (High/Moderate), IRAP, C5, ISO 27001/27017/27018, HITRUST, CSA STAR, SOC 1: platform attestations; regional availability is cloud-specific. Databricks on AWS GovCloud / Azure Government for US public sector.
 - Data residency: Databricks account/workspace region; the control plane for a workspace sits in the workspace's region; serverless compute runs in the region's serverless plane; some AI/Assistant features may call models in other regions (admin toggles: "cross-geo processing").
 
-### Pitfalls
+#### Pitfalls
 
 - Treating Delta time travel as a deletion-compliant store: old versions retain deleted PII until `VACUUM`.
 - Cross-region Delta Sharing assumed compliant by default (data egress and residency).
@@ -750,9 +750,9 @@ for row in tables:
 
 ---
 
-## 8. Bring Your Own Key (BYOK) and Customer-Managed Keys
+### 8. Bring Your Own Key (BYOK) and Customer-Managed Keys
 
-### What can be encrypted with your key
+#### What can be encrypted with your key
 
 Databricks defines separate key use cases (AWS names; Azure analogues exist):
 
@@ -772,22 +772,22 @@ Envelope encryption:
   Databricks must call KMS Decrypt(wrapped DEK) at use time. Disable/delete CMK -> wrapped DEKs undecryptable -> data unreadable.
 ```
 
-### Rotation and revocation behaviour
+#### Rotation and revocation behaviour
 
 - **Automatic key rotation** on KMS (AWS: annual, same key id and ARN; backing key material is rotated, old material retained to decrypt old ciphertext) is transparent. **Manual rotation** to a new key id requires re-wrapping/re-encryption steps and is handled per Databricks procedure (managed-service keys can be rotated by updating the workspace key configuration; verify the current process).
 - **Revocation**: disabling the key or removing grants makes protected resources unavailable: for managed-services CMK, the workspace UI/API will fail for notebooks, secrets, etc.; for workspace storage CMK, jobs and DBFS root access fail; running clusters may continue until cached DEKs expire or restarts (Databricks caches data keys for a short period). Deleting a key (after the scheduled deletion window) is **irreversible data loss**.
 - Therefore: restrict `kms:ScheduleKeyDeletion`/`DisableKey`, use multi-region keys or DR design for regional failover (a DR workspace in another region needs its own key or a replicated multi-Region key), and alarm on `DisableKey`/`ScheduleKeyDeletion` CloudTrail events.
 
-### Azure specifics
+#### Azure specifics
 
 - **Customer-managed keys for managed services** (notebooks, secrets, queries) via Azure Key Vault (or Managed HSM) and **customer-managed keys for managed disks** (disk encryption set; supports automatic rotation to new key versions) and **for DBFS root storage** (the workspace's root storage account supports CMK). You grant the Azure Databricks first-party app (`AzureDatabricks`) access to the Key Vault (wrap/unwrap permissions) via access policy or RBAC; Key Vault needs soft-delete and purge protection enabled.
 - Premium tier required for CMK features (verify).
 
-### GCP specifics
+#### GCP specifics
 
 - CMEK for managed services and workspace storage via Cloud KMS; separate configuration objects at account level (verify details per current docs).
 
-### Customer-managed keys for your lake data
+#### Customer-managed keys for your lake data
 
 For S3: bucket default encryption **SSE-KMS with a bucket key** (reduces KMS request cost by up to ~99%; important for Spark jobs issuing many small reads). IAM role used by UC storage credential needs `kms:Decrypt`, `kms:GenerateDataKey` on the key. Without S3 Bucket Keys, heavy Spark jobs can hit KMS request-rate throttling (`ThrottlingException: Rate exceeded`) - a real production issue at thousands of tasks reading/writing. For ADLS: storage account CMK in Key Vault; for GCS: CMEK on the bucket.
 
@@ -801,7 +801,7 @@ For S3: bucket default encryption **SSE-KMS with a bucket key** (reduces KMS req
 }
 ```
 
-### Pitfalls
+#### Pitfalls
 
 - BYOK is not "Databricks cannot read my data": any principal with `kms:Decrypt` can; the control is revocability, separation of duties, and audit (CloudTrail on key usage).
 - Managed services CMK does not encrypt your Delta data; auditors often confuse the two.
@@ -811,7 +811,7 @@ For S3: bucket default encryption **SSE-KMS with a bucket key** (reduces KMS req
 
 ---
 
-# Deep-dive Q&A
+## Deep-dive Q&A
 
 **Q1 (Intermediate). Explain secure cluster connectivity and why it removes the need for inbound firewall rules.**
 
@@ -887,9 +887,9 @@ No: masks evaluate with the identity of the executing principal (for jobs, the `
 
 ---
 
-# Worked examples
+## Worked examples
 
-## Example 1: Row- and column-level security for a multi-region HR table
+### Example 1: Row- and column-level security for a multi-region HR table
 
 Requirements: `prod.hr.employees` (500k rows). HR sees everything; regional managers see their region's rows with salary masked to bands; analysts see no SSN and bucketed salary; service principals for ETL see raw.
 
@@ -941,7 +941,7 @@ def test_policy(sp, expected_regions, ssn_visible, spark_as):
     assert all(r.has_ssn == ssn_visible for r in rows)
 ```
 
-## Example 2: Zero-secret CI/CD with workload identity federation and least-privilege SP
+### Example 2: Zero-secret CI/CD with workload identity federation and least-privilege SP
 
 Goal: GitHub Actions deploys a Databricks Asset Bundle to prod without long-lived credentials.
 
@@ -972,7 +972,7 @@ jobs:
 
 Under the hood: the runner requests a short-lived JWT from GitHub's OIDC provider with claims (`iss`, `aud`, `sub`, `ref`, `environment`). The Databricks CLI (unified auth, `github-oidc` type) POSTs it to the token endpoint using the token-exchange grant; Databricks validates signature against the issuer's JWKS, checks the federation policy's issuer/audience/subject match, and returns a ~1-hour access token for the SP. Nothing secret is stored; a compromised fork or branch cannot match the `sub` claim. Verify the auth-type name and the setup-cli action reference against the current docs; the mechanism (OIDC token exchange with a federation policy) is the point.
 
-## Example 3: GDPR erasure with deletion vectors, purge and vacuum
+### Example 3: GDPR erasure with deletion vectors, purge and vacuum
 
 ```sql
 ALTER TABLE prod.crm.events SET TBLPROPERTIES (
@@ -1000,7 +1000,7 @@ Under the hood: `DELETE` with DVs writes `.bin` deletion vector files and a new 
 
 ---
 
-# Cheat sheet
+## Cheat sheet
 
 | Area | Item | Notes |
 |---|---|---|
@@ -1033,7 +1033,7 @@ Under the hood: `DELETE` with DVs writes `.bin` deletion vector files and a new 
 
 ---
 
-# Quiz
+## Quiz
 
 **1.** Which network control applies to browser and REST API access but NOT to compute-to-S3 traffic?
 A. Secure cluster connectivity  B. IP access lists  C. VPC endpoint for S3  D. Back-end PrivateLink
@@ -1065,7 +1065,7 @@ A. Aggregating to counts with k>=50  B. HMAC of email with a separately stored k
 **10.** Intermittent `ThrottlingException` from KMS during a wide write to an SSE-KMS bucket is best mitigated by:
 A. Disabling TLS  B. Enabling S3 Bucket Keys and reducing small files  C. Using more executors  D. Disabling Photon
 
-<details>
+<details markdown="1">
 <summary>Answers</summary>
 
 1. **B**: IP access lists restrict front-end access only.
@@ -1083,13 +1083,13 @@ A. Disabling TLS  B. Enabling S3 Bucket Keys and reducing small files  C. Using 
 
 ---
 
-# Scenario-based problems
+## Scenario-based problems
 
-## Scenario 1: Healthcare analytics workspace (design)
+### Scenario 1: Healthcare analytics workspace (design)
 
 A hospital group wants to analyze PHI (about 8 TB, 40 analysts, nightly ETL) on Databricks on AWS. Requirements: no PHI traverses the public internet, analysts see only their facility's patients, SSN never visible except to the compliance team, all access auditable for 6 years, and keys must be revocable by the hospital. Propose an architecture.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 - **Contractual/platform**: BAA with Databricks and AWS; workspace with the compliance security profile and HIPAA standard enabled; only HIPAA-eligible features; restrict preview features.
@@ -1102,11 +1102,11 @@ A hospital group wants to analyze PHI (about 8 TB, 40 analysts, nightly ETL) on 
 - **Operations**: cluster policies force standard access mode, auto-termination, and approved runtimes; init scripts only from UC volumes managed by platform team.
 </details>
 
-## Scenario 2: Mask works in notebooks but BI users see raw values (debugging)
+### Scenario 2: Mask works in notebooks but BI users see raw values (debugging)
 
 A column mask on `customers.email` works for analysts in notebooks, but Tableau via a SQL warehouse shows raw emails for a group of contractors. The contractors are in the IdP group `contractors`, which is a member of `analysts`. The mask function: `CASE WHEN is_member('pii-readers') THEN email ELSE '***' END`. Find the cause.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 Probable causes, in order: (1) The function uses `is_member`, which checks **workspace-local** groups. In one workspace a local group `pii-readers` exists containing `analysts` (nested), while the SQL warehouse is in a different workspace (or identity federation resolves differently), so contractors evaluate TRUE through nested membership. Replace with `is_account_group_member('pii-readers')` and delete the legacy local group. (2) The BI connection uses a shared service principal/PAT of a privileged user (all contractors appear as that identity), so `current_user()` is the SP, not the contractor: check `system.query.history` for `executed_by` on those statements. Fix with per-user OAuth (U2M) in Tableau or an SP with masking-appropriate membership. (3) Group nesting: `contractors` nested in `analysts` which is nested in `pii-readers` accidentally.
@@ -1114,7 +1114,7 @@ Probable causes, in order: (1) The function uses `is_member`, which checks **wor
 Diagnosis steps: `SELECT current_user(), is_member('pii-readers'), is_account_group_member('pii-readers')` run through the same BI connection; check `system.query.history`; inspect group graph in the account console. Add a CI test per persona. Outcome: mask rewritten with account-level groups, BI authenticated per-user.
 </details>
 
-## Scenario 3 (coding): Automated PII column discovery and mask rollout
+### Scenario 3 (coding): Automated PII column discovery and mask rollout
 
 You inherit 1,200 tables in `prod`. Columns containing emails are named inconsistently (`email`, `mail`, `contact_email`, `usr_email_addr`). Write a PySpark job that scans a sample of each STRING column, tags columns where more than 60% of sampled non-null values match an email regex, and attaches a UC column mask to them. Starter code:
 
@@ -1133,7 +1133,7 @@ def apply_policy(table: str, column: str):
     ...
 ```
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 ```python
@@ -1186,7 +1186,7 @@ for schema, table, col in find_email_columns("prod"):
 Reasoning: `limit(N)` takes an arbitrary prefix (not random), which is cheap but biased for sorted data: use `TABLESAMPLE (1 PERCENT)` or `df.sample(...)` if bias matters. One aggregation per table amortizes scan cost across columns; the safe-identifier assertion prevents SQL injection via crafted table names; failures are logged rather than aborting. A real rollout should dry-run first (write hits to a review table), exclude tables where masking would break pipelines (pipelines running as SPs not in the reader group would then write masked data downstream, see Q18), and apply masks only after confirming `run_as` principals have the right group membership. If ABAC is available, tag columns and let one policy do the masking instead of attaching masks table by table.
 </details>
 
-## Scenario 4 (coding): Detect over-broad grants
+### Scenario 4 (coding): Detect over-broad grants
 
 Compliance requires a weekly report of every grant on the `prod` catalog (any level) to `account users` or to a principal not in an approved list. Starter code:
 
@@ -1195,7 +1195,7 @@ approved = {"analysts", "etl-services", "hr-admins", "data-platform-admins"}
 # TODO: produce a DataFrame of violations: securable_type, securable, grantee, privilege
 ```
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 ```python
@@ -1221,11 +1221,11 @@ display(violations)
 Reasoning: `information_schema` exposes only objects the caller can see, so run the job as a principal with metastore-admin visibility (or `MANAGE`/`BROWSE` on all), otherwise the report silently under-reports. Inherited privileges are naturally included because grants are stored at the level they were issued. Cross-check with `system.access.audit` `updatePermissions` events to find who granted and when. Treat "not in approved list" as an allow-list of principals, and keep the list in a governed table rather than code. Add `ownership` checks (`tables.table_owner`) because an owner can always grant.
 </details>
 
-## Scenario 5: KMS key accidentally scheduled for deletion
+### Scenario 5: KMS key accidentally scheduled for deletion
 
 An engineer scheduled deletion of the CMK used for workspace storage in a Databricks AWS workspace (7-day window). Clusters start failing after a few hours. What do you do, and how do you prevent recurrence?
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 Immediate: in AWS KMS use **CancelKeyDeletion** (key returns to Disabled state), then **EnableKey**; verify the key policy still grants the Databricks role and EBS grants; restart failing clusters; confirm DBFS root/workspace storage access and job results. Within the 7-30 day window no data is lost; after deletion it would be unrecoverable (workspace root contents and encrypted volumes), requiring workspace recreation and restore from your own copies (Git for notebooks, IaC for jobs, bucket replication/versioning).
@@ -1235,7 +1235,38 @@ Prevent: set the pending window to 30 days; SCP or IAM permissions boundary deny
 
 ---
 
-# References
+## Test a row policy with negative fixtures
+
+Build a tiny expected result for each test identity before attaching a policy to a shared dataset. Include a missing mapping and a record with a null tenant. Compare these expected IDs with actual queries executed under each test identity.
+
+```python
+grants = {"east_reader": {"east"}}
+rows = [(1, "east"), (2, "west"), (3, None)]
+for actor in ["east_reader", "new_reader"]:
+    allowed = grants.get(actor, set())
+    print(actor, [i for i, tenant in rows if tenant in allowed])
+```
+
+```text
+east_reader [1]
+new_reader []
+```
+
+## Review questions
+
+**1. Why include a reader without a mapping?**
+
+An absent entitlement must yield no protected rows. A positive-only test would miss an overly broad default.
+
+**2. Where else should this policy be checked?**
+
+Test downstream views, exports and independent copies with the identities that actually read them.
+
+**3. What belongs in the test report?**
+
+Keep fixture IDs, policy version and pass or fail outcomes. Avoid copying sensitive records into build logs.
+
+## References
 
 - Databricks documentation home: https://docs.databricks.com/
 - Databricks security and trust overview: https://www.databricks.com/trust

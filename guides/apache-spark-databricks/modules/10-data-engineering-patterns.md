@@ -1486,7 +1486,7 @@ A. Partitioned tables. B. A partition column as the Z-order column. C. Tables wi
 **10.** Which DLT expectation form stops the update when violated?
 A. `expect` B. `expect_or_drop` C. `expect_or_fail` D. `expect_all`
 
-<details>
+<details markdown="1">
 <summary>Answers</summary>
 
 1. **B** - Bronze is the replay/audit source; keep it raw and append-only.
@@ -1522,7 +1522,7 @@ def write_batch(df, batch_id):
    .start())
 ```
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 Cause: `foreachBatch` is at-least-once. If the executor/driver dies after the Delta commit but before the streaming commit log entry, the batch re-runs with the same `batch_id` and appends again. Fix: make the write idempotent with `txnAppId` / `txnVersion`, and dedup within the batch (Bronze itself may contain duplicates).
@@ -1544,7 +1544,7 @@ Reasoning: the `SetTransaction` is committed atomically with the data; on replay
 
 **Symptoms:** `dim_customer` (900M rows including history, 40 columns) is updated nightly from 3M changed customers. The MERGE rewrites ~85% of the files. Table is unpartitioned, files ~1 GB, no clustering. SLA 2 hours.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 Diagnosis: `DESCRIBE HISTORY` shows `numTargetFilesRemoved` ~ most of the table: the merge key (`customer_id`) is randomly distributed across files, so any file contains at least one touched customer. Fixes (combine):
@@ -1562,7 +1562,7 @@ Expected effect: touched files drop from ~85% to the ~3-5% holding changed custo
 
 **Symptoms:** A bug in the Silver transform wrote wrong `status` values for 3 days. Bronze (raw Kafka payloads) has all events. Silver is a CDC-maintained current-state table of 2B rows consumed by a streaming Gold job. Constraint: Gold must not double count; Silver downtime < 1 hour.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 1. Fix the transform and add a regression test.
@@ -1584,7 +1584,7 @@ clicks = (spark.readStream.format("kafka")...load()
 deduped = clicks.dropDuplicates(["click_id"])
 ```
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 State holds every click id forever. Bound it: duplicates arrive within 5 minutes, so a 10-minute watermark is sufficient.
@@ -1607,7 +1607,7 @@ On Spark < 3.5 use `.dropDuplicates(["click_id", "click_ts"])` provided retries 
 
 **Symptoms:** Legal requires erasing a user within 30 days from all data. PII lives in Bronze (raw JSON), Silver `customers`, Gold aggregates (non-PII), and ML feature tables. Daily volume 2 TB; 40 requests/week.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 1. Inventory with Unity Catalog tags/lineage: which tables contain `user_id`/PII columns (column lineage identifies downstream copies).
@@ -1621,6 +1621,35 @@ Reason for batching: every `DELETE` rewrites touched files; 40 individual delete
 </details>
 
 ---
+
+## Reconcile a restarted incremental load
+
+A checkpoint answers how far the reader progressed. A sink receipt answers which effects actually committed. Simulate a crash after persisting batch 8 but before recording its checkpoint. The retry must preserve the original contribution to revenue.
+
+```python
+receipts = {}
+for batch, cents in [(7, 200), (8, 150), (8, 150)]:
+    assert receipts.setdefault(batch, cents) == cents
+print(sum(receipts.values()))
+```
+
+```text
+350
+```
+
+## Review questions
+
+**1. Why compare amounts on duplicate IDs?**
+
+A reused ID with changed data is a conflict. Ignoring it silently would hide upstream corruption.
+
+**2. What makes this safe across process restarts?**
+
+Persist a unique pipeline and batch key with the output in one transaction, or make the sink operation itself idempotent.
+
+**3. What if two distinct batches contain the same sale?**
+
+A batch receipt only covers delivery retries. Enforce a separate business key for the sale at the appropriate grain.
 
 ## References
 

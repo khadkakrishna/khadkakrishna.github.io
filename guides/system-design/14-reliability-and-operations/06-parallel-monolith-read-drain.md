@@ -113,6 +113,23 @@ def read(key, call_old, call_new, drain_pct: float):
     return resp
 ```
 
+## Compare shadow reads by meaning
+
+Two JSON responses differ in request timestamps and object field order. Exclude known volatile fields but preserve meaningful order within ranked results. Sorting the item list would hide a ranking regression.
+
+```python
+def view(r):
+    return {k: v for k, v in r.items() if k != "time"}
+old = {"time": 1, "items": [1, 2]}
+for items in [[1, 2], [2, 1]]:
+    print(view(old) == view({"items": items, "time": 2}))
+```
+
+```text
+True
+False
+```
+
 ## Common Interview Questions
 
 - How would you migrate a read-heavy product catalog service from a monolith to a microservice with zero downtime?
@@ -126,6 +143,16 @@ def read(key, call_old, call_new, drain_pct: float):
 - **Shopify**: Used the strangler fig pattern extensively to decompose their Ruby on Rails monolith into services, maintaining a parallel running phase for each extracted component.
 - **Stripe**: Applied the parallel read drain approach during their online migration strategy, verifying correctness through shadow reads and comparison before cutting over each data path.
 - **Amazon**: Gradually decomposed their original monolithic bookstore application into the microservices architecture that underpins AWS today, using incremental traffic shifting over several years.
+
+## Review questions
+
+**1. How can false mismatches arise?**
+
+The two services may read different committed versions. Compare version markers before blaming business logic.
+
+**2. Why cap shadow traffic?**
+
+Duplicate reads increase storage load and can degrade the primary path even before cutover.
 
 ## Useful Links
 

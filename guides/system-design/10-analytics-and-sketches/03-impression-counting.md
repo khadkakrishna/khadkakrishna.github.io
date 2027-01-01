@@ -103,6 +103,24 @@ function trackImpression(el: HTMLElement, campaignId: string): void {
 }
 ```
 
+## Require continuous visibility
+
+In this illustrative product rule an item must be at least half visible for two consecutive one-second intervals. Three scattered intervals do not establish continuous exposure. Reset the streak whenever visibility drops.
+
+```python
+for samples in [[0.6, 0.2, 0.8], [0.6, 0.5, 0.8]]:
+    streak = best = 0
+    for fraction in samples:
+        streak = streak + 1 if fraction >= 0.5 else 0
+        best = max(best, streak)
+    print(best >= 2)
+```
+
+```text
+False
+True
+```
+
 ## Common Interview Questions
 
 - Design an impression counting system for an ad platform that handles 500,000 impressions per second and supports real-time billing dashboards.
@@ -116,6 +134,16 @@ function trackImpression(el: HTMLElement, campaignId: string): void {
 - **Google Ads (DV360/Ad Manager)** -- Google's ad platform processes hundreds of billions of impressions daily, using Active View technology (built on Intersection Observer) for viewability measurement. Impressions flow through a multi-stage pipeline that handles deduplication, fraud filtering (via Google's invalid traffic detection systems), and aggregation into advertiser-facing reports.
 - **Meta (Facebook/Instagram Ads)** -- Meta's impression pipeline ingests events from mobile SDKs and web pixels, aggregating them in near-real-time for campaign dashboards. They use a combination of on-device viewability detection and server-side ML models for fraud filtering, with MRC-accredited measurement for billing.
 - **The Trade Desk** -- As a demand-side platform, The Trade Desk reconciles impression counts from multiple supply sources, using third-party verification providers (IAS, DoubleVerify, Moat) to audit viewability and filter invalid traffic before settling payments with publishers.
+
+## Review questions
+
+**1. Why count only once when the streak reaches three?**
+
+The unit is one impression per placement instance. Extra qualifying intervals extend the same exposure.
+
+**2. What if measurement pauses?**
+
+An unknown interval cannot prove continuity. Reset or mark the observation incomplete under the measurement contract.
 
 ## Useful Links
 

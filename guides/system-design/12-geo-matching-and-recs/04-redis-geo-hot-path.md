@@ -81,6 +81,21 @@ ZREM geo:{nyc}:drivers driver:77
 ZREM geo:{nyc}:last_seen driver:77
 ```
 
+## Reject stale locations before dispatch
+
+A distance index can still contain drivers who stopped sending updates. Track a separate freshness timestamp and filter before choosing the nearest candidate. Use a common time reference for this example.
+
+```python
+now = 120
+hits = [(40, "a", 70), (90, "b", 115), (110, "c", 116)]
+fresh = [(m, name) for m, name, t in hits if 0 <= now - t <= 15]
+print(min(fresh))
+```
+
+```text
+(90, 'b')
+```
+
 ## Common Interview Questions
 
 - How would you use Redis GEO to match riders with nearby drivers in a ride-sharing system? Walk through the data flow.
@@ -94,6 +109,16 @@ ZREM geo:{nyc}:last_seen driver:77
 - **Uber** -- uses Redis-based geospatial indexing on the hot path of its dispatch system, enabling real-time matching of riders to the nearest available drivers across hundreds of cities with sub-millisecond query latency.
 - **Lyft** -- employs Redis GEO as part of its real-time supply positioning system, tracking driver locations and serving proximity queries for ride matching, with PostGIS used as a backing store for analytics and historical queries.
 - **DoorDash** -- uses Redis GEO to track active Dasher (courier) locations in real time, enabling rapid assignment of new delivery orders to the nearest available courier while maintaining a persistent store in PostgreSQL for order history and analytics.
+
+## Review questions
+
+**1. Why fetch more than one neighbor?**
+
+The closest member may be stale, unavailable or outside another eligibility rule.
+
+**2. What can change between selection and assignment?**
+
+Another request may claim the same driver. Recheck availability in a conditional reservation.
 
 ## Useful Links
 

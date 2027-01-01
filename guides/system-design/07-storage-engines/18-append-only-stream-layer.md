@@ -111,6 +111,27 @@ func (s *Stream) Truncate(beforeExtent int) {
 }
 ```
 
+## Roll segments without splitting records
+
+Append each complete record to the active segment until the next record would exceed ten bytes. Seal the segment and begin a new one. Offsets are local to each segment.
+
+```python
+segment, pos = 0, 0
+for size in [6, 4, 1, 8]:
+    assert 0 < size <= 10
+    if pos + size > 10:
+        segment, pos = segment + 1, 0
+    print(segment, pos)
+    pos += size
+```
+
+```text
+0 0
+0 6
+1 0
+1 1
+```
+
 ## Common Interview Questions
 
 - What is an append-only stream layer, and why is it useful as a foundation for storage systems?
@@ -124,6 +145,16 @@ func (s *Stream) Truncate(beforeExtent int) {
 - **Windows Azure Storage (WAS)**: The stream layer is the foundation of Azure's storage architecture. It provides append-only storage of extents replicated across three fault domains. The partition layer builds on top of it to provide table, blob, and queue storage semantics. The WAS paper (SOSP 2011) is the definitive reference for this architecture.
 - **Apache BookKeeper / Apache Pulsar**: BookKeeper provides a distributed log service (append-only ledgers) used by Pulsar for message storage. Each ledger is composed of entries distributed across bookies (storage nodes). BookKeeper's append-only design enables strong ordering guarantees and fast recovery.
 - **HDFS (Hadoop Distributed File System)**: While not strictly a stream layer, HDFS's block-based architecture follows similar principles. Files are split into 128 MB blocks replicated across DataNodes. Blocks are written once and become immutable, with the NameNode tracking block locations.
+
+## Review questions
+
+**1. Why does the four-byte record stay?**
+
+Its final byte still fits. Rolling on equality wastes the remaining space.
+
+**2. How can a reader locate a record after a roll?**
+
+Store segment identity, offset and length in an index that references immutable sealed segments.
 
 ## Useful Links
 

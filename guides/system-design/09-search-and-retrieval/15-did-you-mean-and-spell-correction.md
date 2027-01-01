@@ -100,6 +100,22 @@ def correct(word):
 print(" ".join(correct(w) for w in "new yrok tims".split()))
 ```
 
+## Keep rare valid words intact
+
+An exact product name can be less common than a nearby word. Preserve recognized terms before frequency ranking. This toy candidate set allows one substitution and equal lengths only.
+
+```python
+words = {"cat": 500, "cot": 5}
+for q in ["cot", "cut"]:
+    near = [w for w in words if len(w) == len(q) and sum(a != b for a, b in zip(w, q)) == 1]
+    print(q if q in words else max(near, key=words.get, default=q))
+```
+
+```text
+cot
+cat
+```
+
 ## Common Interview Questions
 
 - How would you design a spell correction system that handles millions of queries per second?
@@ -113,6 +129,16 @@ print(" ".join(correct(w) for w in "new yrok tims".split()))
 - **Google Search**: Processes billions of queries and auto-corrects or suggests corrections for a significant fraction, using deep learning models trained on query logs with hundreds of billions of query pairs. Google's system handles 100+ languages.
 - **Elasticsearch Suggesters**: Provides built-in term and phrase suggesters that use edit distance and n-gram analysis to suggest corrections, widely used in enterprise search applications.
 - **Amazon Product Search**: Uses domain-specific spell correction trained on product catalog terms and shopping query logs, so it can correct brand names and product-specific vocabulary that standard dictionaries do not contain.
+
+## Review questions
+
+**1. Why could cut still be wrong?**
+
+The dictionary is incomplete. A frequent alternative is weak evidence without context.
+
+**2. What edits would find a missing letter?**
+
+Allow insertion and deletion when generating candidates and validate the final edit distance.
 
 ## Useful Links
 

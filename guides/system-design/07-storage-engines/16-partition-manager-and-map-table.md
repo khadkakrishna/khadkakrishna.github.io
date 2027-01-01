@@ -107,6 +107,22 @@ pm.split(0, "m", "node-2")
 print(pm.lookup("q"), pm.lookup("c"))        # ('node-2', 2) ('node-1', 2)
 ```
 
+## Fence a stale partition map
+
+A range moves from A to B at epoch eight. Clients holding epoch seven may continue to contact A. Compare both owner and epoch against the authoritative assignment during write admission.
+
+```python
+owner, epoch = "B", 8
+for node, version in [("A", 7), ("B", 7), ("B", 8)]:
+    print((node, version) == (owner, epoch))
+```
+
+```text
+False
+False
+True
+```
+
 ## Common Interview Questions
 
 - What is a partition manager, and why is it needed in a distributed storage system?
@@ -120,6 +136,16 @@ print(pm.lookup("q"), pm.lookup("c"))        # ('node-2', 2) ('node-1', 2)
 - **CockroachDB**: Uses a multi-level range metadata system. A special "meta2" range maps key ranges to the nodes hosting them. Ranges are 64 MB by default and automatically split when they grow too large. Rebalancing considers replica count, range size, and QPS. Each range is a Raft group with its own leader.
 - **Apache Kafka**: The Kafka controller (a single elected broker, moving to KRaft consensus in recent versions) manages partition-to-broker assignments. When brokers join or leave, the controller triggers partition reassignment. The partition map is stored in ZooKeeper (legacy) or the KRaft metadata log.
 - **TiKV (PingCAP)**: Uses a Placement Driver (PD) component that maintains the region (partition) map in etcd. PD monitors region sizes and traffic, automatically splitting hot regions, merging small regions, and rebalancing replicas across TiKV nodes. Each region is a Raft group.
+
+## Review questions
+
+**1. Why check the epoch if the owner matches?**
+
+A partition may move away and back. Earlier requests must not inherit a new grant accidentally.
+
+**2. How should a stale client recover?**
+
+Refresh routing metadata and retry with the original operation identity.
 
 ## Useful Links
 

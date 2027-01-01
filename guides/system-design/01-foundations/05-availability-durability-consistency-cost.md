@@ -103,6 +103,20 @@ for replicas in (1, 3):
     print(f"{replicas} copies -> ${raw_tb * replicas * price_per_tb_month:,.0f}/month")
 ```
 
+## Trace an acknowledged write through failure
+
+A replica has version five while the leader has acknowledged six. Serving five during failover restores reads but violates read-your-writes for this client. Whether six survives depends on recoverable copies.
+
+```python
+versions = {"leader": 6, "replica": 5}
+required = 6
+print([host for host, v in versions.items() if v >= required])
+```
+
+```text
+['leader']
+```
+
 ## Common Interview Questions
 
 - Explain the difference between availability and durability with a concrete example.
@@ -116,6 +130,16 @@ for replicas in (1, 3):
 - **Amazon S3:** Offers 99.999999999% (eleven nines) durability by replicating objects across multiple facilities, combined with 99.99% availability in the standard storage class. This combination makes S3 the backbone of data storage for millions of applications.
 - **Google Spanner:** Achieves strong consistency across global data centers using TrueTime (synchronized clocks), accepting the cost of higher latency and the infrastructure investment in GPS receivers and atomic clocks at every data center.
 - **Netflix's approach to availability:** Netflix deploys across multiple AWS regions and uses active-active failover, accepting eventual consistency for user viewing history and recommendations to maintain availability even during regional outages.
+
+## Review questions
+
+**1. Does a stale replica prove data loss?**
+
+No. The leader log might still be recoverable. Verify durable records independently.
+
+**2. What does waiting for replication cost?**
+
+An extra acknowledgment adds latency and can block writes if the required replica is unreachable.
 
 ## Useful Links
 

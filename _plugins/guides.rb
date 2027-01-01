@@ -41,7 +41,7 @@ module Guides
 
       slugs.each do |slug|
         ccfg = categories_cfg[slug] || {}
-        if ccfg['url'] # standalone page that lives outside the generator (e.g. the SQL quiz)
+        if ccfg['url'] # standalone page that lives outside the generator
           categories[slug] = standalone(slug, ccfg)
           next
         end
@@ -54,7 +54,7 @@ module Guides
       site.data['guide_tree'] = { 'sections' => sections, 'categories' => categories }
 
       categories.each_value do |cat|
-        next if cat['external']
+        next unless cat['items']
 
         link_neighbours(cat)
         add_category_page(site, cat)
@@ -69,8 +69,8 @@ module Guides
     def standalone(slug, ccfg)
       {
         'slug' => slug, 'title' => ccfg['title'] || titleize(slug), 'label' => ccfg['label'],
-        'description' => ccfg['description'], 'url' => ccfg['url'], 'external' => true,
-        'count' => 1
+        'description' => ccfg['description'], 'url' => ccfg['url'], 'external' => ccfg.fetch('external', false),
+        'count' => ccfg.fetch('count', 1)
       }
     end
 

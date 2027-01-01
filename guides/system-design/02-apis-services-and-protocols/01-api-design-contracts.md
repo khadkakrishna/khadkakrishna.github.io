@@ -113,6 +113,24 @@ components:
         doc_url: { type: string, format: uri }
 ```
 
+## Distinguish omission from an explicit null
+
+A profile update can leave a nickname unchanged or clear it. Reading both through a default of None collapses two user intentions. Make presence part of the patch contract.
+
+```python
+for patch in [{}, {"name": None}, {"name": "Jo"}]:
+    name = "Sam"
+    if "name" in patch:
+        name = patch["name"]
+    print(name)
+```
+
+```text
+Sam
+None
+Jo
+```
+
 ## Common Interview Questions
 
 - How would you design a versioning strategy for a public REST API that needs to evolve over time?
@@ -126,6 +144,16 @@ components:
 - **Stripe's API:** Widely regarded as the gold standard for API design. Stripe uses URL path versioning, provides exhaustive error codes with documentation links, uses cursor-based pagination, and supports idempotency keys on all mutating endpoints.
 - **Google Cloud APIs:** Google publishes an API Design Guide that standardizes patterns across all of their cloud services, including resource naming, error handling, pagination, and long-running operations. This consistency reduces the learning curve across their many services.
 - **Twilio:** Twilio's API design emphasizes simplicity and predictability, with consistent URL patterns, clear HTTP status code usage, and webhook contracts that make integration straightforward for developers of varying skill levels.
+
+## Review questions
+
+**1. Why avoid a truthiness check?**
+
+An empty string and explicit null would be silently ignored.
+
+**2. What should clients test across versions?**
+
+Replay all three payloads and verify persisted state and returned representation.
 
 ## Useful Links
 

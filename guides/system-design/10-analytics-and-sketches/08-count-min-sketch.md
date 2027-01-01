@@ -94,6 +94,22 @@ if __name__ == "__main__":
     print(cms.estimate("hot-key"), "(true: 5000)")
 ```
 
+## Read a count through collisions
+
+A key occurs three times. In one row its bucket also receives five unrelated increments, and in another it receives one. Taking the smallest counter reduces collision noise without removing it completely.
+
+```python
+actual = 3
+for noise in [(5, 1), (5, 0)]:
+    counters = [actual + n for n in noise]
+    print(counters, min(counters))
+```
+
+```text
+[8, 4] 4
+[8, 3] 3
+```
+
 ## Common Interview Questions
 
 - How does a Count-Min Sketch differ from a hash map for frequency counting, and when would you choose one over the other?
@@ -107,6 +123,16 @@ if __name__ == "__main__":
 - **Redis (RedisBloom module)** -- Redis provides a native Count-Min Sketch implementation in its RedisBloom module, allowing developers to run `CMS.INCRBY` and `CMS.QUERY` commands for real-time frequency estimation in caching and rate-limiting scenarios.
 - **Google's Bigtable and network monitoring** -- Google uses CMS-based structures in its network infrastructure to monitor traffic flow frequencies across its backbone, identifying heavy-hitter flows without storing per-flow state for billions of concurrent flows.
 - **Apache Spark and Flink** -- Both stream-processing frameworks use Count-Min Sketches internally for approximate frequency estimation in streaming queries, and expose them as library primitives for user-defined analytics.
+
+## Review questions
+
+**1. Why is the first estimate four?**
+
+Both rows contain extra increments. Even the cleaner row overcounts by one.
+
+**2. Can this rule underestimate with nonnegative updates?**
+
+With consistent indexing, full updates and no overflow, each selected counter includes every occurrence of the key.
 
 ## Useful Links
 

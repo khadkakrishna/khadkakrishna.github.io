@@ -91,6 +91,25 @@ async def main():
 asyncio.run(main())
 ```
 
+## Observe a bounded buffer
+
+A source offers eight records per tick while a sink drains five. Bound the waiting queue at six after service and report deferred work upstream. Without a response from the source the backlog simply moves.
+
+```python
+waiting = 0
+for offered in [8, 8, 8, 2]:
+    remaining = max(0, waiting + offered - 5)
+    waiting = min(6, remaining)
+    print(waiting, remaining - waiting)
+```
+
+```text
+3 0
+6 0
+6 3
+3 0
+```
+
 ## Common Interview Questions
 
 - What is backpressure, and why is it important in distributed systems?
@@ -104,6 +123,16 @@ asyncio.run(main())
 - **Apache Kafka's consumer model:** Kafka consumers use a pull-based model where they poll for messages at their own pace. If a consumer is slow, unconsumed messages accumulate in the topic (bounded by retention policy), but the producer is never blocked. This design provides natural backpressure.
 - **Apache Flink's backpressure:** Flink's stream processing engine monitors buffer utilization at each operator. When a downstream operator is slow, its input buffers fill up, which causes upstream operators' output buffers to fill, naturally propagating backpressure through the entire pipeline.
 - **Node.js streams:** Node.js readable and writable streams implement backpressure through the `highWaterMark` setting and the `pause()`/`resume()` API. When a writable stream's buffer exceeds the high-water mark, the readable stream is paused until the buffer drains.
+
+## Review questions
+
+**1. Where do the three excess records go?**
+
+The producer must retain or retry them under an explicit policy.
+
+**2. Why measure oldest age too?**
+
+A bounded queue can stay the same size while work waits beyond its deadline.
 
 ## Useful Links
 

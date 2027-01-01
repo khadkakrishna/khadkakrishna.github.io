@@ -86,6 +86,22 @@ This RocksDB OPTIONS file excerpt shows the main LSM tuning knobs for memtable s
   cache_index_and_filter_blocks=true
 ```
 
+## Stop at the newest visible version
+
+Three immutable runs contain updates to one key. A snapshot must ignore writes from its future and stop at the first visible version, including a tombstone. Here the runs are strictly newest first.
+
+```python
+runs = [(9, "blue"), (7, None), (4, "red")]
+for snapshot in (6, 8, 10):
+    print(next(v for seq, v in runs if seq <= snapshot))
+```
+
+```text
+red
+None
+blue
+```
+
 ## Common Interview Questions
 
 - Walk through the write path and read path of an LSM-tree storage engine.
@@ -99,6 +115,16 @@ This RocksDB OPTIONS file excerpt shows the main LSM tuning knobs for memtable s
 - **RocksDB (Meta/Facebook)**: The most widely deployed LSM-tree engine, used as the embedded storage backend for CockroachDB, TiKV, YugabyteDB, and Meta's social graph, messaging, and AI training infrastructure. Meta tunes different RocksDB instances with different compaction strategies depending on the workload.
 - **Apache Cassandra**: Uses an LSM-tree storage engine with configurable compaction strategies. SizeTieredCompactionStrategy is the default (write-optimized), LeveledCompactionStrategy is used for read-heavy workloads, and TimeWindowCompactionStrategy is designed for time-series data.
 - **Google Bigtable/LevelDB**: The Bigtable paper introduced the SSTable and memtable concepts that form the basis of modern LSM-trees. Google's LevelDB was the first widely available open-source implementation and directly inspired RocksDB.
+
+## Review questions
+
+**1. Why stop at the tombstone?**
+
+Continuing to red would expose a value deleted as of snapshot eight.
+
+**2. What if runs overlap in sequence number?**
+
+Merge candidates by sequence and apply the snapshot cutoff before choosing a winner.
 
 ## Useful Links
 

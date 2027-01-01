@@ -311,6 +311,22 @@
 
 ---
 
+## Measure useful throughput under batching
+
+For a dense batch padded to its longest sequence, one long prompt can dominate the work. Compare two pairings of the same four lengths. Count padded input slots as a simple workload proxy before profiling the serving engine.
+
+```python
+def slots(pairs):
+    return sum(len(p) * max(p) for p in pairs)
+print(slots([[20, 500], [24, 510]]))
+print(slots([[20, 24], [500, 510]]))
+```
+
+```text
+2020
+1068
+```
+
 ## Week 3 Summary
 
 ### Key Concepts Mastered
@@ -374,7 +390,22 @@
 
 **Q5: You're building an API that wraps multiple LLM providers (OpenAI, Anthropic, Google). A request comes in and you need to route it to the best provider. Design the routing logic.**
 
-**Answer:** **Routing architecture using LiteLLM**: (1) **Unified interface**: LiteLLM provides a single `completion()` API that translates to any provider's format. Map all providers to a common interface. (2) **Routing strategies**: (a) **Cost-based**: Route to cheapest provider that meets quality threshold. Maintain a cost table: GPT-4o ($2.50/$10), Claude 3.5 Sonnet ($3/$15), Gemini 1.5 Pro ($1.25/$5). (b) **Latency-based**: Track P50/P99 latency per provider per region. Route to fastest. (c) **Quality-based**: Some tasks perform better on specific models — coding → Claude, reasoning → GPT-4o, long-context → Gemini. Use a task classifier. (d) **Availability-based**: Health check each provider. If OpenAI returns 429 (rate limit), failover to Anthropic. (3) **Implementation**: ```python router = Router(model_list=[{"model_name": "gpt-4o", "litellm_params": {"model": "gpt-4o", "api_key": "..."}}, {"model_name": "claude-3.5-sonnet", ...}], routing_strategy="least-busy")```. (4) **Fallback chain**: Primary → Secondary → Tertiary. If primary fails/times out (5s), try secondary. Log all fallbacks for analysis. (5) **Cost tracking**: Log every request: {provider, model, input_tokens, output_tokens, cost, latency, success}. Dashboard in Grafana. Set budget alerts. (6) **A/B testing**: Route 10% of traffic to a new provider/model, compare quality metrics. (7) **Caching layer**: Before routing, check semantic cache. Cache hits bypass all providers.
+**Answer**
+
+Filter providers by the request’s hard constraints first. Required tools, context length, data residency and accepted output formats determine eligibility. Then compare recent measurements for this task and region. The cheapest call can be expensive per accepted answer if it frequently needs a retry.
+
+```python
+# Synthetic tuples of (name, p95 milliseconds, quality, cost units).
+routes = [("A", 780, 0.94, 5), ("B", 510, 0.91, 3), ("C", 300, 0.72, 1)]
+eligible = [r for r in routes if r[1] <= 800 and r[2] >= 0.90]
+print(min(eligible, key=lambda r: r[3], default=None))
+```
+
+```text
+('B', 510, 0.91, 3)
+```
+
+C misses the quality threshold and A costs more than B. If B becomes unavailable, check whether A still fits the remaining request deadline. If no route qualifies, surface that outcome. Record the route, timing, outcome and measured cost by task so a change in workload does not silently invalidate the comparison.
 
 ---
 
@@ -533,3 +564,17 @@
 **Q30: You're deploying an LLM system that generates SQL queries from natural language. The system will run on a production database. Design the safety architecture.**
 
 **Answer:** **Safety architecture (multiple layers)**: (1) **Read-only database connection**: Connect to a read replica, not the primary database. Even if the generated SQL is malicious, it can't modify data. The connection user should have only SELECT privileges on approved tables/views. (2) **SQL validation layer**: Before execution, parse the generated SQL with a SQL parser (sqlparse, sqlglot). Reject: (a) Any DDL (CREATE, DROP, ALTER, TRUNCATE), (b) Any DML (INSERT, UPDATE, DELETE), (c) Subqueries beyond a depth limit, (d) UNION injections, (e) System tables (information_schema, pg_catalog) unless explicitly allowed, (f) Functions that could be dangerous (pg_sleep, LOAD_FILE). Only allow: SELECT from an allowlist of tables/views. (3) **Query complexity limits**: Set execution timeout (5 seconds). Limit: max rows returned (1000), max JOINs (3), max table scans. Use EXPLAIN to estimate query cost before execution — reject queries with estimated cost > threshold. (4) **Parameterized output**: If the query uses user-provided values, ensure they're parameterized, not string-interpolated. (5) **Semantic validation**: Use a second LLM call: "Is this SQL query safe to run on a production database? Does it only read data? Could it cause performance issues?" Include the schema for context. (6) **Approval workflow**: For queries touching sensitive tables (users, payments), require human approval before execution. Show the SQL to the user: "I'll run this query: [SQL]. Approve?" (7) **Audit logging**: Log every generated query, execution time, rows returned, and the natural language question. Review logs for anomalies. (8) **Shadow mode**: Initially, generate SQL but don't execute — show it to users and let them run it manually. After validating quality over 1000 queries, enable auto-execution for simple queries. (9) **Row-level security**: Use database RLS policies so even if the query is correct, it only returns data the user is authorized to see.
+
+## Review questions
+
+**1. Why can length bucketing increase latency?**
+
+Rare lengths wait longer for a partner. Put a deadline on batch formation and measure per-length queue time.
+
+**2. Does this predict the invoice for a hosted API?**
+
+No. Slot counts describe this padding model. Track actual billed input, output and cached tokens separately.
+
+**3. How do you evaluate a fine-tuned replacement?**
+
+Freeze a representative test set, compare quality and cost per accepted result, and stratify by prompt length and task.

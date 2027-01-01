@@ -108,6 +108,26 @@ root = Internal([10, 30], [l1, l2, l3])
 print(list(range_scan(root, 5, 30)))           # [(5, 'b'), (10, 'c'), (20, 'd'), (30, 'e')]
 ```
 
+## Estimate tree height from page occupancy
+
+Assume 100 records per leaf and 80 child pointers per internal page. Round each level up because a partially occupied node still consumes a page.
+
+```python
+from math import ceil
+pages = ceil(1_000_000 / 100)
+while pages > 1:
+    print(pages)
+    pages = ceil(pages / 80)
+print(pages)
+```
+
+```text
+10000
+125
+2
+1
+```
+
 ## Common Interview Questions
 
 - How does a B-tree index enable O(log N) lookups, and what determines the number of levels?
@@ -121,6 +141,16 @@ print(list(range_scan(root, 5, 30)))           # [(5, 'b'), (10, 'c'), (20, 'd')
 - **PostgreSQL's default indexing:** Every PRIMARY KEY and UNIQUE constraint in PostgreSQL automatically creates a B-tree index. Most of the world's PostgreSQL indexes are B-trees, handling the vast majority of query patterns efficiently.
 - **MySQL's InnoDB engine:** InnoDB uses a clustered B+tree as its primary storage structure, where the table data itself is stored in the leaf nodes of the primary key B-tree. This makes primary key lookups extremely fast but means secondary index lookups require a second traversal.
 - **RocksDB (LSM-tree comparison):** Facebook's RocksDB uses LSM-trees instead of B-trees, optimizing for write-heavy workloads. This design choice illustrates the tradeoff: LSM-trees provide better write throughput but slower reads compared to B-trees, which is why PostgreSQL (optimized for balanced read/write workloads) uses B-trees as the default.
+
+## Review questions
+
+**1. How many pages does one root-to-leaf traversal visit?**
+
+Four in this model. Cached upper levels may leave only the leaf to fetch.
+
+**2. Why can wider keys increase latency?**
+
+Fewer separators fit per page, which lowers fan-out and can add another level.
 
 ## Useful Links
 

@@ -10,7 +10,7 @@ sections:
   - title: Reference
     categories: [apache-spark-databricks, system-design]
   - title: Practice
-    categories: [python, sql-study-guide]
+    categories: [python, sql]
 
 categories:
   data-engineering:
@@ -60,11 +60,11 @@ categories:
   python:
     title: Python MCQs
     label: 110 questions
-    description: Multiple-choice questions on mutability, references, closures, generators, scope, OOP, and concurrency, aimed at senior data and backend engineering interviews.
+    description: Predict Python output and exceptions across data structures, closures, generators, object behavior and concurrency.
 
-  sql-study-guide:
-    title: SQL MCQs
-    label: Interactive quiz
-    description: An interactive study tool with 134 questions and concept cards across 13 SQL topics, with study and quiz modes. Opens in a new tab.
-    url: /guides/sql-study-guide
-    external: true
+  sql:
+    title: SQL
+    label: 134 questions · 13 topics
+    description: Learn SQL with 30 worked PostgreSQL examples, a grocery sales case study, and an interactive quiz covering joins, window functions, indexes and more.
+    url: /guides/sql/
+    count: 3

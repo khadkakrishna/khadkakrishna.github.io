@@ -100,6 +100,23 @@ stream.seek_to_beginning("inventory")
 print(len(stream.poll("inventory")))               # 3 -> replay works, queue cannot do this
 ```
 
+## Replay facts for a new consumer
+
+Two workers divide tasks, while billing and analytics each need every completed sale. An offset per consumer lets one application replay old facts without disturbing the other.
+
+```python
+events = ["a", "b", "c", "d"]
+print(events[::2], events[1::2])
+for offset in (1, 3):
+    print(events[offset:])
+```
+
+```text
+['a', 'c'] ['b', 'd']
+['b', 'c', 'd']
+['d']
+```
+
 ## Common Interview Questions
 
 - What is the fundamental difference between a task queue and an event stream?
@@ -113,6 +130,16 @@ print(len(stream.poll("inventory")))               # 3 -> replay works, queue ca
 - **Shopify (SQS + Kafka)**: Shopify uses SQS for job processing (sending order confirmation emails, generating invoices) and Kafka for event streaming (broadcasting product updates to search indexers, analytics pipelines, and partner integrations). The two systems serve complementary roles.
 - **LinkedIn (Kafka)**: LinkedIn built Kafka originally for their activity stream and operational metrics pipeline. Every user action (profile view, connection request, post interaction) is published as an event to Kafka topics, consumed by dozens of downstream services including recommendations, analytics, and notifications.
 - **GitHub (Redis + Kafka)**: GitHub uses Redis-backed queues (Resque/Sidekiq) for background job processing (sending notifications, running CI triggers) and Kafka for event streaming (webhook delivery, audit logging, analytics).
+
+## Review questions
+
+**1. Which reader is farther behind?**
+
+The consumer at offset one has three remaining events. The one at three has one.
+
+**2. What limits replay?**
+
+The required history must still be retained and the consumer must understand historical schemas.
 
 ## Useful Links
 

@@ -89,6 +89,19 @@ if __name__ == "__main__":
     # amortizes the fixed fsync latency across many logical writes.
 ```
 
+## Translate latency into an I/O budget
+
+A 12 ms lookup budget spends 3 ms on CPU and queueing. Each serial uncached read takes 2 ms in this simplified model. Use integer division because a partial read returns no usable page.
+
+```python
+budget, other, per_read = 12, 3, 2
+print((budget - other) // per_read)
+```
+
+```text
+4
+```
+
 ## Common Interview Questions
 
 - What is the difference between sequential and random I/O, and why does it matter so much for storage engine design?
@@ -102,6 +115,16 @@ if __name__ == "__main__":
 - **RocksDB (Meta/Facebook)**: A log-structured engine designed to minimize random writes on SSDs. Its leveled compaction strategy carefully manages write amplification while providing high write throughput for workloads like social media feeds and messaging.
 - **PostgreSQL**: A page-oriented engine with an 8 KB page size aligned to OS and disk block sizes. It uses MVCC for concurrency and a WAL with configurable fsync behavior to balance durability and performance.
 - **SQLite**: Designed for embedded use with a single-writer model, SQLite demonstrates how simplifying concurrency constraints (no concurrent writers) dramatically simplifies the engine while still providing ACID guarantees through journaling.
+
+## Review questions
+
+**1. Why do five reads miss the objective?**
+
+They consume ten milliseconds plus three in other work.
+
+**2. What could invalidate the estimate?**
+
+Correlated queueing and cache misses change service times. Measure complete requests under the intended concurrency.
 
 ## Useful Links
 

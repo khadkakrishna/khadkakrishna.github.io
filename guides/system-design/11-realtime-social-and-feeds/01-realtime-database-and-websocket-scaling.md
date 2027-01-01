@@ -111,6 +111,22 @@ async def main():
 asyncio.run(main())
 ```
 
+## Count gateway deliveries separately
+
+A room spans three socket gateways. Publish one copy to each occupied gateway, then let that gateway deliver locally. Network volume on the broker and the edge scale with different counts.
+
+```python
+members = {"a": 500, "b": 40, "c": 0, "d": 60}
+size = 300
+print(sum(n > 0 for n in members.values()) * size)
+print(sum(members.values()) * size)
+```
+
+```text
+900
+180000
+```
+
 ## Common Interview Questions
 
 - How would you design a system to handle 10 million concurrent WebSocket connections for a chat application?
@@ -124,6 +140,16 @@ asyncio.run(main())
 - **Firebase Realtime Database (Google)** -- One of the earliest and most popular managed realtime databases. It stores data as a single large JSON tree and uses WebSockets to sync changes to all connected clients with sub-100ms latency. It is widely used in mobile apps for chat, presence, and collaborative features.
 - **Supabase Realtime** -- Built on PostgreSQL's logical replication (WAL), Supabase streams row-level changes to subscribed clients over WebSockets. This approach lets developers use a familiar relational database while still getting realtime push updates.
 - **Figma** -- Uses a custom CRDT-based realtime system to enable simultaneous multi-user editing of design files. Their architecture handles millions of concurrent editing sessions with conflict-free merging of vector graphics operations.
+
+## Review questions
+
+**1. What does the smaller number measure?**
+
+Broker-to-gateway payload bytes for one message before framing. The larger number covers all client deliveries.
+
+**2. What if a client moves between gateways?**
+
+Resume from a sequence and replay missed messages while deduplicating overlap.
 
 ## Useful Links
 

@@ -100,6 +100,23 @@ def verify(path: str, exp: int, sig: str, client_ip: str | None, req_ip: str) ->
 print(sign_url("/vod/movie42/master.m3u8", ttl_s=300))
 ```
 
+## Budget renewal before playback stalls
+
+A player needs fresh authorization for later segment requests. Schedule renewal early enough for expected request latency and a clock margin. This is a scheduling calculation. The serving platform still enforces [signed URL policy](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/private-content-signed-urls.html).
+
+```python
+expires, renew_time, margin = 120, 8, 4
+renew_at = expires - renew_time - margin
+for now in (100, 109, 121):
+    print(now, now >= renew_at)
+```
+
+```text
+100 False
+109 True
+121 True
+```
+
 ## Common Interview Questions
 
 - How would you design a system to prevent unauthorized sharing of streaming video URLs?
@@ -113,6 +130,16 @@ print(sign_url("/vod/movie42/master.m3u8", ttl_s=300))
 - **Netflix** -- Uses Widevine for Android/Chrome, FairPlay for Apple devices, and PlayReady for Windows. Netflix also pioneered per-session forensic watermarking to trace leaks, and their Open Connect CDN serves encrypted segments validated by signed tokens.
 - **AWS CloudFront + MediaConvert** -- AWS provides a turnkey pipeline where MediaConvert encrypts video with DRM, CloudFront serves it via signed URLs or signed cookies, and AWS Elemental MediaPackage handles DASH/HLS packaging with Widevine and FairPlay support.
 - **Disney+** -- Requires hardware-backed DRM (Widevine L1 or FairPlay) for 4K HDR content. Devices that only support software DRM (Widevine L3) are restricted to lower resolutions, demonstrating tiered security based on DRM level.
+
+## Review questions
+
+**1. What if the viewer lost entitlement?**
+
+The authorization service should refuse renewal. The client must handle the denial without exposing protected content.
+
+**2. Why track license expiry separately?**
+
+Delivery authorization governs retrieval. A playback license has its own restrictions and renewal timeline.
 
 ## Useful Links
 

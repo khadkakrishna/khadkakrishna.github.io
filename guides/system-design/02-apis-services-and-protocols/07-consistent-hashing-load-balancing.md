@@ -100,6 +100,21 @@ moved = sum(before[k] != ring.get(k) for k in keys)
 print(f"moved {moved / len(keys):.1%} of keys")
 ```
 
+## Measure affinity loss on a ring
+
+Keys travel clockwise to the first node at or after their position. Insert a node at 50 between 20 and 80. Only the keys newly covered by that interval should move.
+
+```python
+from bisect import bisect_left
+def owner(ring, x):
+    return ring[bisect_left(ring, x) % len(ring)]
+print([x for x in [10, 20, 21, 50, 51, 95] if owner([20, 80], x) != owner([20, 50, 80], x)])
+```
+
+```text
+[21, 50]
+```
+
 ## Common Interview Questions
 
 - Explain how consistent hashing works and why it is better than modular hashing for distributed caches.
@@ -113,6 +128,16 @@ print(f"moved {moved / len(keys):.1%} of keys")
 - **Amazon DynamoDB:** DynamoDB uses consistent hashing to partition data across storage nodes. When the cluster scales up, new nodes take over a portion of the hash ring, and only the affected key ranges are migrated.
 - **Akamai CDN:** Akamai, whose co-founder co-authored the original consistent hashing paper, uses the technique to route content requests to the nearest cache server. When a cache server is added or removed, only a small fraction of content needs to be re-fetched from origin.
 - **Discord:** Discord uses consistent hashing to route user sessions and guild (server) data to the appropriate backend process, ensuring that all messages for a guild are handled by the same process for ordering guarantees.
+
+## Review questions
+
+**1. Why does 95 stay put?**
+
+Both rings wrap to 20 beyond the last point.
+
+**2. Does minimal movement guarantee balanced traffic?**
+
+A single popular key can dominate one server. Measure request weight as well as key counts.
 
 ## Useful Links
 

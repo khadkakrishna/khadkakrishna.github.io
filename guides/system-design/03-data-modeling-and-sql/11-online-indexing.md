@@ -89,6 +89,23 @@ REINDEX INDEX CONCURRENTLY idx_orders_customer_created;
 SET lock_timeout = '5s';
 ```
 
+## Can the index build catch up
+
+During a backfill, concurrent writes accumulate changes for the new index. Measure the rate of applying changes after the scan. Readers should switch only once the index is consistent with the required snapshot.
+
+```python
+from math import ceil
+backlog = 120 * 400
+for apply_rate in [350, 600]:
+    spare = apply_rate - 400
+    print(ceil(backlog / spare) if spare > 0 else "falling behind")
+```
+
+```text
+falling behind
+240
+```
+
 ## Common Interview Questions
 
 - Why is CREATE INDEX CONCURRENTLY necessary in production, and how does it differ from standard CREATE INDEX?
@@ -102,6 +119,16 @@ SET lock_timeout = '5s';
 - **GitLab's migration practices:** GitLab documents their database migration guidelines, which mandate CREATE INDEX CONCURRENTLY for all index additions on production tables. Their CI pipeline checks for non-concurrent index creation and blocks the migration if detected.
 - **Heroku PostgreSQL:** Heroku's managed PostgreSQL documentation recommends CREATE INDEX CONCURRENTLY as the default for all production index operations and provides guidance on handling invalid indexes from failed builds.
 - **Crunchy Data's maintenance automation:** Crunchy Data's PostgreSQL operator includes automated REINDEX CONCURRENTLY jobs that detect and rebuild bloated indexes based on configurable bloat thresholds, reducing the operational burden of index maintenance.
+
+## Review questions
+
+**1. Why can a finished scan still leave an unusable index?**
+
+Writes made during the scan can be missing from the new structure.
+
+**2. What helps if the gap keeps growing?**
+
+Schedule during lower write volume or increase replay throughput within the database’s I/O budget.
 
 ## Useful Links
 

@@ -115,6 +115,21 @@ resource "aws_budgets_budget" "logs" {
 }
 ```
 
+## Find the break-even traffic level
+
+Compare a fixed monthly service fee plus variable cost with a usage-only option. Quantities below are millions of requests. Keep the same performance and reliability requirements for both options.
+
+```python
+for volume in (10, 50, 100):
+    print(volume, 100 + 2 * volume, 4 * volume)
+```
+
+```text
+10 120 40
+50 200 200
+100 300 400
+```
+
 ## Common Interview Questions
 
 - How would you design a system that needs to process 10 TB of data daily while minimizing cloud costs?
@@ -128,6 +143,16 @@ resource "aws_budgets_budget" "logs" {
 - **Spotify's cost management:** Spotify uses a dedicated FinOps team and custom tooling to track cloud costs per team and per feature, enabling engineers to see the cost impact of their architectural decisions in near real-time.
 - **Dropbox's repatriation:** Dropbox famously moved a significant portion of its storage from AWS S3 to custom on-premises infrastructure, saving $75 million over two years. This decision was driven by their massive, predictable storage needs that made cloud pricing unfavorable.
 - **Netflix's use of reserved and spot instances:** Netflix runs its encoding pipeline on AWS spot instances (accepting occasional interruptions for 60-90% cost savings) while running its user-facing services on reserved and on-demand instances for reliability.
+
+## Review questions
+
+**1. Where do costs meet?**
+
+At 50 million requests both cost 200 units. The fixed fee wins above that under these assumptions.
+
+**2. What changes the crossover?**
+
+A staffing cost or extra standby increases the fixed fee. Tiered usage pricing can change both slopes.
 
 ## Useful Links
 

@@ -107,6 +107,29 @@ if __name__ == "__main__":
     asyncio.run(main())
 ```
 
+## Advance a contiguous read receipt
+
+A device receives message four before message three. Acknowledging four as the high-water mark would hide the gap after reconnect. Advance only across a contiguous sequence of received messages.
+
+```python
+seen = set()
+cursor = 0
+for seq in [1, 2, 4, 4, 3]:
+    seen.add(seq)
+    while cursor + 1 in seen:
+        cursor += 1
+        seen.remove(cursor)
+    print(cursor)
+```
+
+```text
+1
+2
+2
+2
+4
+```
+
 ## Common Interview Questions
 
 - Design a chat system that supports 100 million concurrent users with sub-second message delivery.
@@ -120,6 +143,16 @@ if __name__ == "__main__":
 - **WhatsApp**: Handles over 100 billion messages per day using Erlang-based servers, with end-to-end encryption via Signal Protocol and a fan-out on write architecture optimized for one-on-one and small group chats.
 - **Discord**: Migrated message storage from MongoDB to Cassandra to ScyllaDB to handle trillions of messages, using a channel-based architecture where messages are stored per-channel rather than per-user.
 - **Slack**: Built an enterprise messaging platform that handles persistent connections for millions of concurrent users, with channels that support thousands of members, threaded replies, and rich message formatting.
+
+## Review questions
+
+**1. Why does the cursor jump from two to four?**
+
+Message four was already buffered. Receiving three closes the only gap.
+
+**2. How do deleted messages affect this rule?**
+
+Provide an explicit tombstone or server-confirmed skip so a permanently missing position cannot stall recovery.
 
 ## Useful Links
 

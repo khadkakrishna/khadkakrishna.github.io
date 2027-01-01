@@ -96,6 +96,21 @@ def handle(original: bytes, width: int, accept: str):
     return 200, headers, out.getvalue()
 ```
 
+## Limit derivative cardinality
+
+Round requested widths up to predefined variants. Five distinct requests now share three files. Bound the largest source fetch and handle oversized requests through an explicit quality policy.
+
+```python
+widths = [160, 320, 640]
+def variant(n):
+    return next((w for w in widths if w >= n), widths[-1])
+print([variant(w) for w in (150, 159, 161, 300, 700)])
+```
+
+```text
+[160, 160, 320, 320, 640]
+```
+
 ## Common Interview Questions
 
 - How would you design an image service that serves billions of images per day across multiple device types and screen sizes?
@@ -109,6 +124,16 @@ def handle(original: bytes, width: int, accept: str):
 - **Netflix** -- Uses a sophisticated image pipeline that generates personalized artwork for titles. Different users may see different promotional images for the same show, each resized and formatted per device. Their system pre-generates key variants and uses CDN caching for efficient delivery.
 - **Shopify** -- Provides built-in image CDN capabilities for merchants, automatically serving product images at the optimal size and format for each shopper's device. URL parameters control dimensions, and the CDN handles format negotiation and caching at the edge.
 - **Twitter/X** -- Processes billions of image views daily through its image service, converting uploaded images to multiple sizes (thumbnail, small, medium, large) and serving them via CDN with aggressive caching and WebP/AVIF support for modern browsers.
+
+## Review questions
+
+**1. What is the quality cost of the cap?**
+
+A 700-pixel request receives only 640 pixels. A larger display may look soft.
+
+**2. What belongs in the derivative key?**
+
+Include source generation, width, crop, format and transformation version so distinct outputs cannot collide.
 
 ## Useful Links
 

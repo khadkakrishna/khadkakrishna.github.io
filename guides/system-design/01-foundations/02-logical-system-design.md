@@ -105,6 +105,21 @@ class OrderService:
 # Physical design later binds these roles: Postgres/DynamoDB, Kafka/SQS, Stripe/Adyen...
 ```
 
+## Find a dependency on the critical path
+
+Checkout requires both inventory and pricing before charging. If both reads are independent, their slower branch determines when payment can start. Drawing both downstream of payment would change the business guarantee.
+
+```python
+stock, price, charge = 40, 60, 80
+print(stock + price + charge)
+print(max(stock, price) + charge)
+```
+
+```text
+180
+140
+```
+
 ## Common Interview Questions
 
 - How would you decompose a ride-sharing application into logical components?
@@ -118,6 +133,16 @@ class OrderService:
 - **Netflix's microservices architecture:** Netflix's logical design decomposes the streaming platform into hundreds of services (API gateway, recommendation engine, encoding pipeline, CDN routing), each with clear interfaces, before mapping them to specific AWS services.
 - **Uber's domain-oriented microservice architecture (DOMA):** Uber evolved from a monolith to microservices by first creating a logical decomposition organized around business domains, with explicit gateway layers mediating cross-domain communication.
 - **The C4 model in practice:** Many organizations, including the UK Government Digital Service, use the C4 model to create layered architecture diagrams that communicate system structure to both engineers and non-technical stakeholders.
+
+## Review questions
+
+**1. When is parallel execution invalid?**
+
+If pricing depends on the warehouse selected by inventory, it must wait for that decision.
+
+**2. What belongs off this path?**
+
+A receipt can follow a durable payment event if checkout promises only confirmation.
 
 ## Useful Links
 

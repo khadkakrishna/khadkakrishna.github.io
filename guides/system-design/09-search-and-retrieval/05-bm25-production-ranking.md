@@ -91,6 +91,23 @@ An Elasticsearch (Lucene) index that tunes BM25 `k1` and `b` per field, followed
 }
 ```
 
+## Isolate term saturation in BM25
+
+Hold document length at the collection average and IDF fixed at one. The length normalization cancels, leaving a saturating term-frequency factor. Compare the gain from the first repetition with the gain from ten more.
+
+```python
+k = 1.2
+for tf in (1, 2, 10, 20):
+    print(tf, round(tf * (k + 1) / (tf + k), 3))
+```
+
+```text
+1 1.0
+2 1.375
+10 1.964
+20 2.075
+```
+
 ## Common Interview Questions
 
 - How does BM25 improve on TF-IDF?
@@ -104,6 +121,16 @@ An Elasticsearch (Lucene) index that tunes BM25 `k1` and `b` per field, followed
 - **Elasticsearch**: Uses BM25 as its default similarity model. When you run a `match` query in Elasticsearch, the relevance score is computed using BM25 with configurable k1 and b parameters per index. The `explain` API reveals the full BM25 scoring breakdown for debugging relevance issues.
 - **Apache Solr**: Also uses BM25 as its default similarity, configurable per field in the schema. Solr's `debugQuery=true` parameter exposes the BM25 score calculation, making it a valuable tool for understanding and tuning ranking.
 - **Lucene (foundation)**: Implements BM25 in the `BM25Similarity` class, which is the default `Similarity` for all Lucene-based systems. The implementation handles edge cases like zero-length documents and single-term queries robustly.
+
+## Review questions
+
+**1. Where does this factor level off?**
+
+As frequency grows the ratio approaches 2.2. Repeated terms bring diminishing gains.
+
+**2. What else changes for a longer document?**
+
+With positive length normalization its denominator increases at a fixed term count, reducing the contribution.
 
 ## Useful Links
 

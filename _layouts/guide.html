@@ -9,10 +9,18 @@ layout: default
 </p>
 
 <header class="page-header">
-  <h1>{{ page.title }}</h1>
-  <p class="date">{{ page.minutes }} min read</p>
+  <h1>{{ page.title | escape }}</h1>
+  <p class="date">{% if page.label %}{{ page.label | escape }}{% else %}{{ page.minutes }} min read{% endif %}</p>
 </header>
 
+{% if page.url == '/guides/python/all-mcqs-python/' %}
+<script>
+  // Preserve bookmarks from the former combined practice page.
+  if (/^#sql(?:-q?\d+)?$/.test(location.hash)) {
+    location.replace("{{ '/guides/sql/mcqs/' | relative_url }}" + location.hash);
+  }
+</script>
+{% endif %}
 <!--guide-toc-inline-->
 
 <article class="prose guide-body">

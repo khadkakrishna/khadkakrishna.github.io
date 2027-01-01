@@ -43,9 +43,9 @@
 
 ---
 
-# Core concepts
+## Core concepts
 
-## 1. Spark MLlib Overview
+### 1. Spark MLlib Overview
 
 MLlib is Spark's machine learning library. Two APIs exist:
 
@@ -56,7 +56,7 @@ MLlib is Spark's machine learning library. Two APIs exist:
 
 Use `pyspark.ml` only for new work. Spark 3.4+ added **Spark Connect** support for `pyspark.ml` (a subset of algorithms, and Spark 4.0 expanded it), and `pyspark.ml.connect` provides a Connect-native module with a few estimators and distributed evaluation. Standard clusters with shared access mode on Databricks restrict some `pyspark.ml` functionality (it uses JVM-side objects); check the compute-mode compatibility table (verify) before choosing dedicated vs. standard access mode for ML.
 
-### Abstractions
+#### Abstractions
 
 ```
  DataFrame ──► Transformer.transform(df) ──► DataFrame (+ columns)
@@ -71,7 +71,7 @@ Use `pyspark.ml` only for new work. Spark 3.4+ added **Spark Connect** support f
 - **Features column** convention: a single `Vector` column (`featuresCol`, default `"features"`), label in `labelCol` (default `"label"`), outputs `prediction`, `rawPrediction`, `probability`.
 - Vectors: `DenseVector` and `SparseVector` (`pyspark.ml.linalg`). Sparse is critical for one-hot and text features.
 
-### Algorithm families (selected)
+#### Algorithm families (selected)
 
 | Task | Estimators |
 |---|---|
@@ -84,7 +84,7 @@ Use `pyspark.ml` only for new work. Spark 3.4+ added **Spark Connect** support f
 
 Not in MLlib: XGBoost (separate `xgboost.spark`), LightGBM (SynapseML `LightGBMClassifier`), deep learning (use TorchDistributor etc.).
 
-### How MLlib distributes training (internals)
+#### How MLlib distributes training (internals)
 
 | Algorithm | Distribution strategy | Scaling limit |
 |---|---|---|
@@ -96,7 +96,7 @@ Not in MLlib: XGBoost (separate `xgboost.spark`), LightGBM (SynapseML `LightGBMC
 
 Key implication: training cost is dominated by **iterations x full passes** over (usually cached) data. Always `cache()` the training DataFrame for iterative algorithms (logistic regression, GBT, KMeans, ALS), else every iteration recomputes the lineage. MLlib's `LogisticRegression.fit` logs a warning "The input data was not directly cached" when the input is not persisted.
 
-### Minimal example
+#### Minimal example
 
 ```python
 from pyspark.ml.feature import VectorAssembler
@@ -129,9 +129,9 @@ Gotchas:
 
 ---
 
-## 2. Feature Engineering with Spark
+### 2. Feature Engineering with Spark
 
-### Transformer catalogue
+#### Transformer catalogue
 
 | Need | Stage | Notes |
 |---|---|---|
@@ -150,7 +150,7 @@ Gotchas:
 | Vector slicing | `VectorSlicer`, `ElementwiseProduct`, `Normalizer` | |
 | Hashing categorical | `FeatureHasher` | High-cardinality without a dictionary |
 
-### Correct ordering and leakage
+#### Correct ordering and leakage
 
 Estimators that **learn from data** (`StringIndexer`, `StandardScaler`, `Imputer`, `QuantileDiscretizer`, `CountVectorizer`, `IDF`) must be fit **only on the training split**. Putting them inside a `Pipeline` and fitting the pipeline on `train` guarantees this: the fitted `PipelineModel` applies train-learned parameters to test/new data. Fitting a scaler on the full dataset before splitting leaks test statistics.
 
@@ -179,7 +179,7 @@ prep_model = prep.fit(train)                    # learns indexes, medians, std f
 train_f, test_f = prep_model.transform(train), prep_model.transform(test)
 ```
 
-### Internals and pitfalls
+#### Internals and pitfalls
 
 - **StringIndexer** computes a global frequency count (a `groupBy` + collect to the driver). Very high cardinality (millions) makes the label dictionary huge on the driver and inside every model copy; use `FeatureHasher`, hashing, or target encoding for such columns. `StringIndexer` ordering ties are broken alphabetically since Spark 3.0 (deterministic).
 - **handleInvalid="keep"** for `StringIndexer` maps unseen categories to index `numLabels` (one extra bucket); the one-hot encoder must also use `handleInvalid="keep"` or it throws for that index.
@@ -211,15 +211,15 @@ LogTransformer(inputCol="amount", outputCol="log_amount").transform(df)
 
 Persistence of Python-only custom stages requires importability of the class at load time (put it in a package on the cluster, not just a notebook cell), a common cause of load failures in serving.
 
-### Features outside MLlib stages
+#### Features outside MLlib stages
 
 Many production features are best computed with plain Spark SQL/DataFrame logic into a **feature table** (windows, aggregates over time, joins), and MLlib stages are used only for model-specific encodings. Time-based aggregates must respect point-in-time correctness (section 8).
 
 ---
 
-## 3. ML Pipelines
+### 3. ML Pipelines
 
-### Pipeline and PipelineModel
+#### Pipeline and PipelineModel
 
 `Pipeline(stages=[...])` is an Estimator: `fit(df)` runs through stages in order; for Estimator stages it fits and uses the resulting model to transform the data for the next stage; Transformer stages just transform. It returns a `PipelineModel` containing only Transformers (fitted models). The last stage may be an estimator (predictor) or a transformer.
 
@@ -239,7 +239,7 @@ Pipeline internals to know:
 - Only stages up to the last Estimator are fit; subsequent Transformers are copied.
 - Params addressed by stage: `ParamGridBuilder().addGrid(gbt.maxDepth, [3, 5, 7])` references the param of a specific stage instance inside the pipeline.
 
-### Cross validation and train-validation split
+#### Cross validation and train-validation split
 
 ```python
 from pyspark.ml.tuning import ParamGridBuilder, CrossValidator, TrainValidationSplit
@@ -281,25 +281,25 @@ Details:
 - **Sample the grid**: a full grid explodes combinatorially; use a coarse-to-fine search or random search by sampling `ParamMap`s manually. For serious tuning use Hyperopt/Optuna (`SparkTrials` in Hyperopt was the Databricks approach; it is deprecated in newer DBR ML in favour of Optuna + joblib-spark or Ray; verify) with sklearn/XGBoost models.
 - Set `seed` everywhere (`randomSplit`, estimators, CV) for reproducibility. Even so, floating-point summation order and partitioning can make results differ across cluster sizes.
 
-### Evaluators
+#### Evaluators
 
 `BinaryClassificationEvaluator` (`areaUnderROC`, `areaUnderPR`), `MulticlassClassificationEvaluator` (`f1`, `accuracy`, `weightedPrecision`, `weightedRecall`, `logLoss`, ...), `RegressionEvaluator` (`rmse`, `mae`, `r2`, `var`), `ClusteringEvaluator` (silhouette), `RankingEvaluator`. Note `BinaryClassificationEvaluator` reads `rawPredictionCol` (default `rawPrediction`), not hard labels.
 
-### Practice on Databricks
+#### Practice on Databricks
 
 Log every CV run with MLflow (autologging for `pyspark.ml` logs each CV candidate as a child run when `mlflow.pyspark.ml.autolog()` is enabled; it logs tuned parameter maps and metrics; see section 6).
 
 ---
 
-## 4. Distributed Training
+### 4. Distributed Training
 
 Spark was designed for data-parallel dataflow; deep learning needs tightly coupled, communicating workers (all-reduce). Three issues: **gang scheduling** (all workers must start together), **inter-worker communication** (NCCL/MPI/gRPC), and **data loading** (feeding GPUs from Delta/Parquet).
 
-### Barrier execution mode
+#### Barrier execution mode
 
 `rdd.barrier().mapPartitions(fn)` marks a stage as a **barrier stage**: all tasks launch simultaneously (or none do) and `BarrierTaskContext` provides `barrier()` (global sync), `allGather(message)`, and `getTaskInfos()` (addresses of peers). If any task fails the whole stage restarts. The cluster must have enough free slots for all tasks at once, else the job waits (and a `spark.scheduler.barrier.maxConcurrentTasksCheck.*` check can fail the job with "not enough slots"). Dynamic allocation is not compatible with barrier stages in all cases; adaptive execution does not change barrier stage task counts. All distributed DL launchers on Spark build on this (covered further in Module 15).
 
-### TorchDistributor (PyTorch)
+#### TorchDistributor (PyTorch)
 
 `pyspark.ml.torch.distributor.TorchDistributor` (Spark 3.4+) runs a PyTorch training function with `torch.distributed` (NCCL backend for GPUs, Gloo for CPUs), launching via `torchrun`-like semantics.
 
@@ -330,7 +330,7 @@ TorchDistributor(num_processes=16, local_mode=False, use_gpu=True).run(train, 1e
 
 Key points: `num_processes` is the number of training processes (with `use_gpu=True` one per GPU); in distributed mode it needs that many *task slots with GPUs*, which depends on `spark.task.resource.gpu.amount` (set to 1 so one task holds one GPU) and Spark GPU-aware scheduling (`spark.executor.resource.gpu.amount`). Your function should import libs inside it (it is pickled and shipped); data loading must shard per rank (e.g., Mosaic Streaming `StreamingDataset`, Petastorm, or `datasets` with `shard`). The driver gets the function's return value from rank 0 only.
 
-### Horovod (HorovodRunner)
+#### Horovod (HorovodRunner)
 
 `sparkdl.HorovodRunner` (Databricks Runtime ML) wraps Horovod's ring all-reduce on barrier stages: `HorovodRunner(np=N).run(train_fn)`; `np < 0` runs on the driver with `abs(np)` processes (local). Works for PyTorch, TensorFlow/Keras, MXNet. Horovod is in maintenance; for new PyTorch work use `TorchDistributor`/native DDP/FSDP or DeepSpeed; Horovod remains for legacy TF code. Data loading was classically Petastorm via `spark-converter`:
 
@@ -341,11 +341,11 @@ converter = make_spark_converter(train_df)          # materialises df to Parquet
 with converter.make_torch_dataloader(batch_size=256, cur_shard=hvd.rank(), shard_count=hvd.size()) as loader: ...
 ```
 
-### spark-tensorflow-distributor
+#### spark-tensorflow-distributor
 
 `spark_tensorflow_distributor.MirroredStrategyRunner(num_slots=N, local_mode=False, use_gpu=True).run(train_fn)` runs TF `MultiWorkerMirroredStrategy` across barrier-mode tasks (OSS project, `spark-tensorflow-distributor` on PyPI; relatively low activity; verify maintenance status). On Databricks, TF multi-node jobs also use HorovodRunner or the `TorchDistributor` analogue is absent, so most new work has moved to PyTorch.
 
-### Other distributed options
+#### Other distributed options
 
 | Option | Use | Notes |
 |---|---|---|
@@ -356,14 +356,14 @@ with converter.make_torch_dataloader(batch_size=256, cur_shard=hvd.rank(), shard
 | DeepSpeed / FSDP via TorchDistributor | LLM-scale training | Mosaic AI Training for managed LLM fine-tuning (Module 18) |
 | Single-node multi-GPU | Often sufficient | Avoid cluster complexity if the model fits on one 8-GPU node |
 
-### Choosing
+#### Choosing
 
 1. Can it fit on one machine (even with sampling)? Train single-node (bigger instance), and parallelise **hyperparameter search** or **per-group models** with Spark instead (cheap, embarrassingly parallel).
 2. Tabular GBDT at scale: `SparkXGB*`, LightGBM on Spark or MLlib GBT.
 3. Deep learning data-parallel: `TorchDistributor` (+DDP/FSDP/DeepSpeed), data via Mosaic Streaming/Petastorm.
 4. Always pre-materialise training data to Delta/Parquet and shard by rank; do not `collect` to the driver.
 
-### Failure modes
+#### Failure modes
 
 - Not enough GPU task slots: job hangs pending resources.
 - Different library versions on workers: install via cluster libraries/init scripts, not `%pip` on driver only (`%pip` in notebooks installs on all nodes of the cluster for Databricks notebooks, but not into already running barrier tasks' process unless restarted; verify).
@@ -373,7 +373,7 @@ with converter.make_torch_dataloader(batch_size=256, cur_shard=hvd.rank(), shard
 
 ---
 
-## 5. MLflow Overview
+### 5. MLflow Overview
 
 MLflow is an open-source platform (Databricks is its primary steward; MLflow is also an Apache-licensed Linux Foundation project) for the ML lifecycle. Managed MLflow on Databricks adds a hosted tracking server, Unity Catalog model registry, auto-logging integration with notebooks (experiments auto-created per notebook), and access control.
 
@@ -398,7 +398,7 @@ MLflow is an open-source platform (Databricks is its primary steward; MLflow is 
                   batch (spark_udf) / Model Serving endpoint / UC function
 ```
 
-### The MLmodel format
+#### The MLmodel format
 
 A logged model directory contains:
 
@@ -412,7 +412,7 @@ model/
 
 `MLmodel` lists multiple flavors (e.g. `sklearn` and `python_function`); `pyfunc` is the universal interface: `predict(model_input) -> predictions`, enabling serving and `spark_udf` regardless of the underlying library. A **signature** (input/output schema, optionally params) enables validation at inference; infer it with `mlflow.models.infer_signature(X, y_pred)`. Strongly typed signatures are required for Unity Catalog registration (registering a model to UC without a signature fails).
 
-### Databricks specifics
+#### Databricks specifics
 
 - Workspace tracking URI is `databricks`; registry URI for UC is `databricks-uc` (`mlflow.set_registry_uri("databricks-uc")`). In recent MLflow 3.x versions UC is the default registry on Databricks (verify per runtime).
 - Experiments live in the workspace path (`/Users/<user>/<name>`) or are notebook-scoped; since MLflow 2.x/3.x experiments can also be linked to Git folders and notebooks.
@@ -421,9 +421,9 @@ model/
 
 ---
 
-## 6. MLflow Tracking
+### 6. MLflow Tracking
 
-### Concepts
+#### Concepts
 
 - **Experiment**: a named collection of runs. **Run**: one execution (code version, start/end, params (immutable per key), metrics (time series with step), tags, artifacts).
 - Params are strings (written once per run; re-logging a different value raises an error), metrics are floats (can be logged repeatedly with `step`/`timestamp`), tags are mutable.
@@ -455,7 +455,7 @@ with mlflow.start_run(run_name="rf_baseline") as run:
     print(run.info.run_id)
 ```
 
-### Autologging
+#### Autologging
 
 `mlflow.autolog()` enables library-specific autologging for installed supported libraries (sklearn, xgboost, lightgbm, pytorch lightning, keras/tensorflow, statsmodels, spark, transformers, ...). On Databricks Runtime ML, autologging is **on by default for notebooks** (`mlflow.autolog` behaviour configured by the runtime; verify exact defaults). What it logs: params (estimator constructor params, all defaults included), training metrics, post-training metrics for `score`/`predict` calls on sklearn, model artifact + signature (`log_models=True`; `log_input_examples=False`, `log_model_signatures=True` defaults), feature importance plots for tree models, and **child runs for `GridSearchCV`/`RandomizedSearchCV`/`CrossValidator`** (the best model parent run + children).
 
@@ -467,7 +467,7 @@ mlflow.xgboost.autolog(log_datasets=True)
 
 Autologging caveats: a stray `fit` creates runs you did not intend (noise, cost in the tracking store); it can be disabled with `mlflow.autolog(disable=True)`; models are logged with data-independent defaults; hyperparameter tuning with many trials can create thousands of child runs (`max_tuning_runs`). Autolog logs *post-training metrics* for evaluation calls inside the run context (e.g., `score` on a dataset gets name `<prefix>_score`).
 
-### Nested runs and parallel runs from Spark
+#### Nested runs and parallel runs from Spark
 
 ```python
 with mlflow.start_run(run_name="hpo_parent") as parent:
@@ -479,7 +479,7 @@ with mlflow.start_run(run_name="hpo_parent") as parent:
 
 When tuning in parallel with Spark tasks (e.g. `pandas_udf`/`mapInPandas` or Hyperopt `SparkTrials`), worker processes don't share the driver's active run context: pass `parent_run_id` and `experiment_id` explicitly and create runs on workers with `mlflow.start_run(run_id=..., nested=True)` or `MlflowClient().create_run(experiment_id, tags={"mlflow.parentRunId": parent_id})`. On Databricks workers need the tracking URI and credentials: use `mlflow.set_tracking_uri("databricks")` and ensure the host/token env is propagated (in notebooks, `dbutils`-derived context env vars are set on the driver only; for workers pass `DATABRICKS_HOST` / `DATABRICKS_TOKEN` via the function closure (from secrets) or use `mlflow.utils.databricks_utils` context helpers; verify).
 
-### Search and comparison
+#### Search and comparison
 
 ```python
 runs = mlflow.search_runs(experiment_names=["/Shared/churn/experiments"],
@@ -490,11 +490,11 @@ best_run_id = runs.loc[0, "run_id"]
 
 Note that `params.*` comparisons are string comparisons. Use the client for lower-level access: `MlflowClient().get_metric_history(run_id, "loss")`.
 
-### Datasets and lineage
+#### Datasets and lineage
 
 `mlflow.log_input(mlflow.data.from_spark(df, table_name="main.ml.churn_features", version="412"), context="training")` records the dataset (source, schema, digest) and, on Databricks with Unity Catalog, lineage between the table and the run/model (verify). Autolog can capture datasets when `log_datasets=True`.
 
-### Operational details
+#### Operational details
 
 - **Throughput**: logging metrics per step at high frequency to the hosted server adds latency: batch with `log_metrics(step=...)` or `mlflow.log_batch`; the client auto-batches async in newer versions (`synchronous=False` in `log_metric(s)`, MLflow >= 2.8 (verify)).
 - **Reproducibility**: log code version (Databricks logs notebook/Git commit automatically in tags `mlflow.source.git.commit`), environment (`pip_requirements` in log_model), seeds, data version (Delta table version / `DESCRIBE HISTORY` version, or `mlflow.data` digest).
@@ -524,7 +524,7 @@ mlflow.pyfunc.log_model(
 
 ---
 
-## 7. MLflow Model Registry
+### 7. MLflow Model Registry
 
 Two registries exist on Databricks:
 
@@ -593,7 +593,7 @@ assert result.metrics["roc_auc"] >= champ.metrics["roc_auc"] - 0.002
 
 ---
 
-## 8. Feature Store
+### 8. Feature Store
 
 Databricks Feature Engineering in Unity Catalog treats **any Delta table with a primary key** (declared via `PRIMARY KEY` constraint; time-series tables add a `TIMESERIES` key) as a **feature table**. Benefits: reuse and discovery (UC search/lineage), consistent feature computation between training and inference, **point-in-time-correct joins**, automatic feature lookup at serving time, and online stores for low-latency retrieval.
 
@@ -608,7 +608,7 @@ Databricks Feature Engineering in Unity Catalog treats **any Delta table with a 
                           Model Serving / batch score_batch: looks up features by key automatically
 ```
 
-### Create a feature table
+#### Create a feature table
 
 ```python
 from databricks.feature_engineering import FeatureEngineeringClient, FeatureLookup
@@ -632,7 +632,7 @@ fe.write_table(name="main.ml.customer_daily_features", df=new_features_df, mode=
 
 Equivalent SQL: `CREATE TABLE ... (customer_id BIGINT NOT NULL, feature_ts TIMESTAMP NOT NULL, ..., CONSTRAINT pk PRIMARY KEY (customer_id, feature_ts TIMESERIES))`. Arguments (`timeseries_columns`) and the `TIMESERIES` keyword reflect current documentation (older versions used `timestamp_keys`: verify).
 
-### Point-in-time lookups
+#### Point-in-time lookups
 
 For each label row `(customer_id, event_ts)`, the lookup returns the **latest feature value with `feature_ts <= event_ts`** (optionally within `lookback_window`). This prevents label leakage from future features.
 
@@ -665,15 +665,15 @@ with mlflow.start_run():
 
 Under the hood the PIT join is an **as-of join**: for each label row find the max `feature_ts <= event_ts` per key. In Spark this is implemented as a range/windowed join (with optimisations such as bucketing by key), which is expensive for very large label sets: keep feature tables clustered by key, and set a `lookback_window` to bound the search.
 
-### Training/serving skew
+#### Training/serving skew
 
 The main failure mode in ML systems: features computed differently offline vs. online. Mitigations: define transformations once (feature table logic or **on-demand feature functions** as UC Python UDFs via `FeatureFunction(udf_name=..., output_name=..., input_bindings={...})`, computed at request time from request inputs and looked-up features), register them in UC, and use the packaged feature spec in the model.
 
-### Online serving
+#### Online serving
 
 To serve features at low latency, publish the offline table to an **online store**: originally *online tables* (managed, synced from Delta with snapshot/triggered/continuous modes, require Change Data Feed on the source) and, in newer releases, Lakebase-based online feature stores (verify current product naming). Model Serving endpoints with feature-spec models do the lookup automatically against the online table (using the endpoint's service principal credentials). Feature freshness is determined by sync mode and your pipeline schedule; **streaming features** can be computed by a Structured Streaming job writing to the feature table with `fe.write_table(..., mode="merge")` (via `foreachBatch`).
 
-### Practices
+#### Practices
 
 - Primary keys must be `NOT NULL` and unique per key (+ timestamp); duplicates cause nondeterministic joins.
 - Version features by adding new columns/tables instead of mutating semantics; breaking a feature's meaning silently corrupts production models that depend on it.
@@ -683,7 +683,7 @@ To serve features at low latency, publish the offline table to an **online store
 
 ---
 
-## 9. AutoML
+### 9. AutoML
 
 Databricks AutoML (Python API `databricks.automl`, or UI "Experiments > Create AutoML experiment") automates baseline modelling for **classification, regression, forecasting** (and, via separate offerings, LLM-oriented tasks).
 
@@ -717,11 +717,11 @@ Run AutoML on **ML Runtime** clusters (not on Standard access mode (verify)); se
 
 ---
 
-## 10. Model Serving
+### 10. Model Serving
 
 **Mosaic AI Model Serving** (Databricks Model Serving) deploys MLflow models, foundation models, external models and agents behind a REST endpoint with managed autoscaling, serverless compute, monitoring, and UC governance.
 
-### Endpoint types
+#### Endpoint types
 
 | Type | What |
 |---|---|
@@ -731,7 +731,7 @@ Run AutoML on **ML Runtime** clusters (not on Standard access mode (verify)); se
 | Feature serving | Serve feature lookups/functions without a model |
 | Agents | Mosaic AI Agent Framework deployments (Module 18) |
 
-### Create and call an endpoint
+#### Create and call an endpoint
 
 ```python
 from databricks.sdk import WorkspaceClient
@@ -762,7 +762,7 @@ print(r.json())            # {"predictions": [...]}
 
 Accepted JSON payloads follow MLflow's scoring protocol: `dataframe_split`, `dataframe_records`, `instances`, `inputs` (tensor). SQL: `SELECT ai_query('churn-champion', request => named_struct(...))` or `ai_query` over a table for batch (Module 18); UI/SDK `w.serving_endpoints.query(name=..., dataframe_records=[...])`.
 
-### Behaviour and tuning
+#### Behaviour and tuning
 
 - **Workload size** = provisioned concurrency range (Small = 0-4 concurrent requests, Medium 8-16, Large 16-64 as I recall; verify); autoscaling adjusts concurrency within the size range based on traffic. **Scale to zero** removes compute after ~30 min of idleness: first request pays a cold start (tens of seconds to minutes depending on environment build and model size). Disable it for latency-critical paths.
 - **Cold-start composition**: container build (the first deployment builds an environment from the model's `requirements`, can take minutes), model load, optional warm-up. Keep dependencies minimal; pin versions; large models inflate load time.
@@ -785,7 +785,7 @@ scored.write.mode("overwrite").saveAsTable("main.ml.churn_scores")
 
 `env_manager="virtualenv"` (or `"uv"`, newer) builds the model's declared environment on each executor for dependency fidelity; `"local"` assumes the cluster already has compatible libraries (faster, riskier). `spark_udf` loads the model once per Python worker (per task process) and predicts in Arrow batches; setting `spark.sql.execution.arrow.maxRecordsPerBatch` (default 10000) bounds batch size.
 
-### Monitoring and operations
+#### Monitoring and operations
 
 - Endpoint metrics: latency percentiles, QPS, error rates, provisioned concurrency, CPU/memory (UI / `system.serving.*` tables / Prometheus-compatible metrics export (verify)).
 - Logs: build logs (environment), serve logs (stdout/stderr).
@@ -794,7 +794,7 @@ scored.write.mode("overwrite").saveAsTable("main.ml.churn_scores")
 
 ---
 
-## 11. Pandas API on Spark
+### 11. Pandas API on Spark
 
 Formerly **Koalas** (merged into PySpark 3.2 as `pyspark.pandas`): a pandas-like API (`DataFrame`, `Series`, `Index`) executing on Spark.
 
@@ -810,7 +810,7 @@ sdf = daily.reset_index().to_spark()                         # to Spark DataFram
 pdf = daily.head(1000).to_pandas()                           # bring to local pandas (collect)
 ```
 
-### Interoperability
+#### Interoperability
 
 | From | To | Call |
 |---|---|---|
@@ -819,7 +819,7 @@ pdf = daily.head(1000).to_pandas()                           # bring to local pa
 | pandas-on-Spark | pandas | `psdf.to_pandas()` (collects: memory!) |
 | pandas | pandas-on-Spark | `ps.from_pandas(pdf)` |
 
-### Internals that matter
+#### Internals that matter
 
 - **Lazy**: operations build a Spark plan; execution happens on actions (`.head()`, `.to_pandas()`, `repr`, `.to_*`).
 - **Index**: pandas semantics require an index. Spark has none. The **default index** (`compute.default_index_type`) is created when you don't specify an index column:
@@ -843,7 +843,7 @@ psdf["bucket"] = to_bucket(psdf["amount"])
 psdf["capped"] = psdf["amount"].where(psdf["amount"] <= 100, other=100)
 ```
 
-### Migration guidance
+#### Migration guidance
 
 1. Start with pandas code; replace `import pandas as pd` with `import pyspark.pandas as ps` and run on a sample; expect gaps.
 2. Replace row-wise operations by vectorised expressions; add return-type hints.
@@ -856,11 +856,11 @@ When *not* to use: tiny data (pandas is faster), heavy custom Python per-row log
 
 ---
 
-## 12. scikit-learn and XGBoost via Pandas UDFs
+### 12. scikit-learn and XGBoost via Pandas UDFs
 
 Single-node ML libraries (sklearn, XGBoost, statsmodels, Prophet) can still exploit Spark when the parallelism is across **groups / partitions / hyperparameters / rows to score**, using Arrow-based pandas functions.
 
-### Choosing the right API
+#### Choosing the right API
 
 | API | Signature | Use |
 |---|---|---|
@@ -872,7 +872,7 @@ Single-node ML libraries (sklearn, XGBoost, statsmodels, Prophet) can still expl
 | `applyInPandasWithState` | Streaming stateful pandas | Per-key state in streaming |
 | `mapInArrow`/`applyInArrow` (3.3+/4.0) | Arrow tables | Zero-copy-ish, avoids pandas conversion (verify version) |
 
-### Distributed scoring with a broadcast model
+#### Distributed scoring with a broadcast model
 
 ```python
 import pandas as pd, joblib, mlflow
@@ -896,7 +896,7 @@ scored = df.withColumn("churn_prob", predict_udf(F.struct(*feature_cols)))
 
 Why the iterator variant: with the scalar variant the setup code runs for every batch; the iterator pattern amortises model load. `spark.sql.execution.arrow.maxRecordsPerBatch` (default 10000) sets batch size; bigger batches are faster for vectorised models but increase memory. Python worker reuse is on (`spark.python.worker.reuse=true`). For big models (>100s MB) `broadcast` is OK but each Python worker process unpickles its own copy: memory = workers per executor x model size; `spark.executor.cores` (tasks per executor) controls this. Alternatively use `mlflow.pyfunc.spark_udf` which handles loading, environment, and Arrow.
 
-### Per-group models with `applyInPandas`
+#### Per-group models with `applyInPandas`
 
 ```python
 from pyspark.sql.types import StructType, StructField, StringType, DoubleType, IntegerType
@@ -937,7 +937,7 @@ Considerations:
 - **Schema contract**: the returned pandas DataFrame must match the declared schema (column names, castable types), otherwise errors like `ValueError: Length of values does not match` or type mismatches (Arrow conversion).
 - **Determinism**: set seeds; group order is non-deterministic.
 
-### Distributed XGBoost
+#### Distributed XGBoost
 
 ```python
 from xgboost.spark import SparkXGBClassifier
@@ -954,7 +954,7 @@ pred = model.transform(test)
 
 Notes: it is MLlib-compatible (can sit in a `Pipeline`, `CrossValidator`), uses barrier execution and Rabit/collective communication; `num_workers` should be <= available task slots; the data is repartitioned to `num_workers`; each worker loads its partition into memory (DMatrix) so memory per worker matters; early stopping needs `validation_indicator_col`. For datasets that fit on one node, single-node XGBoost on a big machine (+ GPU) is often faster and simpler than a distributed fit; and tune hyperparameters in parallel with Optuna/Hyperopt across Spark tasks, each training a single-node model on broadcast data.
 
-### Parallel hyperparameter search (single-node models)
+#### Parallel hyperparameter search (single-node models)
 
 ```python
 # joblib-spark backend: scikit-learn's search parallelised as Spark tasks (one fit per task)
@@ -978,7 +978,7 @@ The recommended tuning tooling on Databricks is evolving (Hyperopt `SparkTrials`
 
 ---
 
-# Deep-dive Q&A
+## Deep-dive Q&A
 
 **Q1. (Intermediate) Why must `StringIndexer` and `StandardScaler` be fit on the training split only, and how does a `Pipeline` enforce that?**
 They learn statistics (category frequencies, mean/std). Fitting on the full dataset lets test-set information influence preprocessing (leakage), inflating offline metrics. `Pipeline.fit(train)` fits each estimator stage on `train` (transformed by prior stages) and returns a `PipelineModel` of fitted transformers; calling `pm.transform(test)` only applies learned parameters. Inside `CrossValidator` with the full pipeline as estimator, preprocessing is refit per fold, which is correct but costs more.
@@ -1042,9 +1042,9 @@ A signature declares the input/output schema (column names, types, optionally te
 
 ---
 
-# Worked examples
+## Worked examples
 
-## Example A — Leak-free MLlib pipeline with tuning and MLflow
+### Example A — Leak-free MLlib pipeline with tuning and MLflow
 
 ```python
 import mlflow, mlflow.spark
@@ -1097,7 +1097,7 @@ Under the hood:
 3. `mlflow.spark.log_model` writes the PipelineModel in Spark ML format plus an MLmodel with `spark` and `python_function` flavors; a signature is inferred from `input_example` only if provided with the output; for UC registration supply an explicit signature if inference fails (verify behaviour for Spark flavor).
 4. Scoring later: `mlflow.spark.load_model(...)` returns the PipelineModel and `transform` runs on Spark; `spark_udf` also works.
 
-## Example B — Point-in-time training set, UC model, batch scoring and alias promotion
+### Example B — Point-in-time training set, UC model, batch scoring and alias promotion
 
 ```python
 import mlflow, pandas as pd
@@ -1144,7 +1144,7 @@ scored.write.mode("overwrite").saveAsTable("main.ml.fraud_scores")
 
 Under the hood: `create_training_set` builds a Spark plan joining labels to each feature table; for the time-series table it adds an as-of join bounded by the lookback; `load_df()` triggers the join; `log_model` packages the sklearn model with a `feature_spec.yaml` (table names, feature names, keys); `score_batch` re-reads the spec and performs the same joins at scoring time, so features cannot drift from training logic. The split is chronological because the frame was sorted by `txn_ts` before dropping it (fraud data is temporal, so random splits overstate performance).
 
-## Example C — Train one model per SKU with `applyInPandas`, track with MLflow, score with an iterator UDF
+### Example C — Train one model per SKU with `applyInPandas`, track with MLflow, score with an iterator UDF
 
 ```python
 import pandas as pd, numpy as np, mlflow, pickle
@@ -1199,7 +1199,7 @@ Under the hood: `groupBy("sku")` shuffles by key (hash partitioning, default `sp
 
 ---
 
-# Cheat sheet
+## Cheat sheet
 
 | Area | Item | Detail |
 |---|---|---|
@@ -1234,7 +1234,7 @@ Under the hood: `groupBy("sku")` shuffles by key (hash partitioning, default `sp
 
 ---
 
-# Quiz
+## Quiz
 
 **1.** Which is the correct way to avoid preprocessing leakage in MLlib?
 A. Fit `StandardScaler` on all data, then split. B. Put preprocessing stages in a `Pipeline` and fit it on the training set only. C. Fit on test data. D. Use `handleInvalid="skip"`.
@@ -1266,7 +1266,7 @@ A. It never creates runs on its own. B. It logs params, metrics and models for s
 **10.** A UC model registration fails with a missing-signature error. The fix is:
 A. Register in the workspace registry. B. Log the model with a signature (`infer_signature`) and retry. C. Use a stage. D. Disable Unity Catalog.
 
-<details>
+<details markdown="1">
 <summary>Answers</summary>
 
 1. **B** - Pipeline fit on train learns parameters from training data only.
@@ -1284,13 +1284,13 @@ A. Register in the workspace registry. B. Log the model with a signature (`infer
 
 ---
 
-# Scenario-based problems
+## Scenario-based problems
 
-## Scenario 1 — Offline AUC 0.93, production AUC 0.71 (Diagnosis)
+### Scenario 1 — Offline AUC 0.93, production AUC 0.71 (Diagnosis)
 
 **Symptoms:** A churn model built from a `customer_features` table (refreshed nightly, overwritten in place) scores AUC 0.93 on a random 80/20 split but 0.71 on live data one month later. The training set was created by joining labels (churn event in the next 30 days) to the *current* `customer_features` table. Data volume: 12M customers, monthly snapshots of labels.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 Diagnosis: label leakage through the join: features reflect the customer's state *now* (after churn: e.g., `days_since_last_login`, `plan = cancelled`) rather than at prediction time. Also, random split mixes the same customers across train/validation and ignores time.
@@ -1305,7 +1305,7 @@ Fix:
 Expected result: offline AUC drops to a realistic ~0.72-0.78 and aligns with production.
 </details>
 
-## Scenario 2 — Train 50,000 forecasting models nightly (Coding)
+### Scenario 2 — Train 50,000 forecasting models nightly (Coding)
 
 **Symptoms:** A retail forecaster trains one model per (store, sku) with a for loop on the driver (about 6 hours). The table `main.ml.sales_daily` has 900M rows, 50k series, series lengths vary 30 to 4,000 rows (one outlier of 40M rows from a data bug). Constraint: finish under 45 minutes on a 32-core cluster; store metrics in Delta. Starter:
 
@@ -1315,7 +1315,7 @@ for (store, sku), pdf in spark.table("main.ml.sales_daily").toPandas().groupby([
     results.append(evaluate(m, pdf))
 ```
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 Problems: `toPandas()` of 900M rows OOMs/serialises on the driver; training is sequential; outlier series.
@@ -1354,21 +1354,21 @@ res.write.mode("overwrite").saveAsTable("main.ml.series_metrics")
 Reasoning: 50k groups across 256 partitions is ~200 groups per task; each group is small so total time ~ (50k x ~0.2 s)/32 cores = about 5 minutes plus shuffle. The window cap removes the 40M-row outlier (which would OOM one task); log it separately for data quality investigation (`counts.where("count > 100000")`). Use `n_jobs=1` in sklearn to avoid thread oversubscription. Persist the actual fitted models in a binary column or a volume if needed for scoring (see Worked Example C). Use `spark.sql.execution.arrow.maxRecordsPerBatch` defaults; raise executor memory overhead if Python workers die.
 </details>
 
-## Scenario 3 — Endpoint latency spikes after quiet periods (Operations)
+### Scenario 3 — Endpoint latency spikes after quiet periods (Operations)
 
 **Symptoms:** A fraud scoring endpoint (Small workload size, scale-to-zero enabled) has p50 80 ms but the first requests after midnight lull take 70-100 s and time out in the payment gateway (3 s timeout). 99% of traffic occurs 07:00-22:00. SLA: p99 < 500 ms 24/7.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 Cold start after scale-to-zero. Because the SLA is 24/7, turn off `scale_to_zero_enabled` (accept minimum provisioned concurrency cost), and set workload size so min provisioned concurrency covers the night trickle. Additional steps: trim the model's dependencies and size to shorten any later replica startups during scale-out; add a gateway fallback (rule-based decision) on timeout; use traffic splitting for new versions to avoid cold-start of the new version in front of 100% traffic; monitor via inference tables and endpoint latency metrics with an alert (`p99 > 500 ms for 5 min`). If cost matters: keep two endpoints, a small always-on baseline and an autoscaling one, or schedule scale settings by time (job that updates the endpoint config) since traffic is predictable.
 </details>
 
-## Scenario 4 — CrossValidator takes 14 hours (Optimisation)
+### Scenario 4 — CrossValidator takes 14 hours (Optimisation)
 
 **Symptoms:** `CrossValidator(numFolds=5)` over a pipeline (StringIndexer x 12 columns, OneHotEncoder, VectorAssembler, RandomForestClassifier) with a 5x4x3 grid (60 combos) on 300M rows, 64-core cluster; `parallelism=1`. Spark UI shows many repeated scans of the Delta table. Constraint: < 2 hours, comparable accuracy.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 Cost: 5 x 60 = 300 fits + refit, each re-running preprocessing and re-reading data. Plan:
@@ -1382,7 +1382,7 @@ Cost: 5 x 60 = 300 fits + refit, each re-running preprocessing and re-reading da
 Estimated: 20 candidate fits on a 15% sample with `parallelism=4` plus one full refit, hours down to well under 2 hours. Verify the chosen params with one full-data validation run. Consider SparkXGB or single-node XGBoost with Optuna if accuracy gain justifies.
 </details>
 
-## Scenario 5 — Promoting a model safely with registry aliases (Coding)
+### Scenario 5 — Promoting a model safely with registry aliases (Coding)
 
 **Symptoms:** Your team currently updates the Production stage by hand; a bad model reached production last week. Requirement: automated pipeline in UC that registers a candidate, validates it against the champion on a holdout, and promotes only if non-inferior; rollback must take seconds. Starter:
 
@@ -1391,7 +1391,7 @@ mv = mlflow.register_model(f"runs:/{run_id}/model", "main.ml.churn")
 # TODO: validate, promote
 ```
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 ```python
@@ -1435,7 +1435,37 @@ Rollback: `client.set_registered_model_alias(NAME, "champion", client.get_model_
 
 ---
 
-# References
+## Catch training and serving skew
+
+A feature lookup on the latest customer row can assign future information to old predictions. Rebuild the value as of the prediction time. For late updates, require that the feature was both effective and available by that time.
+
+```python
+history = [(1, 2, 10), (3, 8, 40), (6, 6, 20)]
+def lookup(t):
+    eligible = [r for r in history if max(r[:2]) <= t]
+    return max(eligible, default=(None, None, None))[2]
+print([lookup(t) for t in (1, 4, 7, 9)])
+```
+
+```text
+[None, 10, 20, 20]
+```
+
+## Review questions
+
+**1. Why is the value at time four still ten?**
+
+The correction effective at three arrives at eight. Production could only see the older version.
+
+**2. Why does forty never win here?**
+
+A later effective value already exists when the correction arrives. Sorting by ingestion alone would regress the state.
+
+**3. What must an experiment retain?**
+
+Log feature definitions, source versions, cutoffs, model parameters and the evaluation split for a repeatable comparison.
+
+## References
 
 - Apache Spark MLlib guide: https://spark.apache.org/docs/latest/ml-guide.html
 - Spark ML pipelines, tuning, features: https://spark.apache.org/docs/latest/ml-pipeline.html and https://spark.apache.org/docs/latest/ml-tuning.html

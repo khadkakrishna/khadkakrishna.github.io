@@ -99,6 +99,21 @@ class TicketClient:
             return self.buffer.popleft()              # IDs from a crashed client are lost (gaps)
 ```
 
+## Explain gaps after a ticket server restart
+
+A worker reserves a block of ten IDs by advancing a durable counter. It publishes only three before crashing. The successor begins beyond the entire reserved block because it cannot prove which IDs escaped.
+
+```python
+reserved = range(100, 110)
+published = list(reserved[:3])
+next_id = reserved.stop
+print(published, next_id, next_id - published[-1] - 1)
+```
+
+```text
+[100, 101, 102] 110 7
+```
+
 ## Common Interview Questions
 
 - Compare ticket servers, Snowflake IDs, UUIDs, and ULIDs for generating unique IDs in a distributed system.
@@ -112,6 +127,16 @@ class TicketClient:
 - **Flickr's ticket servers:** Flickr's original implementation used two MySQL servers with staggered auto-increment values to generate unique photo IDs. This design ran reliably for years and inspired many similar implementations.
 - **Twitter's Snowflake:** Twitter built Snowflake as a fully distributed alternative to ticket servers, generating 64-bit IDs that embed timestamp, datacenter ID, machine ID, and a sequence number. Snowflake was later open-sourced and influenced ID generation designs at many companies.
 - **Instagram's ID generation:** Instagram combined the ticket server concept with timestamp-based ordering, generating IDs that embed a timestamp component (for ordering), a shard ID (for routing), and a sequence number (for uniqueness within the same millisecond).
+
+## Review questions
+
+**1. What do larger blocks buy?**
+
+Fewer trips to the allocator at the cost of larger possible gaps.
+
+**2. Does issuance order match commit order?**
+
+No. A slow worker can commit an older ticket after a newer one.
 
 ## Useful Links
 

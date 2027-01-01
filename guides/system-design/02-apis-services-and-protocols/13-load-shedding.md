@@ -105,6 +105,22 @@ for p in Priority:
     print(p.name, ac.try_admit(p, now))
 ```
 
+## Protect a reserved lane
+
+A service with ten slots reserves three for checkout. Restrict optional work first and let checkout use all remaining slots. The example admits one batch with no completions during selection.
+
+```python
+for optional, critical in [(10, 3), (2, 8), (20, 0)]:
+    low = min(optional, 7)
+    print(low, min(critical, 10 - low))
+```
+
+```text
+7 3
+2 8
+7 0
+```
+
 ## Common Interview Questions
 
 - What is the difference between load shedding and rate limiting?
@@ -118,6 +134,16 @@ for p in Priority:
 - **Netflix's prioritized load shedding:** Netflix classifies all API requests into priority levels and sheds lowest-priority requests first during overload (e.g., analytics and logging calls before playback and authentication). This ensures that even during severe outages, users can still watch content.
 - **Google's approach in the SRE Book:** Google's SRE team implements load shedding at multiple layers, including at the RPC framework level (gRPC), at the application level (per-service admission control), and at the load balancer level (global traffic management). Their Handling Overload chapter is the definitive reference.
 - **Stripe's rate limiters:** Stripe uses a multi-tier rate limiting system that includes per-customer rate limits (to prevent abuse) and global load shedding (to protect service health during traffic spikes). Their system distinguishes between different API endpoints, prioritizing payment creation over list operations.
+
+## Review questions
+
+**1. Why leave capacity idle in the last case?**
+
+The strict reservation protects new arrivals even when optional work cannot be preempted.
+
+**2. How do clients avoid defeating shedding?**
+
+Bound retries by a deadline and back off with jitter so rejections do not immediately recreate the same load.
 
 ## Useful Links
 

@@ -111,6 +111,22 @@ async def main():
 asyncio.run(main())
 ```
 
+## Find the cost of a half-full batch
+
+A write has a fixed setup cost and a per-item cost. The last partial batch still pays setup. Count it with ceiling division when planning a backfill.
+
+```python
+from math import ceil
+for size in (1, 10, 100):
+    print(size, ceil(101 / size) * 5 + 101)
+```
+
+```text
+1 606
+10 156
+100 111
+```
+
 ## Common Interview Questions
 
 - How does batching improve throughput, and what are the tradeoffs?
@@ -124,6 +140,16 @@ asyncio.run(main())
 - **Facebook's DataLoader:** DataLoader batches and deduplicates data-fetching requests within a single GraphQL request. If a GraphQL resolver requests user profiles for IDs 1, 2, 3, and 1 again, DataLoader issues a single `SELECT * FROM users WHERE id IN (1, 2, 3)` query, eliminating both the N+1 problem and redundant fetches.
 - **Kafka producer batching:** Kafka producers batch messages by default using `batch.size` and `linger.ms` configuration. LinkedIn, which created Kafka, processes trillions of messages per day, and producer batching is essential to achieving this throughput.
 - **AWS DynamoDB BatchWriteItem:** DynamoDB's batch API allows up to 25 put or delete operations in a single call, reducing the number of round-trips and the cost of network overhead for bulk data loading.
+
+## Review questions
+
+**1. Why might a larger batch hurt a live stream?**
+
+The oldest item waits for later arrivals. Flush on age as well as size.
+
+**2. What if one item fails validation?**
+
+Return per-item outcomes or isolate bad rows so the entire batch need not repeat successful effects.
 
 ## Useful Links
 

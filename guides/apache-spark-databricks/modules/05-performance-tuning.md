@@ -1382,7 +1382,7 @@ GROUP BY customer_id
 
 ### Quiz answers
 
-<details>
+<details markdown="1">
 <summary>Show answers</summary>
 
 1. **B** — AQE splits skewed SMJ partitions at runtime; more memory/speculation do not rebalance the work.
@@ -1406,7 +1406,7 @@ GROUP BY customer_id
 
 **Symptoms.** 5 TB input, groupBy on `(tenant_id, day)` with `count(distinct user_id)` and `percentile_approx`. The stage after the shuffle shows 200 tasks, each ~6 GB of shuffle read, huge spill (disk 3 TB), executors dying with `OutOfMemoryError: Java heap space`. Cluster: 30 nodes x 16 cores x 64 GB; one executor per node with 56 GB heap.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 Root cause: 200 shuffle partitions for a ~1.2 TB shuffle (6 GB per partition), and 16 concurrent tasks per executor each with only ~1-2 GB of the unified region (a 6 GB partition cannot fit in that, so it spills or OOMs); `count(distinct)` + `percentile_approx` use `ObjectHashAggregate`/Expand-based plans (large buffers).
@@ -1431,7 +1431,7 @@ Verify: spill metrics near zero; no task with shuffle read > ~300 MB; check for 
 
 **Symptoms.** A daily join of `orders` (2 TB) and `customers` (400 MB Parquet) was a broadcast join taking 8 min. After a pipeline change that wrapped `customers` in a view computing `SELECT *, md5(email) AS email_hash FROM raw.customers`, it takes 70 min and shows `SortMergeJoin`. `autoBroadcastJoinThreshold` is the default.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 Even before the change, 400 MB exceeded the 10 MB threshold, so the broadcast came from either an explicit hint, a raised threshold, or AQE converting at runtime using actual sizes after filters. The view adds a `Project` with an expression; the size estimate becomes `sizeInBytes` scaled by schema width (an added string column increases the estimate beyond the previously-just-under threshold) and loses hint propagation if the hint was applied to the table name inside a different query block.
@@ -1463,7 +1463,7 @@ q = (events
      .groupBy("country_name", "device_type").agg(F.count("*").alias("n")))
 ```
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 ```python
@@ -1501,7 +1501,7 @@ w = Window.partitionBy("site_id", "hour").orderBy(F.desc("views"))
 top3 = agg.withColumn("rk", F.row_number().over(w)).filter("rk <= 3")
 ```
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 Analysis: the `groupBy(site_id, hour, page)` is fine (key cardinality is high across `page`, partial aggregation helps). The OOM is in the *window*: one `(site_id, hour)` partition lists all pages for the hot site-hour. After the aggregation, that partition has at most `#distinct pages` rows (not 35% of 60B), so the issue may be the aggregation's skew in `site_id` (not at `site_id, hour, page` level). Check numbers first: rows per `(site_id, hour)` after `agg`.
@@ -1531,7 +1531,7 @@ Reasoning: the global top-N of a partition is contained in the union of the per-
 
 **Symptoms.** Spark on K8s, PySpark job with `applyInPandas` over groups; pods are `OOMKilled` (exit code 137) while the Spark UI shows low JVM heap usage. `spark.executor.memory=16g`, overhead default; 8 cores per executor; groups are ~1.5 GB each in memory; a few groups are 6 GB.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 The Python workers (one per concurrent task: 8 per executor) each materialise a group as a pandas DataFrame plus Arrow buffers plus copies during processing (often 2-3x group size) — all *outside* the JVM heap, counted against the container limit through overhead. With default overhead (10% / 40% factor for PySpark on K8s ≈ 6.4 GB), 8 workers x several GB blow the pod limit.
@@ -1549,7 +1549,7 @@ Fixes:
 
 **Symptoms.** A table of 2.5M Parquet files averaging 4 MB (10 TB) is read daily. Driver spends 15 min listing before any task starts; the scan stage has ~160k tasks, most under 1 s; scheduler delay dominates. Cluster is mostly idle.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 Problems: listing/metadata cost on the driver, plus per-file and per-task fixed overhead. With default settings each file "costs" its size plus `openCostInBytes`: 4 MB + 4 MB = 8 MB, so about 16 files fit in a 128 MB split. That gives 2.5M / 16 ≈ 156k tasks, each spending more time opening files and reading footers than reading data.

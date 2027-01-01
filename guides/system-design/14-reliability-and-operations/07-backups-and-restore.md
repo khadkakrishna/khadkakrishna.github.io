@@ -94,6 +94,22 @@ pg_ctl -D "$PGDATA" stop && rm -rf "$PGDATA"
 echo "restore OK; measured RTO: $(( $(date +%s) - START ))s"
 ```
 
+## Find the last contiguous recovery point
+
+A full snapshot covers sequence 100. Archived changes continue through 105 but record 103 is missing. Applying later records could yield a state the source never reached. Stop at the first gap.
+
+```python
+available = {101, 102, 104, 105}
+last = 100
+while last + 1 in available:
+    last += 1
+print(last)
+```
+
+```text
+102
+```
+
 ## Common Interview Questions
 
 - How would you design a backup strategy for a database that processes 100,000 transactions per second with an RPO of 1 minute?
@@ -107,6 +123,16 @@ echo "restore OK; measured RTO: $(( $(date +%s) - START ))s"
 - **GitLab (2017 incident)**: Discovered during a production database loss that all five backup mechanisms had independently failed. This became the industry's most cited example of why backup verification is essential.
 - **AWS**: Provides AWS Backup as a centralized service that automates backup scheduling, retention, and cross-region copying for dozens of AWS service types, with built-in restore testing capabilities.
 - **Netflix**: Uses extensive backup and restore automation as part of their chaos engineering practice, regularly testing database restore procedures to ensure they work when needed.
+
+## Review questions
+
+**1. Why is the newest archived timestamp misleading?**
+
+It describes the last received file. Recoverability also requires its predecessors and a compatible baseline.
+
+**2. What should a restore drill prove?**
+
+Restore in isolation, start the application, run integrity checks and time the full path to usable service.
 
 ## Useful Links
 

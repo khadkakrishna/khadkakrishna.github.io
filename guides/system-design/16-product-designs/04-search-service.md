@@ -98,6 +98,21 @@ idx.add(3, "cooking pasta at home")
 print(idx.search("search design"))  # doc 2 ranks first
 ```
 
+## Surface incomplete shard responses
+
+The search coordinator times out waiting for one shard. It can still return a sorted page, but the missing shard might contain every better match. Make coverage part of the result contract.
+
+```python
+expected = {"east", "west", "north"}
+responses = {"east": [91, 88], "west": [95]}
+scores = sorted((s for group in responses.values() for s in group), reverse=True)
+print(scores[:2], sorted(expected - responses.keys()))
+```
+
+```text
+[95, 91] ['north']
+```
+
 ## Common Interview Questions
 
 - Design a search engine that can handle 10 billion documents with sub-100ms query latency. How would you shard and replicate the index?
@@ -111,6 +126,16 @@ print(idx.search("search design"))  # doc 2 ranks first
 - **Google**: Operates the world's largest search engine, using inverted indexes across millions of servers with sophisticated ranking algorithms (PageRank, BERT, neural models) to serve billions of queries per day.
 - **Elasticsearch**: The most popular open-source search engine, built on Apache Lucene, used by thousands of companies for application search, log analytics, and security intelligence with near-real-time indexing.
 - **Amazon**: Uses search as a core feature of their e-commerce platform, combining traditional text search with product attribute filtering, personalized ranking, and sponsored result placement.
+
+## Review questions
+
+**1. Can this be called exact top two?**
+
+Only if a trusted bound on the missing shard rules out any higher result.
+
+**2. Why separate partial results in the cache?**
+
+A response generated during an outage should not replace a complete entry under the same freshness policy.
 
 ## Useful Links
 

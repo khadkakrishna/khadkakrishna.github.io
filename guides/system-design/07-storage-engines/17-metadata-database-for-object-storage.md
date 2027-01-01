@@ -112,6 +112,23 @@ WHERE bucket_id = 7 AND is_latest AND NOT is_delete_marker
 ORDER BY object_key LIMIT 1000;
 ```
 
+## Guard a manifest pointer
+
+Two writers upload immutable blobs based on generation four. Publish through a conditional metadata update. Only one writer can advance that generation. The losing blob remains unreferenced until cleanup.
+
+```python
+generation, pointer = 4, "old"
+for expected, blob in [(4, "a"), (4, "b")]:
+    if expected == generation:
+        generation += 1
+        pointer = blob
+print(generation, pointer)
+```
+
+```text
+5 a
+```
+
 ## Common Interview Questions
 
 - Why is the metadata layer typically the hardest part of building an object storage system?
@@ -125,6 +142,16 @@ ORDER BY object_key LIMIT 1000;
 - **Amazon S3**: Uses a custom distributed metadata store that partitions by key prefix, provides strong read-after-write consistency (since December 2020), and scales to trillions of objects. The metadata layer was redesigned to add the consistency subsystem without sacrificing performance.
 - **Windows Azure Storage (WAS)**: Uses a two-layer architecture with a Partition Layer and a Stream Layer. The Partition Layer manages the object namespace, maps objects to extents, and handles transactions. The Stream Layer provides durable, append-only storage of data. This separation allows each layer to be optimized independently.
 - **MinIO**: An open-source S3-compatible object storage that uses an embedded metadata store based on an internal key-value engine. MinIO's metadata design is simpler than S3's but demonstrates the same principles: metadata is partitioned across nodes, and object lookups go through the metadata layer before touching data.
+
+## Review questions
+
+**1. Why upload first?**
+
+Publishing a pointer before the bytes are durable exposes an unreadable version.
+
+**2. Can the loser simply replace the pointer?**
+
+It must reread and apply the intended conflict policy. A blind retry loses the winner’s change.
 
 ## Useful Links
 

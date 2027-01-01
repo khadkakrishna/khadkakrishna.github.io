@@ -118,6 +118,25 @@ def release_expired():                                # run every minute as a sw
             WHERE i.item_id = g.item_id""")
 ```
 
+## Reserve the last unit conditionally
+
+With one item left, two buyers can both observe availability. Put the quantity predicate in the decrement operation. This SQLite fixture runs two requests sequentially to demonstrate affected-row semantics.
+
+```python
+import sqlite3
+db = sqlite3.connect(":memory:")
+db.execute("CREATE TABLE stock(n INT)")
+db.execute("INSERT INTO stock VALUES (1)")
+for buyer in ["A", "B"]:
+    changed = db.execute("UPDATE stock SET n=n-1 WHERE n>0").rowcount
+    print(buyer, changed)
+```
+
+```text
+A 1
+B 0
+```
+
 ## Common Interview Questions
 
 - How would you design a system to handle a flash sale with 1 million concurrent users and 1,000 available items?
@@ -131,6 +150,16 @@ def release_expired():                                # run every minute as a sw
 - **Shopify**: Handles flash sales for brands like Kylie Cosmetics and Supreme. Shopify uses a multi-layered approach with edge caching, Redis-based inventory pre-checks, and queue-based serialization of checkout requests. Their system has processed millions of checkout attempts per minute during peak flash sales.
 - **Ticketmaster**: Manages inventory for concert and event tickets under extreme demand (Taylor Swift Eras Tour, etc.). Uses a virtual waiting room (queue-based admission control), token-based reservation system, and distributed inventory tracking to handle millions of simultaneous users.
 - **Amazon Prime Day**: Amazon's internal flash sale system uses a combination of edge-level rate limiting, distributed cache-based inventory tracking, and optimistic locking in the ordering database. The system is designed to handle peak loads of hundreds of thousands of orders per second.
+
+## Review questions
+
+**1. What else belongs in the transaction?**
+
+Write the reservation and its unique request identity so a lost response can be reconciled.
+
+**2. How should expiry race with payment?**
+
+Allow a conditional transition from held to either paid or expired. Release stock only on a successful expiry transition.
 
 ## Useful Links
 

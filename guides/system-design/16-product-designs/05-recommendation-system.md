@@ -104,6 +104,22 @@ user = rng.normal(size=DIM).astype(np.float32)
 print(rerank(retrieve(user, seen={1, 2, 3}), user))
 ```
 
+## Measure diversity after reranking
+
+A ranker places three items by one creator first. Limit exposure to one per creator in the first slate. Compare total predicted score with distinct creators before deciding whether the constraint helps users.
+
+```python
+ranked = [(99, "a"), (98, "a"), (97, "a"), (93, "b"), (90, "c")]
+chosen = {}
+for score, creator in ranked:
+    chosen.setdefault(creator, score)
+print(sum(s for s, c in ranked[:3]), sum(chosen.values()))
+```
+
+```text
+294 282
+```
+
 ## Common Interview Questions
 
 - Design a recommendation system for a video streaming platform. Walk through the candidate generation and ranking stages.
@@ -117,6 +133,16 @@ print(rerank(retrieve(user, seen={1, 2, 3}), user))
 - **Netflix**: Operates a sophisticated two-stage recommendation system with multiple candidate generators (collaborative filtering, content similarity, trending) and a neural ranking model, driving 80% of content consumption through recommendations.
 - **Spotify**: Uses collaborative filtering for Discover Weekly and content-based analysis (audio features, NLP on playlists) for Radio, processing billions of listening events to generate personalized playlists.
 - **YouTube**: Published their deep neural network recommendation architecture, using a two-tower model for candidate generation and a deep ranking model that considers hundreds of user and video features.
+
+## Review questions
+
+**1. What did the policy exchange?**
+
+Eleven score units for exposure to three creators instead of one. Offline scores alone cannot establish user benefit.
+
+**2. What if the candidate pool has only one creator?**
+
+Retrieve more diverse candidates or relax the cap under an explicit fallback rule.
 
 ## Useful Links
 

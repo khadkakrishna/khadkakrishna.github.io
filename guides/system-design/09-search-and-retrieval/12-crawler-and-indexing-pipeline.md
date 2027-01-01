@@ -98,6 +98,22 @@ for u in ["https://a.com/1", "https://a.com/2", "https://b.com/x", "https://a.co
 print(f.next_url(), f.next_url(), f.next_url())                 # third call is None: both hosts cooling down
 ```
 
+## Publish only changed content
+
+Simulate a crawl of an approved document collection from two local snapshots. Separate new pages from modified pages and avoid reindexing unchanged documents. Treat omissions as uncertain until the snapshot is known to be complete.
+
+```python
+old = {"a": "v1", "b": "v2", "c": "v3"}
+new = {"a": "v1", "b": "v3", "d": "v1"}
+print(sorted(k for k in new if old.get(k) != new[k]))
+print(sorted(old.keys() - new.keys()))
+```
+
+```text
+['b', 'd']
+['c']
+```
+
 ## Common Interview Questions
 
 - How would you design a web crawler that can crawl billions of pages while respecting politeness constraints?
@@ -111,6 +127,16 @@ print(f.next_url(), f.next_url(), f.next_url())                 # third call is 
 - **Googlebot**: Google's crawler operates at the largest scale, crawling hundreds of billions of pages with a sophisticated URL frontier that balances freshness, importance, and politeness. It uses a rendering service to execute JavaScript and index dynamically generated content.
 - **Common Crawl**: An open-source project that crawls the web and makes petabytes of crawl data freely available, serving as a training data source for many language models and research projects.
 - **Scrapy/Nutch in E-commerce**: Companies like Trivago and PriceRunner use focused crawlers built on frameworks like Scrapy or Apache Nutch to aggregate product listings from thousands of merchant websites for price comparison search.
+
+## Review questions
+
+**1. Why avoid deleting c immediately?**
+
+A partial collection run can omit an existing page. Require a confirmed removal or complete source snapshot.
+
+**2. What if the parser changed but content did not?**
+
+Include the parser revision in processing identity so unchanged pages can be reprocessed.
 
 ## Useful Links
 

@@ -90,6 +90,21 @@ for n in (1, 10, 100):
 # At n=100, P(at least one slow call) = 1 - 0.99**100 = 63%, so p50 itself is slow
 ```
 
+## Calculate fan-out tail risk
+
+A page waits for all parallel calls. If each independently finishes within the deadline with probability 0.99, multiply those probabilities to find the chance the whole page finishes on time.
+
+```python
+for calls in (1, 10, 100):
+    print(calls, round(1 - 0.99 ** calls, 3))
+```
+
+```text
+1 0.01
+10 0.096
+100 0.634
+```
+
 ## Common Interview Questions
 
 - Explain the fan-out amplification effect and how it makes tail latency worse in microservices architectures.
@@ -103,6 +118,16 @@ for n in (1, 10, 100):
 - **Google's "The Tail at Scale":** Google's seminal paper described how they use hedged requests, tied requests, and good-enough responses to control tail latency across their infrastructure, where a single web search fans out to thousands of index servers.
 - **Amazon's latency research:** Amazon determined that every 100ms of added latency reduced sales by 1%. This finding drove their obsession with tail latency and the development of techniques like hedged reads in DynamoDB and predictive latency-based routing.
 - **Netflix's Zuul gateway:** Netflix monitors tail latency at their API gateway (Zuul) and uses adaptive routing to steer traffic away from backend instances exhibiting high tail latency, effectively implementing an automated form of hedging.
+
+## Review questions
+
+**1. Why does the last line exceed 60%?**
+
+A single late branch delays the entire page. There are a hundred chances to miss.
+
+**2. What if the calls share a database?**
+
+Independence becomes questionable. Measure correlated durations from whole traces before relying on the product.
 
 ## Useful Links
 

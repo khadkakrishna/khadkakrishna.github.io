@@ -96,6 +96,22 @@ ON CONFLICT (content_id, type)
 DO UPDATE SET count = reaction_counts.count + EXCLUDED.count;
 ```
 
+## Switch reactions without double counting
+
+A user can hold one current reaction per post. Treat a change as replacement and derive totals from the latest state. A retry of the same selection then leaves the counts unchanged.
+
+```python
+from collections import Counter
+state = {}
+for user, kind in [("a", "like"), ("b", "like"), ("a", "love"), ("a", "love")]:
+    state[user] = kind
+print(Counter(state.values()))
+```
+
+```text
+Counter({'love': 1, 'like': 1})
+```
+
 ## Common Interview Questions
 
 - How would you design the reactions system to handle a viral post receiving 10 million likes in 5 minutes without counter drift?
@@ -109,6 +125,16 @@ DO UPDATE SET count = reaction_counts.count + EXCLUDED.count;
 - **Facebook/Meta** -- Launched Reactions in 2016, extending the binary like to six options. Their system handles billions of reactions daily using TAO (their graph store) for reaction records and Memcache for aggregate counters. The reaction type influences News Feed ranking -- a "Love" carries more weight than a "Like."
 - **Slack** -- Supports open-ended emoji reactions on messages, including custom workspace emoji. Multiple users can react with the same emoji, and the UI shows grouped counts. Their system must handle reactions across millions of workspaces with different custom emoji sets.
 - **Discord** -- Combines Slack-style emoji reactions with high-throughput requirements from large servers. Reactions on messages in popular servers can spike dramatically during events, requiring careful rate limiting and counter caching.
+
+## Review questions
+
+**1. How does an incremental counter handle the switch?**
+
+Decrement the old kind and increment the new kind atomically with the state change.
+
+**2. What if events arrive late?**
+
+Compare a revision per user and post so a delayed like cannot replace a newer love.
 
 ## Useful Links
 

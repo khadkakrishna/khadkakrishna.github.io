@@ -108,6 +108,22 @@ for i in range(5):
     db.put(f"key{i}", i)
 ```
 
+## Restart across a flush boundary
+
+A durable manifest confirms the sorted table covers log sequence 12. Replay only later complete records into memory. Removing the old log before publishing the manifest could strand acknowledged writes.
+
+```python
+table = {"a": 2}
+flushed = 12
+wal = [(12, "a", 2), (13, "a", 4), (14, "b", 5)]
+memory = {k: v for seq, k, v in wal if seq > flushed}
+print({**table, **memory})
+```
+
+```text
+{'a': 4, 'b': 5}
+```
+
 ## Common Interview Questions
 
 - Walk through a write operation end-to-end: what happens at the WAL, memtable, and SSTable levels?
@@ -121,6 +137,16 @@ for i in range(5):
 - **RocksDB**: Uses a skip list memtable (configurable), per-column-family WAL, and a block-based SSTable format with data blocks, index blocks, filter blocks, and a footer. RocksDB supports pipelining flushes and compaction for maximum throughput.
 - **Apache Cassandra**: Each node maintains a commit log (WAL), memtable (implemented as a ConcurrentSkipListMap), and SSTables with an SSTable format that includes a partition index, summary index, bloom filter, compression info, and statistics.
 - **Google Bigtable**: The original system that popularized the memtable/SSTable architecture. Bigtable's tablets each have an in-memory memtable backed by a GFS-based commit log, with SSTables stored in GFS/Colossus.
+
+## Review questions
+
+**1. Why does a resolve to four?**
+
+The in-memory version is newer than the table snapshot.
+
+**2. What if the process dies before publication?**
+
+Recover from the previous manifest and retained log. An unreferenced output file alone proves no committed flush.
 
 ## Useful Links
 

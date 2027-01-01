@@ -431,6 +431,21 @@ Code Commit
 
 ---
 
+## Keep operational logs deliberately small
+
+An ingestion failure needs a traceable record without copying the full payload. Project approved fields at the logging boundary and test with an unexpected nested field. See the [OWASP logging guidance](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html).
+
+```python
+event = {"batch": 8, "status": "rejected", "detail": {"email": "example"}}
+safe = {k: event[k] for k in ("batch", "status")}
+assert "detail" not in safe
+print(safe)
+```
+
+```text
+{'batch': 8, 'status': 'rejected'}
+```
+
 ## Scenario-Based Interview Questions
 
 ### Question 1: Encryption Strategy
@@ -576,3 +591,17 @@ Code Commit
   - [ ] Are dependencies up-to-date? (CVE checking)
   - [ ] Are error messages leaking sensitive information?
   - [ ] Is logging configured appropriately? (not logging sensitive data)
+
+## Review questions
+
+**1. Why validate allowed values as well as keys?**
+
+An arbitrary status string could contain raw input. Use a bounded enumeration and typed identifiers.
+
+**2. Where can the payload still appear?**
+
+Check exception handlers, dead-letter paths and exporter defaults with synthetic fixtures.
+
+**3. How do responders investigate?**
+
+Use the batch ID to request authorized access to the protected source under the retention policy.

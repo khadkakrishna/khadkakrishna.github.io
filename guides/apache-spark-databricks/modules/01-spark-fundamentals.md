@@ -1194,7 +1194,7 @@ A. Network outage  B. Data skew on the key  C. Too many executors  D. Python ver
 
 ### Quiz answers
 
-<details>
+<details markdown="1">
 <summary>Show answers</summary>
 
 1. **B**. The DAGScheduler cuts the graph at shuffle dependencies and creates stages; TaskScheduler schedules task sets.
@@ -1227,7 +1227,7 @@ report.write.mode("overwrite").saveAsTable("main.rpt.daily_clicks")
 
 **Task.** Diagnose why driver time is high and tasks are tiny, and rewrite for ~1 minute runtime without changing source data layout permanently (but you may add a pipeline step).
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 **Diagnosis.**
@@ -1281,7 +1281,7 @@ out = facts.withColumn("net", apply_udf("customer_id", "amount"))
 
 **Task.** Rewrite so nothing large is collected, no Python UDF is needed, and it scales. State what you would monitor.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 **Why it fails.** `collect()` pulls all 60M rows through the driver as pickled Rows (heap blowup plus `maxResultSize` cap), then the dict is pickled into every task closure (hundreds of MB to GB per task set, broadcast of a closure is not used for UDF closures that big). Then each row crosses JVM <-> Python.
@@ -1314,7 +1314,7 @@ out = (facts.join(customers, facts.customer_id == customers.id, "left")
 
 **Task.** Explain the cause and give two durable fixes.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 **Cause.** In client mode the driver lives on the laptop; executors must open connections *to* the driver (RPC on `spark.driver.port`, block-manager `spark.blockManager.port`, plus the file server for `--py-files`). The VPN gives the laptop a NATed/dynamic address advertised as `spark.driver.host`; random ephemeral ports are blocked by the corporate firewall. The edge node is in the same network segment so it works.
@@ -1342,7 +1342,7 @@ spark-submit --master spark://master:7077 --deploy-mode client \
 
 **Task.** Explain what is happening and recommend mitigations, with trade-offs.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 **What happens.** Shuffle map outputs live on executor local disks. When a spot node is reclaimed, its shuffle files vanish; downstream tasks get `FetchFailedException`; the DAGScheduler marks those map outputs lost and resubmits the *map tasks that produced them* (possibly the whole map stage if many executors vanish), which in turn may depend on earlier lost stages. Repeated reclamations during recompute cascade. Counting `spark.stage.maxConsecutiveAttempts` (4), the job can fail outright.
@@ -1365,7 +1365,7 @@ Trade-off summary: spot saves 60-80 % of instance cost but adds variance; the br
 
 **Task.** Explain both observations and the correct approach.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 - `spark.executor.memory` is a static, launch-time application setting. Executors already exist with their JVM heap, so setting it at runtime either raises `Cannot modify the value of a Spark config` or is silently ignored depending on platform. It must be set in the cluster configuration (Databricks: cluster Spark config / node type choice; OSS: `spark-submit --executor-memory` or `spark-defaults.conf`) before start.
@@ -1374,6 +1374,35 @@ Trade-off summary: spot saves 60-80 % of instance cost but adds variance; the br
 Check effective values with `spark.sparkContext.getConf().getAll()` (static, classic compute only) vs `spark.conf.get(...)` (session), and the Environment tab.
 
 </details>
+
+## Trace a shuffle through a slow task
+
+Suppose four map tasks each produce the same count of records. After a shuffle by customer, one reducer gets most records. In this simplified schedule each task handles one record per millisecond and all reducers run concurrently.
+
+```python
+from collections import Counter
+partitions = [0] * 90 + [1] * 4 + [2] * 3 + [3] * 3
+times = Counter(partitions)
+print(sum(times.values()) / 4, max(times.values()))
+```
+
+```text
+25.0 90
+```
+
+## Review questions
+
+**1. Why does the stage wait 90 ms when the mean is 25?**
+
+The next barrier needs all outputs. Three executors can sit idle while one finishes the dominant key.
+
+**2. Will doubling the partition count split that customer?**
+
+Equal keys still travel together. For an associative sum, first aggregate salted subkeys and then combine their partial sums.
+
+**3. Why might a second action repeat the shuffle work?**
+
+A lineage describes how to recompute results. Persist a reused intermediate and check actual materialization and eviction before assuming reuse.
 
 ## References
 

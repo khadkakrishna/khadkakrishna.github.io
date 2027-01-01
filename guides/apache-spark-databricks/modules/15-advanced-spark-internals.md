@@ -1564,7 +1564,7 @@ A. Open connections in the constructor  B. Use `(partitionId, epochId)` in `open
 **10.** Which is true of Photon?
 A. It replaces Catalyst  B. It runs on the executors, converts supported plan subtrees to native vectorized operators and falls back to JVM execution otherwise  C. It accelerates Python UDFs  D. It uses on-heap memory only
 
-<details>
+<details markdown="1">
 <summary>Answers</summary>
 
 1. **C**: usable = heap - 300 MB, unified = 0.6 of that.
@@ -1594,7 +1594,7 @@ accounts = sc.textFile("s3://.../accounts").map(parse_acct)    # (customer_id, a
 joined = clicks.join(accounts)                                 # skewed
 ```
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 Diagnosis: hash partitioning sends all rows of each hot key to one reducer, a single task with ~250 GB. Increase parallelism does not help since a key is atomic. Solution: split hot keys across multiple reducers on the large side (salting) and replicate the matching small-side rows for those keys; keep the normal path for other keys.
@@ -1635,7 +1635,7 @@ Reasoning and caveats: the random salt is evaluated in a transformation; if a do
 
 A shared 64-core application runs a heavy ETL at 01:00-04:00 and serves dashboards through a Thrift server in the same Spark application. During ETL, dashboard queries take 10 minutes instead of 10 seconds. FAIR mode is already on with default pool. Fix without buying another cluster.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 Everything falls in the `default` pool (FIFO weight 1 inside; same pool), so ETL jobs submitted earlier have priority by job id and each dashboard query waits for slots. Steps: (1) define pools `etl` (weight 1, minShare 8) and `dashboards` (weight 3, minShare 24) in `fairscheduler.xml`; (2) route the ETL thread to `etl` via `setLocalProperty`, and the Thrift server to `dashboards` with `spark.sql.thriftserver.scheduler.pool=dashboards`; (3) reduce ETL task duration so freed slots appear quickly: raise `spark.sql.shuffle.partitions`/enable AQE coalescing with a smaller advisory size (`spark.sql.adaptive.advisoryPartitionSizeInBytes` 64MB), set `spark.locality.wait=0` if data is on object storage; (4) if that is still not enough, remember that executor caps such as `spark.dynamicAllocation.maxExecutors` are application-wide and would hurt dashboards too, so bound the ETL itself instead: split it into smaller jobs, run fewer ETL jobs concurrently from the ETL thread, and rely on the dashboards pool's higher weight and `minShare` to win freed slots. (5) Because there is no preemption, check for long tasks (skew) in the ETL stages that hold slots for minutes: fix skew. (6) Long term: separate compute (job cluster for ETL, SQL warehouse for dashboards), which also stops the ETL's driver from being the single point of failure. Validate with the Jobs tab Pool column and dashboard p95 latency.
@@ -1649,7 +1649,7 @@ Compliance wants every Spark SQL query that scans table `prod.hr.employees` logg
 # TODO: register a listener that fires after each query execution
 ```
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 PySpark lacks a first-class `QueryExecutionListener`; implement it in Scala/Java and register by config (`spark.sql.queryExecutionListeners`), so it also fires for SQL from Python.
@@ -1690,7 +1690,7 @@ Limitations and reasoning: the callbacks run on a listener thread after the acti
 
 A GraphX-style PageRank written with RDDs iterates 200 times. Each iteration is 20% slower than the previous until the driver throws `StackOverflowError` during task serialization at iteration ~140. Executors are healthy; data is 80 GB.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 Cause: lineage length grows linearly with iterations (each `join`/`map` adds RDD dependencies). The DAGScheduler traverses the lineage to compute missing stages and the task binary serialization recursion walks `Dependency` objects, causing deep recursion (StackOverflow) and slow scheduling (O(lineage) per job). Also all intermediate shuffle files are retained until their RDDs are garbage collected, which grows disk usage.
@@ -1720,7 +1720,7 @@ Also: partition `links` once with `partitionBy(P).persist()` so the per-iteratio
 
 A stage extracting fields with `regexp_extract` over 3 TB of logs runs at a quarter of expected throughput. The Spark UI shows low GC and no spill. You captured a 60 s async-profiler CPU flame graph of one executor: 45% of samples are under `java.util.regex.Pattern$...` called from `GeneratedClass$...regexp_extract`, with `Pattern.compile` visible at 12%. What is wrong and what do you do?
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 `Pattern.compile` appearing in steady-state samples means the regex is being compiled repeatedly (per row) instead of once. In Spark SQL the `RLike`/`RegExpExtract` expressions cache a compiled pattern only when the pattern argument is a **foldable literal**; here the pattern is probably constructed from a column or a non-literal expression (`concat`, or `expr` with a column reference), or comes through a UDF that recompiles per call. Fix: pass a literal pattern (`F.regexp_extract("line", r"^(\d+)\s+(\w+)", 2)`); if per-row patterns are required, restructure (join to a patterns table) or move to a `mapInPandas` with compiled regexes cached at module level. The remaining time under `Pattern` matching is inherent: reduce it by anchoring the regex, avoiding catastrophic backtracking (nested quantifiers, `.*` prefixes), applying a cheap `LIKE`/`contains` prefilter first so the regex runs on a fraction of rows (`F.when(F.col("line").contains("ERROR"), F.regexp_extract(...))`), or using `split`/`substring_index` for fixed formats. Re-profile: `Pattern.compile` should vanish; throughput should rise by roughly the compile share (12% -> small) plus gains from the prefilter. Confirm via the SQL tab operator metrics and task p95 time rather than only the graph.

@@ -106,6 +106,21 @@ print("eventual read:", c.read("profile"))                 # may return stale (0
 print("read-your-writes:", c.read("profile", min_version=v))  # always sees our write
 ```
 
+## Distinguish monotonic reads from read-your-writes
+
+A client writes version seven and then moves between replicas. One history never moves backward yet starts below the client’s own write. Test the two guarantees independently on one ordered key.
+
+```python
+for history in [[5, 6, 7], [8, 7], [7, 8]]:
+    print(history == sorted(history), min(history) >= 7)
+```
+
+```text
+True False
+False True
+True True
+```
+
 ## Common Interview Questions
 
 - **Explain the difference between linearizability and eventual consistency. When would you choose each?** Discuss the trade-offs between correctness and performance/availability, and give concrete examples of use cases suited to each model.
@@ -125,6 +140,16 @@ print("read-your-writes:", c.read("profile", min_version=v))  # always sees our 
 - **Amazon DynamoDB**: Offers both eventually consistent reads (default, lower latency, lower cost) and strongly consistent reads (higher latency, higher cost) on the same data. This allows applications to choose the appropriate consistency level per query, using strong consistency for critical operations and eventual consistency for read-heavy, latency-sensitive workloads.
 
 - **Apache Cassandra with a social media application**: A social media platform might use Cassandra with QUORUM consistency for posting messages (ensuring most replicas have the data before acknowledging) but ONE consistency for reading timelines (accepting slightly stale data for lower latency). This demonstrates how tunable consistency allows a single system to serve different requirements within the same application.
+
+## Review questions
+
+**1. Which history meets only read-your-writes?**
+
+Eight followed by seven still includes the write at seven but regresses for this reader.
+
+**2. How can a session enforce both?**
+
+Carry the greatest observed or written version as a floor and wait or reroute if a replica trails it.
 
 ## Useful Links
 

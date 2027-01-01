@@ -101,6 +101,21 @@ candidates = stage1_candidates(query)
 print(candidates, "->", stage2_rerank(query, candidates))
 ```
 
+## Measure the candidate ceiling
+
+A reranker can reorder only the candidates it receives. Intersect judged relevant IDs with the first-stage result before trying a more expensive model. Assume complete judgments for this query.
+
+```python
+relevant = {1, 4, 7, 9}
+for candidates in [[1, 2, 3], [1, 2, 3, 4, 7]]:
+    print(len(relevant.intersection(candidates)) / len(relevant))
+```
+
+```text
+0.25
+0.75
+```
+
 ## Common Interview Questions
 
 - Design a search system for an e-commerce platform. What are the key components?
@@ -114,6 +129,16 @@ print(candidates, "->", stage2_rerank(query, candidates))
 - **Google Search**: The most sophisticated IR system ever built, combining a massive web crawler, multi-tiered inverted index, PageRank for authority, BERT/MUM for semantic understanding, and extensive A/B testing for quality measurement. Processes over 8.5 billion queries per day.
 - **Amazon Product Search**: Combines keyword-based retrieval with structured filters (price, brand, category), behavioral signals (purchase history, click patterns), and business rules (sponsored products, Prime eligibility). The ranking model optimizes for purchase likelihood, not just relevance.
 - **Elasticsearch/Lucene ecosystem**: The most widely deployed open-source IR infrastructure. Elasticsearch provides distributed indexing, BM25 ranking, and aggregation capabilities used by thousands of companies for application search, log analytics, and enterprise search.
+
+## Review questions
+
+**1. Can either list reach full recall?**
+
+No. Document nine is absent from both lists.
+
+**2. Why avoid returning every candidate?**
+
+Scoring more documents increases compute and tail latency. Measure recall gains against that budget.
 
 ## Useful Links
 

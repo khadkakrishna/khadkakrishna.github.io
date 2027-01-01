@@ -88,6 +88,22 @@ def decode_cursor(cursor: str) -> tuple[str, int]:
     return p["t"], p["id"]
 ```
 
+## Resume after a tied sort key
+
+A page ends with the first of two records at time ten. A timestamp-only cursor skips its neighbor. Include a unique ID in both the ordering and the continuation predicate.
+
+```python
+rows = [(9, 2), (10, 3), (10, 7), (11, 1)]
+last = rows[1]
+print([r for r in rows if r[0] > last[0]])
+print([r for r in rows if r > last])
+```
+
+```text
+[(11, 1)]
+[(10, 7), (11, 1)]
+```
+
 ## Common Interview Questions
 
 - **"Explain why OFFSET/LIMIT is slow for deep pages and how keyset pagination solves it."** OFFSET requires scanning and discarding N rows, making page N cost O(N). Keyset pagination uses a WHERE clause on indexed sort columns to seek directly to the starting point, making every page cost O(log N + page_size). For a table with 10 million rows, page 500,000 with OFFSET scans 10 million rows; with keyset pagination it performs an index seek and reads 20 rows. The total cost to iterate the entire table is O(N^2) with OFFSET vs O(N log N) with keyset.
@@ -101,6 +117,16 @@ def decode_cursor(cursor: str) -> tuple[str, int]:
 - **Slack's API Pagination Evolution:** Slack's engineering blog documents their migration from OFFSET-based pagination to cursor-based pagination across their APIs. They found that OFFSET pagination caused severe database performance issues as channels grew to contain millions of messages. Their cursor implementation uses opaque tokens that encode the message timestamp (Slack's `ts` field serves as both timestamp and unique identifier), and their API returns `response_metadata.next_cursor` for clients to pass in subsequent requests. The migration required a careful deprecation period where both pagination styles were supported.
 - **Stripe's List API:** Stripe's API is widely regarded as a model of good API design, and their list endpoints use cursor-based pagination with `starting_after` and `ending_before` parameters. For example, `GET /v1/charges?limit=10&starting_after=ch_abc123` returns the next 10 charges after the specified charge ID. Because Stripe IDs are time-ordered, this naturally provides chronological pagination. Their API explicitly documents that the `has_more` boolean indicates whether additional results exist beyond the current page.
 - **PostgreSQL Row Value Comparisons:** PostgreSQL natively supports tuple comparisons like `WHERE (created_at, id) > ('2024-01-15', 12345)`, which the query planner optimizes into an efficient index range scan on a composite `(created_at, id)` index. This is more efficient than the equivalent `WHERE created_at > '2024-01-15' OR (created_at = '2024-01-15' AND id > 12345)` because the tuple comparison maps directly to a single index boundary condition. This PostgreSQL feature makes keyset pagination particularly clean to implement compared to databases that require the expanded OR form.
+
+## Review questions
+
+**1. Which record is lost in the first query?**
+
+The row with ID seven shares the cursor timestamp.
+
+**2. What if the sort field changes while paging?**
+
+A row can cross the cursor. Use immutable ordering or a stable snapshot for a complete export.
 
 ## Useful Links
 

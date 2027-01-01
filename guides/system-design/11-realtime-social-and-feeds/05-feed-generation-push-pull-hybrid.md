@@ -95,6 +95,20 @@ def read_feed(user_id: int, cursor: float = float("inf"), limit: int = 20):
     return [pid for pid, _ in page], next_cursor
 ```
 
+## Budget fan-out per active reader
+
+One author has a million followers but only five percent read today. Materializing one entry per active reader can save writes if inactive readers can rebuild on return. Account for the later read cost too.
+
+```python
+followers, active = 1_000_000, 50000
+posts = 4
+print(followers * posts, active * posts)
+```
+
+```text
+4000000 200000
+```
+
 ## Common Interview Questions
 
 - How would you design the home feed for a Twitter-like application with 500 million users, where some accounts have over 50 million followers?
@@ -108,6 +122,16 @@ def read_feed(user_id: int, cursor: float = float("inf"), limit: int = 20):
 - **Twitter / X** -- Pioneered the hybrid push/pull approach for timeline generation. Regular users' tweets are fanned out to follower timelines (stored in Redis), while tweets from high-follower accounts are pulled and merged at read time. Twitter's timeline service processes millions of feed requests per second, each merging pushed and pulled content before applying a ranking model. Their move from pure chronological to ranked timelines significantly increased engagement.
 - **Instagram** -- Transitioned from a pure reverse-chronological feed to a ranked feed in 2016. Instagram uses a combination of fan-out-on-write for content from followed accounts and a separate "Explore" feed that uses collaborative filtering to surface content from accounts the user does not follow. Their ranking model considers hundreds of signals including relationship closeness, content type, and timeliness.
 - **Facebook (Meta)** -- Uses a sophisticated multi-stage feed ranking pipeline. Candidates are first collected from friends' posts, group posts, page posts, and ads. A lightweight first-pass model filters down thousands of candidates to hundreds, and a heavier model performs final ranking. The News Feed system is one of the most computationally intensive services at Meta, processing billions of ranking requests daily.
+
+## Review questions
+
+**1. Why can read-time merging still be expensive?**
+
+Readers following many high-volume authors may need many candidate lookups and a global sort.
+
+**2. How does an inactive reader catch up?**
+
+Keep an author history and merge recent posts from the last known position when the reader returns.
 
 ## Useful Links
 

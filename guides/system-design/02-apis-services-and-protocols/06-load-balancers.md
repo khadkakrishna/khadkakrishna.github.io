@@ -97,6 +97,22 @@ http {
 }
 ```
 
+## Balance work across unequal replicas
+
+A larger replica can absorb more concurrent requests. Normalize outstanding work by measured capacity before choosing a destination. Raw connection counts favor the small replica in this example.
+
+```python
+active = {"small": 3, "large": 5}
+slots = {"small": 4, "large": 12}
+print(min(active, key=active.get))
+print(min(active, key=lambda k: active[k] / slots[k]))
+```
+
+```text
+small
+large
+```
+
 ## Common Interview Questions
 
 - Explain the difference between L4 and L7 load balancing and give a scenario where each is appropriate.
@@ -110,6 +126,16 @@ http {
 - **Nginx at scale:** Nginx powers the infrastructure of companies like Netflix, Dropbox, and WordPress.com, handling millions of concurrent connections with minimal resource usage. Its event-driven architecture avoids the memory overhead of thread-per-connection models.
 - **AWS Application Load Balancer (ALB):** AWS ALB provides L7 load balancing as a managed service, supporting path-based and host-based routing, WebSocket support, and integration with AWS services. It abstracts away the operational burden of managing Nginx or HAProxy directly.
 - **HAProxy at GitHub:** GitHub uses HAProxy as their primary load balancer, chosen for its reliability, detailed statistics, and support for advanced health checking. HAProxy provides real-time metrics on backend health and connection states.
+
+## Review questions
+
+**1. When does normalized count still mislead?**
+
+Long-running exports and tiny reads consume different resources. Separate classes or track outstanding cost.
+
+**2. How does a new server get overloaded?**
+
+Its initial active count is zero. Ramp its weight while dependencies and caches warm.
 
 ## Useful Links
 

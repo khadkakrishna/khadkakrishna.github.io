@@ -110,6 +110,21 @@ orders = OrdersModule(LocalInventory())   # swap in RemoteInventory(...) when ex
 print(orders.place_order("sku-1", 3))
 ```
 
+## Measure a proposed service boundary
+
+A checkout loop makes one inventory lookup per line. Moving that function behind a network introduces a round trip on every iteration. Batch the contract before separating deployment units.
+
+```python
+items, trip_ms, work_ms = 12, 4, 1
+print(items * (trip_ms + work_ms))
+print(trip_ms + items * work_ms)
+```
+
+```text
+60
+16
+```
+
 ## Common Interview Questions
 
 - When would you choose a monolith over microservices, and what signals would tell you it is time to decompose?
@@ -123,6 +138,16 @@ print(orders.place_order("sku-1", 3))
 - **Shopify's modular monolith:** Shopify deliberately chose to keep their Ruby on Rails monolith rather than decompose into microservices, instead investing in modular architecture with clear component boundaries. This decision was driven by the observation that their team's productivity was higher with the monolith.
 - **Amazon's microservices origin story:** Amazon famously mandated in the early 2000s that all teams must expose their data and functionality through service interfaces. This "API mandate" from Jeff Bezos is often cited as the canonical case for microservices at organizational scale.
 - **Segment's return to the monolith:** Segment initially decomposed into microservices, found the operational overhead unsustainable for their team size, and migrated back to a monolith. Their blog post about this decision is one of the most cited cautionary tales about premature microservice adoption.
+
+## Review questions
+
+**1. Why can this estimate understate tail latency?**
+
+Queueing and retries affect every remote call. A slow dependency can stall the entire loop.
+
+**2. When is extraction worthwhile?**
+
+An independent scaling need or release cadence can justify the network and operational cost.
 
 ## Useful Links
 

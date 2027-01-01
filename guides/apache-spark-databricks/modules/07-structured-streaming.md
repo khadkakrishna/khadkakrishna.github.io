@@ -1318,7 +1318,7 @@ Delivery summary: Kafka source + Delta sink = exactly-once; Kafka source + Kafka
 10. Which operation is allowed in a stream-static join?
    - A. Full outer  B. Static left outer stream  C. Stream left outer static  D. Static-side stateful aggregation required
 
-<details>
+<details markdown="1">
 <summary>Answers</summary>
 
 1. B. The window closes when watermark (max event time minus 15 min) passes the window end 10:10.
@@ -1342,7 +1342,7 @@ Delivery summary: Kafka source + Delta sink = exactly-once; Kafka source + Kafka
 
 A retail pipeline reads store events from Kafka (3,000 events/s weekdays, near zero on weekends overnight) and writes 15-minute windowed counts in append mode with a 1-hour watermark to Delta. On Monday, Friday evening's last windows are still missing. Dashboards complain. What is happening, and what do you change?
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 The watermark is derived from max event time seen. After Friday night traffic ends, max event time stops advancing, so the watermark stalls at (last event time - 1h). Windows ending after that point stay open in append mode until new data arrives Monday.
@@ -1365,7 +1365,7 @@ late_p99 = (spark.read.table("main.bronze.events")
 
 A stream reads Kafka and writes with `foreachBatch` doing an `append` into a Delta Silver table (no MERGE). After a 20-minute broker outage and automatic job retry, Silver contains duplicates of ~1.2M rows. The job runs Databricks Workflows with retries=3. Why, and how do you fix it without changing the sink semantics for downstream readers?
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 `foreachBatch` is at-least-once. The batch was partially written (the function wrote several outputs, or a task failure happened after the Delta commit but before the Spark `commits/N` file was written), then retried with the same `batch_id`. Plain `append` has no idempotency.
@@ -1403,7 +1403,7 @@ joined = None
 # TODO: write to main.silver.attributed with a checkpoint, append mode
 ```
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 ```python
@@ -1450,7 +1450,7 @@ def upsert(batch_df, batch_id):
    .trigger(availableNow=True).start())
 ```
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 ```python
@@ -1486,7 +1486,7 @@ Reasoning: (1) in-batch dedupe is needed because MERGE fails when several source
 
 A stream computing distinct users per 1-hour window over 400M events/day (60M distinct users) uses `groupBy(window("ts","1 hour"), "user_id").count()` with a 24-hour watermark; executors (16 GB heap) crash with OOM every few days; batches slow down. Propose a redesign.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 Diagnosis: with a 24-hour watermark every (hour, user) group is retained 24 hours past window end; at up to 60M users per hour across 24+ hours, state reaches billions of rows in the HDFS-backed heap store. The watermark is far larger than needed (is true lateness 24h?).
@@ -1511,7 +1511,7 @@ agg = (events.withWatermark("ts", "15 minutes")
 
 A Kafka-reading query with default settings was down for 6 hours; topic has 40 partitions, 2.4B backlog messages. On restart the first batch runs for 2 hours, then the driver or executors fail with OOM/timeouts and the query keeps restarting from the same offsets. How do you recover?
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 Default `maxOffsetsPerTrigger` is unlimited, so the first batch tries to read the whole backlog and, because offsets are written before processing, every restart retries the same enormous batch. Recovery: restart with the same checkpoint but add `maxOffsetsPerTrigger` (changing rate limits is allowed). However, the **already planned batch N is replayed with its original offset range** (from `offsets/N`), regardless of the new limit. If that batch is the problem, you must either allocate more resources to get through it once, or (consciously, accepting reprocessing/loss decisions) delete the uncommitted `offsets/N` entry so the planner recomputes a bounded batch; this is safe only if `commits/N` does not exist and the sink did not commit that batch (for Delta check `DESCRIBE HISTORY` for the `epochId`/txn version). Document it as an incident action. Then keep `maxOffsetsPerTrigger` sized so that a batch completes in well under the trigger interval (e.g. 200M-ish rows is far too large; start from throughput measurements: `processedRowsPerSecond * target_batch_seconds`), temporarily scale the cluster, and use `availableNow` for catch-up runs. Prevention: always set rate limits.

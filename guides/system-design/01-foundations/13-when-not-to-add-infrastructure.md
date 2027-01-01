@@ -97,6 +97,21 @@ RETURNING jobs.id, jobs.payload;
 -- Revisit when measured throughput or fan-out outgrows this, not before
 ```
 
+## Check whether an index is enough
+
+The team proposes a cache for a slow lookup. Compare peak demand against measured sustainable throughput before and after indexing. Reserve 30% of total capacity for variation.
+
+```python
+demand = 600
+for capacity in (650, 1000):
+    print(demand <= 0.7 * capacity)
+```
+
+```text
+False
+True
+```
+
 ## Common Interview Questions
 
 - How do you decide whether to add a caching layer or optimize the existing database queries?
@@ -110,6 +125,16 @@ RETURNING jobs.id, jobs.payload;
 - **Stack Overflow's minimalist architecture:** Stack Overflow serves millions of requests per day with a remarkably simple architecture: a few SQL Server instances, Redis for caching, and Elasticsearch for search. Their team explicitly resists adding new infrastructure components, preferring to optimize what they have.
 - **Basecamp (37signals):** Basecamp built a multi-million-user product on a single Rails monolith with PostgreSQL, deliberately avoiding microservices and complex infrastructure. They attribute their small team's productivity to this simplicity.
 - **Segment's return to simplicity:** After decomposing into microservices and adding numerous infrastructure components, Segment found the operational burden unsustainable and consolidated back to a simpler architecture, improving both reliability and development velocity.
+
+## Review questions
+
+**1. Why does the first system fail this test?**
+
+It can serve the peak but misses the required reserve. The indexed version has room for 700 under the policy.
+
+**2. When should caching return to the discussion?**
+
+When measured repeat reads dominate origin load and the product can tolerate a defined freshness window.
 
 ## Useful Links
 

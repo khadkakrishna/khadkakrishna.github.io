@@ -1409,7 +1409,7 @@ A. Faster Spark  B. Lower DBU rate and no idle time on job compute  C. Better co
 **10.** In the clickstream sizing, why cap parallelism by Kafka partitions?
 A. Spark can't read more tasks  B. Each Kafka partition is read by one task per micro-batch (unless `minPartitions` splits), so partitions bound read parallelism  C. Kafka limits consumers  D. Delta limits files
 
-<details>
+<details markdown="1">
 <summary>Answers</summary>
 
 1. B - one task receives a huge share of the data; max >> median is the skew signature.
@@ -1442,7 +1442,7 @@ out = events.join(accounts, "account_id", "left")
 out.write.mode("overwrite").saveAsTable("main.gold.events_enriched")
 ```
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 Reasoning: `UNKNOWN` (30% of rows) and the enterprise account (2%) are hot keys; every row of a key lands in one shuffle partition. AQE skew-join splitting can help the stream side of a sort-merge join, but a 5B-row single key is far beyond what splitting recovers in the time budget, and the work on `UNKNOWN` is pure waste anyway. Remove the structural cause instead of fighting the optimiser:
@@ -1476,7 +1476,7 @@ Make the hot-key list data-driven (top-N keys > 0.1% of rows from a nightly `gro
 
 Context: stream at 45k events/s; after a deploy the query restarted with a *new* checkpoint (someone changed the path) and `startingOffsets=latest`. Three hours of data are missing from silver. Kafka retention is 3 days. Constraints: no duplicates in silver, fix within the hour.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 1. Stop the new query. Determine the gap: last committed offsets in the *old* checkpoint (`offsets/` + `commits/` dirs; the highest committed batch's offsets per partition), or `SELECT partition, max(offset) FROM bronze GROUP BY partition` if bronze stores Kafka metadata (it should - this is why we store `partition`/`offset`).
@@ -1512,7 +1512,7 @@ gap = (spark.read.format("kafka")
 
 Context: `main.sales.orders`, 3.2 TB, 180k files (18 MB avg), partitioned by `date, region, product` (41k partitions). Top query: `WHERE customer_id = ? AND order_ts >= current_date() - 30`. Medium serverless warehouse. Target < 5 s.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 Diagnosis: over-partitioning (41k partitions) -> tiny files; `customer_id` is not a partition or clustering column, so no data skipping; filter on `order_ts` prunes by date partition only if the predicate is on `date` column. Fix:
@@ -1540,7 +1540,7 @@ def load(run_date):
     df.write.mode("append").saveAsTable("main.silver.orders")   # BUG: not idempotent
 ```
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 ```python
@@ -1580,7 +1580,7 @@ Why correct: `replaceWhere` atomically deletes and inserts the slice in one Delt
 
 Context: `system.billing.usage` shows 52% all-purpose, 30% jobs, 12% SQL, 6% other. 38% of all-purpose DBUs occur between 20:00 and 06:00 with near-zero CPU. Many jobs scheduled with `existing_cluster_id`. A single warehouse (4X-Large) runs 24x7 with auto-stop disabled; average concurrency 3 queries.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 Prioritised plan with evidence:
@@ -1599,7 +1599,7 @@ Sum: ~ -35% to -40% from items 1-4 alone; 5-6 take it past 40% and keep it there
 
 Context: Feature table `user_stats_5m` built with `append` mode, 5-minute windows, 2-minute watermark; fraud model requires features < 30 s old. Observed lag 7+ minutes.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 Cause: `append` emits a window only after watermark passes its end: lag = window length + watermark delay + trigger. Options: (1) sliding 1-minute windows with 10 s watermark (less late data tolerance; features approximations), (2) `update` mode + `foreachBatch` MERGE into the online store/feature table so current partial aggregates are visible (consumers must accept revisions), (3) compute "last 5 minutes" at serving time from a recent-events table (on-demand feature), keeping streaming aggregates only for longer windows (1 h, 24 h) where staleness of 1-2 minutes is acceptable. Recommended: (3) for the 5-minute feature + streaming for longer windows; document the semantic change and parity-test against offline recomputation.

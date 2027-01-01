@@ -76,6 +76,21 @@ if __name__ == "__main__":
     print(f"Snowflake: {years:.0f} years of range, {per_sec:,} ids/s per node, {nodes} nodes")
 ```
 
+## Lease disjoint ID blocks
+
+Two generators reserve nonoverlapping ranges. During a coordinator outage each can issue only its remaining IDs. Gaps are harmless if uniqueness is the contract.
+
+```python
+a, b = range(20, 24), range(24, 28)
+print(set(a).isdisjoint(b))
+print(list(zip(a, b)))
+```
+
+```text
+True
+[(20, 24), (21, 25), (22, 26), (23, 27)]
+```
+
 ## Common Interview Questions
 
 - **"Design an ID generation service for a distributed system generating 10,000 writes per second across 100 nodes."** Interviewers expect you to reason about Snowflake-style IDs (which easily handle this throughput), discuss how machine IDs would be assigned (ZooKeeper, configuration, or derived from IP/port), and address clock skew. A strong answer mentions the bit allocation trade-offs and fallback behavior when the sequence counter overflows.
@@ -89,6 +104,16 @@ if __name__ == "__main__":
 - **Twitter Snowflake:** Twitter developed the original Snowflake service to generate unique IDs for tweets at massive scale. Each tweet ID is a 64-bit integer encoding a timestamp, datacenter ID, and machine ID. The system was designed to generate tens of thousands of IDs per second per process and has inspired ID generation at dozens of companies. The open-source release (now archived) became the reference implementation for time-ordered distributed IDs.
 - **Instagram's Sharded ID Generation:** Instagram needed IDs that were sortable by time, generated during the same database transaction as the row insert, and unique across their PostgreSQL shards. Their solution uses PostgreSQL's PL/pgSQL to compose a 64-bit ID from a custom-epoch millisecond timestamp (41 bits), a shard ID (13 bits), and an auto-incrementing sequence modulo 1024 (10 bits). This approach avoids a separate ID generation service while maintaining time-ordering.
 - **Discord's Message IDs:** Discord uses Snowflake-style 64-bit IDs for messages, channels, and other entities. The timestamp component allows Discord to efficiently query messages by time range using ID comparisons rather than separate timestamp columns. This design was critical when they migrated billions of messages from MongoDB to Cassandra, where the ID serves as the clustering key for time-ordered retrieval.
+
+## Review questions
+
+**1. Why can a retry after an uncertain reservation be dangerous?**
+
+The original reservation may have committed. Use a durable request ID or deliberately abandon the uncertain block.
+
+**2. How do you choose block size?**
+
+Multiply peak local issuance by the coordinator outage you want to tolerate and allow for refill time.
 
 ## Useful Links
 

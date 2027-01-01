@@ -110,6 +110,22 @@ print(discover("payments"))
 threading.Thread(target=watch, args=("payments", print), daemon=True).start()
 ```
 
+## Discard stale discovery updates
+
+A subscriber receives registry snapshots out of order. Applying a late snapshot would resurrect a drained endpoint. Accept only newer complete snapshots from the same revision history.
+
+```python
+revision = 0
+for rev, nodes in [(4, ["a", "b"]), (6, ["a"]), (5, ["b"])]:
+    if rev > revision:
+        revision, active = rev, nodes
+print(revision, active)
+```
+
+```text
+6 ['a']
+```
+
 ## Common Interview Questions
 
 - **What is service discovery and why is it needed in a microservices architecture?** In a microservices architecture, services are deployed across many hosts with dynamically assigned addresses. Service discovery provides a mechanism for services to register their locations and for clients to find them. Without it, you would need to hardcode or manually configure addresses, making the system fragile and unable to handle scaling, deployments, or failures gracefully. Service discovery enables elastic scaling, rolling deployments, and automatic failover.
@@ -129,6 +145,16 @@ threading.Thread(target=watch, args=("payments", print), daemon=True).start()
 - **Netflix Eureka**: Netflix's Eureka is a client-side service discovery system designed for AWS. Service instances register with Eureka servers and send periodic heartbeats. Eureka clients cache the registry locally and perform client-side load balancing using Ribbon. Eureka is designed for availability over consistency (AP in CAP terms): during a network partition, Eureka servers continue to serve stale data rather than becoming unavailable. This design choice reflects Netflix's philosophy that serving slightly stale discovery data is better than having no discovery at all.
 
 - **Apache Kafka metadata management**: Kafka relies on its metadata subsystem to manage broker registration, topic/partition configuration, partition-to-broker assignments, and consumer group coordination. Historically this was handled by ZooKeeper; since Kafka 3.x, the KRaft mode replaces ZooKeeper with an internal Raft-based metadata quorum. Every Kafka client must fetch metadata to know which broker hosts the leader for each partition. The metadata cache on each client is refreshed periodically and on errors, ensuring clients route produce and fetch requests to the correct brokers.
+
+## Review questions
+
+**1. Why can a snapshot skip revision five?**
+
+It describes the full current membership. Incremental deltas would need replay or a fresh snapshot.
+
+**2. What if the registry resets its counter?**
+
+Use a generation identifier and explicitly resynchronize across generations.
 
 ## Useful Links
 

@@ -122,6 +122,25 @@ db.put(b"k", b"v1"); db.put(b"k", b"v2")
 print(db.get(b"k"))  # b'v2'
 ```
 
+## Rebuild the key directory
+
+A Bitcask-style index keeps file number and byte offset for the newest value. During a chronological rebuild a tombstone removes the in-memory location. Replaying segments out of order could revive deleted data.
+
+```python
+directory = {}
+records = [(1, 0, "a", 8), (1, 8, "b", 6), (2, 0, "a", None)]
+for file, pos, key, size in records:
+    if size is None:
+        directory.pop(key, None)
+    else:
+        directory[key] = (file, pos, size)
+print(directory)
+```
+
+```text
+{'b': (1, 8, 6)}
+```
+
 ## Common Interview Questions
 
 - How does Bitcask achieve O(1) read latency for point lookups?
@@ -135,6 +154,16 @@ print(db.get(b"k"))  # b'v2'
 - **Riak KV (Basho)**: Bitcask was the default storage backend for Riak KV, a distributed key-value database. Riak's use of Bitcask demonstrated the pattern's effectiveness for operational workloads with bounded key spaces, like user session storage and configuration management.
 - **Riak TS**: The time-series variant of Riak also used Bitcask for certain workloads, leveraging its predictable latency for time-series data with known key structures.
 - **Teaching and prototypes**: Bitcask is widely used as a teaching example in database courses and textbooks (including Designing Data-Intensive Applications) because its simplicity makes the core concepts of log-structured storage accessible without the complexity of LSM-trees.
+
+## Review questions
+
+**1. Why retain a deletion record on disk?**
+
+Older segments may still contain the value during a later rebuild.
+
+**2. What limits the number of keys?**
+
+The in-memory directory grows with distinct live keys, including their metadata, even when values remain on disk.
 
 ## Useful Links
 

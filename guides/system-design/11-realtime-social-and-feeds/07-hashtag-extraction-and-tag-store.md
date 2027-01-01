@@ -88,6 +88,21 @@ print(extract_tags("Prep for #SystemDesign interviews, #systemdesign."))  # {'sy
 print(velocity("worldcup", 100))
 ```
 
+## Deduplicate tags within one post
+
+A post spells the same tag twice and uses mixed case. Count distinct post-tag relationships before updating a trending index. This deliberately small tokenizer supports word characters after a hash.
+
+```python
+import re
+posts = ["#Spark #spark", "#SQL #Spark"]
+pairs = {(tag.casefold(), i) for i, text in enumerate(posts) for tag in re.findall(r"#(\w+)", text)}
+print(sorted(pairs))
+```
+
+```text
+[('spark', 0), ('spark', 1), ('sql', 1)]
+```
+
 ## Common Interview Questions
 
 - How would you design a real-time trending hashtags feature that distinguishes genuinely emerging trends from perpetually popular tags?
@@ -101,6 +116,16 @@ print(velocity("worldcup", 100))
 - **Twitter/X** -- Pioneered hashtags as a discovery mechanism and built a sophisticated trending algorithm that considers geographic location, personalization, and velocity. Their system processes billions of tweets and computes per-region trending topics in near real time.
 - **Instagram** -- Uses hashtags as a primary discovery tool on the Explore page. Users can follow hashtags, which requires the system to maintain per-user subscription lists on top of the tag indexes. Instagram's tag pages blend algorithmic ranking with recency.
 - **TikTok** -- Hashtags drive challenge-based content discovery, where a single trending tag can generate millions of video submissions. Their system must handle extreme write bursts when a challenge goes viral and must integrate tag signals into the recommendation algorithm.
+
+## Review questions
+
+**1. Why include the post ID?**
+
+It suppresses repeated mentions within a post while retaining support from different posts.
+
+**2. What happens when the author edits the post?**
+
+Compare old and new tag sets and remove obsolete relationships as well as adding new ones.
 
 ## Useful Links
 

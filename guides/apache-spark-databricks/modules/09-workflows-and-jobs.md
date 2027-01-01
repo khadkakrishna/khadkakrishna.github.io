@@ -1190,7 +1190,7 @@ Under the hood: the operator POSTs `run-now` with the date parameter, receives a
 10. What is the primary cost reason to prefer job compute over all-purpose for scheduled ETL?
    - A. Lower DBU rate and automatic termination  B. Faster Spark  C. No VM bill  D. Free Photon
 
-<details>
+<details markdown="1">
 <summary>Answers</summary>
 
 1. B. Dependants of a failed task with `ALL_SUCCESS` are marked `UPSTREAM_FAILED` and not run.
@@ -1214,7 +1214,7 @@ Under the hood: the operator POSTs `run-now` with the date parameter, receives a
 
 A 6-task job (bronze, silver, gold, publish) shows SUCCESS every night, but on Tuesday the executive dashboard was empty. Investigation shows the bronze notebook caught a `ConnectionError` from the source API, logged it, and called `dbutils.notebook.exit("done")`; silver processed zero rows; gold overwrote yesterday's table with an empty one. The job has no timeouts or alerts on row counts. Fix the design.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 Root causes: swallowed exception, destructive overwrite with no gate, no data-quality or freshness alert.
@@ -1242,7 +1242,7 @@ def fetch(url, attempts=5):
 
 FinOps reports that a team's Databricks bill doubled: a nightly 40-minute job on 16 nodes now runs 35 minutes with Photon (DBU multiplier ~2x), and a new stream runs continuously on an all-purpose cluster to deliver 5-minute freshness. The team can accept 15-minute freshness. Analyse and propose actions.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 Photon: runtime fell about 12% but the DBU rate per node-hour roughly doubled, so DBU cost rose ~75% (DBU cost per run is proportional to time x rate: 35 x 2 = 70 vs 40 x 1 = 40, assuming a 2x multiplier; check your actual multiplier). VM cost fell 12%. Photon pays off only if runtime falls by more than the multiplier; here it does not. Action: disable Photon for this job (benchmark with `runtime_engine: STANDARD`) or find a workload where it helps (join/scan-heavy SQL), or reduce the node count.
@@ -1273,7 +1273,7 @@ You must reprocess 90 daily partitions of `prod.silver.events` using a notebook 
 
 Write the job spec and the `gen_dates` notebook.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 `gen_dates` notebook:
@@ -1323,7 +1323,7 @@ Reasoning: a dedicated job (not the nightly job) with its own spot-backed cluste
 
 Platform wants a policy for data engineers' job clusters: Photon optional; only standard access mode; DBR 15.x/16.x LTS only; node types limited to three i4i sizes; autoscale max 12; spot with on-demand driver; required tags `team` and `cost_center` (format `CC-1234`); no init scripts; auto-termination irrelevant for jobs. Write the policy JSON and the CLI commands to apply it, and explain what happens when a user violates it.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 ```json
@@ -1359,7 +1359,7 @@ Violation behaviour: creating/editing a cluster (or running a job whose `new_clu
 
 An external orchestrator calls `run-now` with a 30-second HTTP timeout; under API latency it retries and you find two concurrent runs of the nightly job loading the same partition, producing duplicate rows in a table that uses plain appends. Fix at both the orchestration and data layers.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 Orchestration layer: send an `idempotency_token` derived from the logical run (e.g. `orders-2026-01-01`); a retry with the same token returns the existing run instead of creating a new one. Set `max_concurrent_runs=1` with `queue.enabled=false` so duplicates are skipped, or use `queue` if triggers should serialise (the second then runs after the first, harmless only if idempotent). Raise the HTTP timeout and use SDK retry logic with backoff; poll for completion rather than relying on a single long call.
@@ -1380,7 +1380,7 @@ SELECT * EXCEPT (rn) FROM (
 
 A job processes `{{job.start_time.iso_date}}` partitions and fails on the 1st with "Path does not exist: .../dt=2026-02-01" because upstream lands files 30-90 minutes after midnight, but the job is scheduled at 00:15 UTC. Retries (3 x 5 min) all fail. Options?
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 The job starts before data exists; time-based schedules encode an assumption about upstream timing. Fix, in order of robustness: (1) switch to a **file arrival** or **table update** trigger (event-driven, with debounce); (2) keep a schedule but add a **sensor-like first task** that polls for the landing marker/partition with a bounded timeout (`timeout_seconds`) and fails loudly; (3) make processing watermark-driven ("process all available since last success") rather than date-driven so late data is picked up by the next run; (4) delay the schedule to the 99th percentile arrival plus margin if the upstream SLA is firm. Retries with a few minutes of spacing are the wrong tool unless sized above the arrival gap. Monthly-only failure might hint at upstream monthly batch jobs; add an alert on missing partitions for early detection.

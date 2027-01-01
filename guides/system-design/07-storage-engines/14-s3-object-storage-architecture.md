@@ -98,6 +98,23 @@ s3.put_bucket_lifecycle_configuration(Bucket=BUCKET, LifecycleConfiguration={"Ru
     "AbortIncompleteMultipartUpload": {"DaysAfterInitiation": 7}}]})
 ```
 
+## Publish parts as a single object
+
+A multipart upload has durable parts before it has a complete logical object. Validate the expected part set and assemble references in part order. Completion order can differ from byte order.
+
+```python
+parts = {2: b"cd", 1: b"ab"}
+expected = [1, 2, 3]
+print(set(expected) - parts.keys())
+parts[3] = b"ef"
+print(b"".join(parts[n] for n in expected))
+```
+
+```text
+{3}
+b'abcdef'
+```
+
 ## Common Interview Questions
 
 - How does S3 achieve 11 nines of durability?
@@ -111,6 +128,16 @@ s3.put_bucket_lifecycle_configuration(Bucket=BUCKET, LifecycleConfiguration={"Ru
 - **Netflix**: Stores petabytes of video content, analytics data, and machine learning training data on S3. Uses S3's lifecycle policies to transition infrequently accessed content to cheaper storage classes while keeping popular content in S3 Standard for low-latency streaming.
 - **Snowflake**: Uses S3 (and equivalent cloud object stores) as its primary storage layer. All table data is stored as immutable micro-partitions on S3, with Snowflake's metadata layer managing file locations, statistics, and access control.
 - **Databricks/Delta Lake**: Stores all lakehouse data on S3 as Parquet files managed by Delta Lake's transaction log. Leverages S3's strong consistency, multipart upload, and byte-range reads to provide ACID transactions and time travel over object storage.
+
+## Review questions
+
+**1. Why check part identity as well as count?**
+
+A retry could replace a part or supply an unexpected number. Validate the selected version and checksum.
+
+**2. How should abandoned uploads be handled?**
+
+Use a defined cleanup window and distinguish active uploads from expired ones before reclaiming parts.
 
 ## Useful Links
 

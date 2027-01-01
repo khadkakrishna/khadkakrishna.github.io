@@ -101,6 +101,24 @@ def handle_charge(conn, key, req_hash, amount, processor):
     return 200, result
 ```
 
+## Separate an attempt from a purchase
+
+A checkout form submits the same purchase twice after a timeout. A second purchase for the same amount must remain independent. Model a stored response keyed by logical operation, then compare with [Stripe’s idempotency documentation](https://docs.stripe.com/api/idempotent_requests).
+
+```python
+receipts = {}
+for key, cents in [("A", 500), ("A", 500), ("B", 500), ("A", 600)]:
+    args, result = receipts.setdefault(key, (cents, len(receipts) + 1))
+    print(result if args == cents else "conflicting request")
+```
+
+```text
+1
+1
+2
+conflicting request
+```
+
 ## Common Interview Questions
 
 - Explain how Stripe's idempotency key system works. Walk through what happens on the first request and on a retry.
@@ -114,6 +132,16 @@ def handle_charge(conn, key, req_hash, amount, processor):
 - **Stripe**: The originator of this pattern, using idempotency keys across their entire payment API to guarantee safe retries for the millions of businesses that process payments through their platform.
 - **PayPal**: Implements a similar idempotency mechanism for their payment APIs, using request IDs to prevent duplicate transactions across retries.
 - **AWS**: Uses request tokens (a form of idempotency key) in services like EC2 and CloudFormation to ensure that retried API calls do not create duplicate resources.
+
+## Review questions
+
+**1. Why avoid deriving the key from amount alone?**
+
+Two unrelated purchases can have identical amounts. The ID belongs to the user’s intended operation.
+
+**2. What does this dictionary leave out?**
+
+A real implementation needs durable storage, concurrent claim handling, an expiry policy and reconciliation with downstream effects.
 
 ## Useful Links
 

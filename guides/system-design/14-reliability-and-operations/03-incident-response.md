@@ -98,6 +98,19 @@ print(sev, POLICIES[sev].page, "MTTD", t.mttd(), "MTTR", t.mttr())
 # MTTD (30m) dominates MTTR (10m): faster alerting is the higher-leverage fix
 ```
 
+## Separate mitigation from recovery
+
+Errors begin at minute zero. An alert fires at seven and traffic shifts at twelve, but delayed orders finish at minute 37. Track user restoration separately from the initial mitigation so the backlog stays visible.
+
+```python
+start, detect, mitigate, clear = 0, 7, 12, 37
+print(detect - start, mitigate - detect, clear - mitigate)
+```
+
+```text
+7 5 25
+```
+
 ## Common Interview Questions
 
 - Walk through how you would handle a SEV1 incident where your primary database goes down during peak traffic.
@@ -111,6 +124,16 @@ print(sev, POLICIES[sev].page, "MTTD", t.mttd(), "MTTR", t.mttr())
 - **Google**: Formalized the incident commander model and blameless postmortem culture through their SRE practice, documented in the SRE Book. Their incident management process is the template that most tech companies now follow.
 - **PagerDuty**: Built an entire product around incident response automation and published their comprehensive incident response guide as open documentation, which many organizations adopt directly.
 - **Etsy**: Pioneered the "blameless postmortem" approach in the broader industry, emphasizing learning from incidents and sharing postmortems publicly to build a culture of transparency and continuous improvement.
+
+## Review questions
+
+**1. Which interval dominates this incident?**
+
+Clearing the backlog takes 25 minutes, longer than detection and mitigation together.
+
+**2. When should the incident close?**
+
+Verify the user-facing objective, reconcile pending work and assign owners for remaining follow-up actions.
 
 ## Useful Links
 

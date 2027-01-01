@@ -73,6 +73,21 @@ This S3 lifecycle configuration in JSON moves objects through tiers and expires 
 }
 ```
 
+## Find the retrieval break-even point
+
+Assume a hot tier costs 20 units per month and a cold tier costs four plus two per full restore. Include retrieval frequency before placing a frequently audited dataset in cold storage.
+
+```python
+for restores in (1, 8, 12):
+    print(restores, 20, 4 + 2 * restores)
+```
+
+```text
+1 20 6
+8 20 20
+12 20 28
+```
+
 ## Common Interview Questions
 
 - **"Design a storage architecture for a social media platform with 10 PB of user content and a $50,000/month storage budget."** This tests your ability to match data to tiers based on access patterns. Profile photos and recent posts (accessed frequently) go to hot/warm storage; posts older than 1 year go to cold; posts older than 3 years go to archive. Calculate the cost: if 2% is hot ($0.10/GB), 8% is warm ($0.03/GB), 30% is cold ($0.01/GB), and 60% is archive ($0.004/GB), total is approximately $47,600/month on 10 PB. Key details: CDN caching for hot content, async retrieval for archived content, and lifecycle policies managed via S3 or equivalent.
@@ -85,6 +100,16 @@ This S3 lifecycle configuration in JSON moves objects through tiers and expires 
 - **AWS S3 Intelligent-Tiering:** Amazon's S3 Intelligent-Tiering monitors access patterns at the object level and automatically moves objects between four access tiers (Frequent, Infrequent, Archive Instant, and Archive) based on observed access. Objects not accessed for 30 days move to Infrequent (40% savings), 90 days to Archive Instant (68% savings), and 180 days to Archive (95% savings). If an archived object is accessed, it is automatically promoted back to Frequent. This eliminates the need for manual lifecycle policies at the cost of a $0.0025 per 1,000 objects monitoring fee. For datasets with unpredictable access patterns, this is often the most cost-effective approach.
 - **Netflix's Content Delivery and Storage Tiering:** Netflix stores its massive content library across multiple storage tiers. Newly released and trending content is cached on SSDs in Netflix's Open Connect CDN appliances deployed in ISP networks worldwide (hot tier). The full content library is stored in cloud object storage (warm/cold). Encoding assets, source masters, and archival copies of content are stored in deep archive. Netflix's tiering is driven by content popularity metrics -- a show that spikes in popularity due to a new season release is automatically promoted to hotter tiers, while content that declines in viewership is gradually moved to colder tiers.
 - **Uber's Schemaless Datastore:** Uber built Schemaless, a fault-tolerant datastore on top of MySQL, to handle billions of trip records. Active trip data (used for ongoing rides, recent receipts, and customer support) resides in sharded MySQL on fast storage. Historical trip data is periodically migrated to a Hadoop-based data lake in Parquet format for batch analytics and compliance. The migration process uses change data capture to identify completed, aged-out trips and writes them to HDFS in compressed columnar format, reducing storage costs by approximately 90% compared to keeping all data in MySQL. A routing layer ensures queries are directed to the correct storage tier transparently.
+
+## Review questions
+
+**1. What happens at eight restores?**
+
+The cost advantage disappears. The hot tier may still deliver much faster recovery.
+
+**2. Which constraint can override lower cost?**
+
+A restore deadline shorter than the cold retrieval time requires a faster copy or a different recovery design.
 
 ## Useful Links
 

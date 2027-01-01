@@ -102,6 +102,22 @@ if __name__ == "__main__":
     print("global p99 ms:", round(merged.quantile(0.99), 1))
 ```
 
+## Compute a fleet percentile from requests
+
+One host handles 990 fast requests and a second handles ten slow ones. Use nearest-rank p99 on the combined stream and compare with the average of the two host percentiles.
+
+```python
+from math import ceil
+def p99(xs):
+    return sorted(xs)[ceil(0.99 * len(xs)) - 1]
+a, b = [5] * 990, [500] * 10
+print((p99(a) + p99(b)) / 2, p99(a + b))
+```
+
+```text
+252.5 5
+```
+
 ## Common Interview Questions
 
 - Why is averaging percentiles across multiple servers mathematically invalid? Give a concrete example where the average of p99 values is misleading.
@@ -115,6 +131,16 @@ if __name__ == "__main__":
 - **Datadog Distribution Metrics** -- Datadog uses DDSketch to compute globally accurate percentiles from metrics reported by thousands of agents. Each agent sends a sketch to the backend, which merges them to produce percentiles that are correct across the entire fleet, not just per-host.
 - **Prometheus + Grafana** -- Prometheus uses histogram buckets to approximate percentiles via the `histogram_quantile()` function. While less accurate than sketch-based approaches for arbitrary percentiles, it is widely adopted due to its simplicity and integration with the Prometheus ecosystem.
 - **Netflix Atlas** -- Netflix's telemetry system uses a combination of streaming sketches and time-windowed aggregation to monitor percentile latency across its microservice fleet. This system feeds into automated canary analysis that compares percentile distributions between the baseline and canary deployments.
+
+## Review questions
+
+**1. What if one fast request becomes slow?**
+
+With 989 fast values the 990th value becomes 500. The percentile jumps sharply.
+
+**2. How can distributed workers avoid sending raw observations?**
+
+Merge compatible histograms or quantile summaries and estimate the percentile after merging.
 
 ## Useful Links
 

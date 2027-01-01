@@ -108,6 +108,23 @@ class EdgeAggregator:
                 await self.publish(stream, dict(deltas))   # deltas, not totals
 ```
 
+## Coalesce updates for slow viewers
+
+A client can display only the latest total at each refresh. When messages carry cumulative counts, keep the newest sequence per window. A late frame should never move the displayed count backward within this increasing series.
+
+```python
+frames = [(2, 120), (4, 170), (3, 140), (4, 170)]
+seq, shown = 0, 0
+for version, total in frames:
+    if version > seq:
+        seq, shown = version, total
+print(seq, shown)
+```
+
+```text
+4 170
+```
+
 ## Common Interview Questions
 
 - Design a system that handles live emoji reactions for a streaming platform with 10 million concurrent viewers and peak reaction rates of 500,000 events per second. Walk through the architecture from client to backend.
@@ -121,6 +138,16 @@ class EdgeAggregator:
 - **Meta (Facebook/Instagram Live)** -- Meta's live reaction system processes millions of reactions per second during popular broadcasts. They use edge aggregation, sharded counters, and a custom pub/sub fan-out layer to deliver reaction animations to viewers with sub-second latency. Their architecture is described in their engineering blog posts about live video infrastructure.
 - **Twitch** -- Twitch handles massive chat and reaction volumes during popular streams (e.g., Twitch Plays Pokemon, major esports events). Their system uses a hierarchical fan-out architecture with edge servers that aggregate and distribute chat messages and reactions to hundreds of thousands of viewers per channel.
 - **YouTube Live** -- YouTube's live chat and reaction system uses a combination of client-side batching, server-side aggregation, and adaptive rate limiting to handle reaction bursts during major live events (product launches, sports, music premieres) while serving millions of concurrent viewers globally.
+
+## Review questions
+
+**1. Why would dropping earlier deltas give a wrong total?**
+
+Each delta contributes separate work. Only a replacement snapshot subsumes earlier frames.
+
+**2. What happens at a window reset?**
+
+Include the stream generation or window ID so an old frame cannot overwrite the new window.
 
 ## Useful Links
 

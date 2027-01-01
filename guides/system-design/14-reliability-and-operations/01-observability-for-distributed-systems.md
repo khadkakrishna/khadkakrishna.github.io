@@ -101,6 +101,21 @@ def charge_card(user_id: str):
         time.sleep(0.05)  # stand-in for the downstream call
 ```
 
+## Account for overlapping spans
+
+A root request lasts 120 ms. Its two children overlap between 40 and 70 ms. Adding child durations double-counts that interval. Measure the union when estimating time outside the two spans.
+
+```python
+root = 120
+children = [(10, 70), (40, 100)]
+covered = {t for a, b in children for t in range(a, b)}
+print(sum(b-a for a, b in children), len(covered), root - len(covered))
+```
+
+```text
+120 90 30
+```
+
 ## Common Interview Questions
 
 - How would you debug a latency spike that only affects 1% of requests in a microservices architecture?
@@ -114,6 +129,16 @@ def charge_card(user_id: str):
 - **Google**: Pioneered the Dapper distributed tracing system, which became the blueprint for open-source tools like Jaeger and Zipkin. Google also defined the RED and USE methods that are now industry standard.
 - **Uber**: Built an in-house observability stack including M3 (metrics platform) and Jaeger (open-source tracing), processing billions of spans and metrics per day across thousands of microservices.
 - **Netflix**: Uses Atlas, a custom in-memory dimensional time-series database, for real-time metrics and alerting, enabling sub-second queries across their global streaming infrastructure.
+
+## Review questions
+
+**1. Are the remaining 30 ms necessarily CPU work?**
+
+No. Gaps may include scheduling delays, uninstrumented I/O or missing spans.
+
+**2. What connects this trace to a deployment?**
+
+Attach a bounded release identifier to service telemetry and use trace IDs to locate individual requests in logs.
 
 ## Useful Links
 

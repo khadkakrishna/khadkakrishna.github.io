@@ -98,6 +98,22 @@ spec:
 # The stateful database is NOT in an HPA: scale it vertically (bigger instance) and add read replicas.
 ```
 
+## Find a shared scaling limit
+
+Each web instance handles 250 requests per second, but all instances share a database supporting 700 queries per second. Assume one database query per request and no other load.
+
+```python
+for nodes in (1, 2, 3, 6):
+    print(nodes, min(250 * nodes, 700))
+```
+
+```text
+1 250
+2 500
+3 700
+6 700
+```
+
 ## Common Interview Questions
 
 - When would you choose vertical scaling over horizontal scaling, and vice versa?
@@ -111,6 +127,16 @@ spec:
 - **Stack Overflow:** Famously runs on a small number of powerful servers (vertical scaling), handling millions of requests per day. Their engineering team deliberately chose vertical scaling to avoid distributed systems complexity, proving that many systems do not need horizontal scaling.
 - **Netflix on AWS:** Netflix horizontally scales hundreds of microservices across multiple AWS regions, using auto-scaling to handle the massive evening traffic peak (when North America starts streaming) and scaling back during off-peak hours.
 - **Shopify:** Uses a combination of both approaches -- vertically scaling their MySQL databases while horizontally scaling their Ruby on Rails application servers. When vertical database scaling reached its limits, they implemented a pod-based sharding architecture.
+
+## Review questions
+
+**1. What does the fourth server add?**
+
+Spare web capacity for failures. The database already bounds steady throughput.
+
+**2. What if each request needs two queries?**
+
+The database ceiling falls to 350 requests per second before accounting for contention.
 
 ## Useful Links
 

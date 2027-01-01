@@ -108,6 +108,24 @@ spec:
             / sum(rate(http_requests_total{app="checkout"}[2m]))
 ```
 
+## Find a canary regression hidden by traffic mix
+
+A canary handles one percent of traffic. A high failure rate there can barely move the fleet average. Compare the same operation and population in each release cohort before expanding.
+
+```python
+stable = (99, 99000)
+canary = (20, 1000)
+for bad, n in [stable, canary]:
+    print(bad / n)
+print((99 + 20) / 100000)
+```
+
+```text
+0.001
+0.02
+0.00119
+```
+
 ## Common Interview Questions
 
 - How would you design a deployment pipeline for a service that handles payment transactions, where any bug could result in financial loss?
@@ -121,6 +139,16 @@ spec:
 - **Netflix**: Pioneered progressive delivery with their Spinnaker deployment platform, which automates canary analysis, traffic shifting, and rollback across multiple cloud regions simultaneously.
 - **Facebook/Meta**: Uses a "dark launch" strategy extensively, routing production traffic to new backend systems for weeks before exposing them to users, enabling validation at scale.
 - **Google**: Employs a multi-stage rollout process where changes progress through small canary cells, regional deployments, and global rollout, with automated analysis gates at each stage.
+
+## Review questions
+
+**1. How much worse is the canary?**
+
+Its error rate is 2% versus 0.1% for the stable build, a twentyfold difference.
+
+**2. Why compare cohort composition?**
+
+A region or endpoint with naturally higher failure rates can confound release comparisons. Match traffic before attributing cause.
 
 ## Useful Links
 

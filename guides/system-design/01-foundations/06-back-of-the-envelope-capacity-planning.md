@@ -101,6 +101,21 @@ print(f"daily ingest: {human(daily_bytes)}, {retention_years}y x{replication}: {
 print(f"cache for hot set: {human(daily_bytes * hot_fraction)}")
 ```
 
+## Size for a burst and a failure
+
+Average traffic gives a baseline. Multiply by the assumed peak factor, use measured per-node throughput at the latency objective and reserve one node for failure.
+
+```python
+from math import ceil
+average = 8640000 / 86400
+peak = average * 6
+print(average, peak, ceil(peak / 220) + 1)
+```
+
+```text
+100.0 600.0 4
+```
+
 ## Common Interview Questions
 
 - Estimate the storage requirements for a system that stores 1 billion images with an average size of 200KB, retained for 5 years.
@@ -114,6 +129,16 @@ print(f"cache for hot set: {human(daily_bytes * hot_fraction)}")
 - **Google search:** Google processes roughly 100,000 searches per second. Back-of-the-envelope math on index size, per-query compute, and global latency targets directly shaped the design of Bigtable, GFS, and their data center placement strategy.
 - **Instagram photo storage:** When Instagram hit 1 billion users, engineers estimated storage needs by multiplying average photo size by photos per user per day, leading them to build a custom storage layer on top of S3 and a CDN architecture to serve images with low latency.
 - **Slack message storage:** Slack engineers estimate that their system handles billions of messages per day, and capacity planning for message storage, search indexing, and real-time delivery shaped their decision to use a combination of MySQL sharding and Solr indexing.
+
+## Review questions
+
+**1. What breaks if peak traffic triples?**
+
+Three surviving nodes supply only 660 requests per second against 1,800. Revisit the peak assumption.
+
+**2. Why benchmark at the latency target?**
+
+Maximum throughput near saturation may include more queueing than the service permits.
 
 ## Useful Links
 

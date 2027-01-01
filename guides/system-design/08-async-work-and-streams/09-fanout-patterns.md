@@ -96,6 +96,20 @@ def read_feed(user_id: str, limit: int = 50) -> list[str]:
     return feed[:limit]
 ```
 
+## Estimate the work behind one event
+
+One product update has ten thousand subscribers. Batches of 400 reduce queue messages but still require one delivery decision per subscriber. Size downstream capacity separately from queue capacity.
+
+```python
+from math import ceil
+audience, batch, rate = 10000, 400, 500
+print(ceil(audience / batch), ceil(audience / rate))
+```
+
+```text
+25 20
+```
+
 ## Common Interview Questions
 
 - Explain fanout-on-write vs. fanout-on-read. What are the tradeoffs?
@@ -109,6 +123,16 @@ def read_feed(user_id: str, limit: int = 50) -> list[str]:
 - **Twitter**: Uses a hybrid fanout approach. Tweets from normal users are fanned out on write to followers' pre-materialized timelines (stored in Redis). Tweets from celebrity accounts (high follower count) are merged in at read time. This hybrid approach handles the extreme variance in follower counts across their user base.
 - **Instagram**: Uses a similar hybrid approach for the feed, with fanout-on-write for most users and read-time merging for accounts with very large followings. Push notifications use a separate fanout pipeline through a messaging system.
 - **AWS SNS/SQS**: Used by thousands of companies for event-driven microservice architectures. An order-placed event published to SNS fans out to separate SQS queues for inventory management, payment processing, notification sending, and analytics -- each consumer operates independently.
+
+## Review questions
+
+**1. Does doubling batch size halve delivery time?**
+
+It reduces dispatch overhead. The downstream rate still imposes a twenty-second floor here.
+
+**2. How do partial retries avoid repeating successful effects?**
+
+Track delivery by event and recipient, then requeue only unfinished recipients.
 
 ## Useful Links
 

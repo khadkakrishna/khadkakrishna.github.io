@@ -81,6 +81,21 @@ pune_users = list(db.users.find({"address.city": "Pune"}))
 db.users.update_one({"_id": 42}, {"$set": {"plan": "pro"}})
 ```
 
+## Estimate the cost of embedding
+
+A profile contains a growing event history. If the API replaces the entire document for each append, the amount transferred grows with every write. Compare with individually keyed events of equal size.
+
+```python
+event_bytes = 100
+for count in (10, 100):
+    print(sum(range(1, count + 1)) * event_bytes, count * event_bytes)
+```
+
+```text
+5500 1000
+505000 10000
+```
+
 ## Common Interview Questions
 
 - **When would you choose Redis over MongoDB, and vice versa?** Choose Redis when you need sub-millisecond latency for simple key-based lookups (caching, sessions, counters). Choose MongoDB when you need to query data by various fields, perform aggregations, or store complex documents that evolve over time. Many systems use both together.
@@ -100,6 +115,16 @@ db.users.update_one({"_id": 42}, {"$set": {"plan": "pro"}})
 - **eBay uses MongoDB** for its product catalog and search suggestion features. Product listings have highly variable schemas -- a laptop listing has different attributes than a dress listing -- making MongoDB's flexible document model a natural fit. Secondary indexes on category, price, and seller enable rich query support for browsing and filtering.
 
 - **Slack combines both approaches** using MySQL as the system of record for messages, Redis for caching active channel data and presence information, and a search index for message search. The caching layer in Redis handles the high read volume of active conversations, while the persistent store handles the lower-volume but durability-critical write path.
+
+## Review questions
+
+**1. Does every document store rewrite the entire document?**
+
+No. This estimate assumes whole-document replacement. Measure partial updates separately.
+
+**2. What does splitting the events cost?**
+
+Reading a profile and history needs additional lookups and an explicit consistency policy.
 
 ## Useful Links
 

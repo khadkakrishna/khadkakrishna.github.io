@@ -87,6 +87,21 @@ for size in (1, 4, 16, 64, 256):
 # batch=1 is capacity-limited (~200/s); big batches reach the offered load but add latency
 ```
 
+## Price a staleness allowance
+
+A product page can tolerate a stale description but checkout needs current inventory. Split the two paths before estimating how much work a cache removes.
+
+```python
+reads, checkouts = 10000, 500
+for hit_rate in (0.8, 0.95):
+    print(reads - int(reads * hit_rate) + checkouts)
+```
+
+```text
+2500
+1000
+```
+
 ## Common Interview Questions
 
 - Explain the CAP theorem and give an example of a system that prioritizes availability over consistency.
@@ -100,6 +115,16 @@ for size in (1, 4, 16, 64, 256):
 - **Amazon DynamoDB:** DynamoDB was explicitly designed to prioritize availability and partition tolerance over strong consistency, reflecting Amazon's business requirement that the shopping cart must always be writable, even during network partitions.
 - **Google Spanner:** Spanner takes the opposite approach, using TrueTime (GPS and atomic clocks) to provide globally consistent reads, accepting higher latency as the tradeoff for strong consistency across data centers.
 - **Slack's migration from PHP to service-oriented architecture:** Slack documented their tradeoff between operational simplicity (monolith) and deployment independence (services), choosing to migrate incrementally only when specific scaling bottlenecks justified the added complexity.
+
+## Review questions
+
+**1. Why does origin traffic never reach zero?**
+
+Every checkout still validates inventory at the authority.
+
+**2. What happens during invalidation?**
+
+Simultaneous misses can erase most savings briefly. Coalesce refreshes per key and test cold starts.
 
 ## Useful Links
 

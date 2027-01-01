@@ -261,6 +261,25 @@
 
 ---
 
+## Guard an agent against a stalled loop
+
+A retrieval agent keeps asking for the same document under different wording. Count new evidence IDs instead of comparing prompt strings. Here the supervisor stops after two consecutive rounds without a new document and imposes an independent total budget.
+
+```python
+seen = set()
+stale = 0
+for step, batch in enumerate([{"a"}, {"a", "b"}, {"b"}, {"a"}], 1):
+    stale = 0 if batch - seen else stale + 1
+    seen.update(batch)
+    if stale >= 2 or step >= 6:
+        break
+print(step, sorted(seen))
+```
+
+```text
+4 ['a', 'b']
+```
+
 ## Week 4 Summary
 
 ### Key Concepts Mastered
@@ -317,7 +336,11 @@
 
 **Q4: Your agent needs to book a flight. It requires: (1) search flights, (2) select best option, (3) fill passenger details, (4) make payment. The model occasionally skips step 2 and books the first result. How do you ensure reliable multi-step execution?**
 
-**Answer:** **Problem**: The model treats steps as optional — it shortcuts to the goal (booking) without proper evaluation. **Solutions**: (1) **Explicit state machine (LangGraph)**: Define a graph with mandatory states: SEARCH → EVALUATE → FILL_DETAILS → CONFIRM → PAY. Each state must complete before transitioning to the next. The model cannot skip states because the graph structure enforces the flow. ```python workflow = StateGraph(FlightState); workflow.add_node("search", search_flights); workflow.add_node("evaluate", evaluate_options); workflow.add_edge("search", "evaluate")``` — no edge from search to pay. (2) **Human-in-the-loop**: At critical steps (evaluation, payment), pause and present options to the user. "I found 5 flights. Here are the top 3: [options]. Which would you like to book?" The user's selection confirms step 2 is complete. (3) **Checkpoint verification**: After each step, verify the output meets requirements before proceeding. After search: "Are there ≥2 results? If not, broaden search." After evaluate: "Has a specific flight been selected with price and times? If not, re-evaluate." (4) **Structured output per step**: Each step returns a typed output: SearchResult → EvaluatedOption → PassengerForm → PaymentConfirmation. The next step's input type enforces that the previous step completed properly. (5) **Separate LLM calls per step**: Don't rely on one long conversation to handle all steps. Each step gets its own prompt with specific instructions and the accumulated state. This prevents the model from "seeing ahead" and shortcutting. (6) **Irreversibility gates**: Before payment (irreversible action), always require explicit user confirmation. Never auto-execute destructive or costly actions.
+**Answer**
+
+Represent search, evaluation, selection, approval and booking as separate states. The evaluator records the alternatives and the reason for selecting one. Validate that the chosen fare belongs to that result set. Require the traveler to confirm the exact itinerary and price before the booking action.
+
+Persist each transition, including an expiry for the quoted fare. If the price changes, return to review. A retry after an uncertain booking outcome must reconcile the original booking reference before starting another purchase. Test the rejected transition from search straight to booking, as well as the happy path.
 
 ---
 
@@ -343,13 +366,37 @@
 
 **Q8: Your agent uses a web search tool, but the search API has rate limits (10 requests/minute). The agent tries to make 20 searches in a burst. How do you handle this?**
 
-**Answer:** **Solutions**: (1) **Rate limiter in the tool wrapper**: Implement a token bucket or sliding window rate limiter. The tool itself enforces the limit — queue excess requests and process them at the allowed rate. ```python class RateLimitedTool: def __init__(self, calls_per_minute=10): self.semaphore = asyncio.Semaphore(10); self.reset_interval = 60```. The agent doesn't need to know about rate limits — the tool handles it transparently. (2) **Inform the agent about limits**: Include in the tool description: "Limited to 10 searches per minute. Plan your searches carefully — batch related queries into single comprehensive searches." This reduces unnecessary calls. (3) **Query batching**: Instead of 20 individual searches, combine related queries: "latest AI news" + "machine learning trends" → single search: "latest AI and machine learning news and trends 2025." (4) **Caching layer**: Cache search results by query (exact match + semantic similarity). Many agent queries are variations of the same question. TTL: 1 hour for news, 24 hours for factual queries. (5) **Exponential backoff with retry**: When rate limited (429 response), wait 6s → 12s → 24s before retrying. Return a clear message: "Search temporarily unavailable, will retry in X seconds." (6) **Fallback tools**: If search is rate-limited, fall back to a cached knowledge base or a different search provider. (7) **Agent-level planning**: Use Plan-and-Execute to plan all searches upfront. The planner can consolidate redundant searches before execution begins. (8) **Cost/rate awareness in system prompt**: "You have a budget of 10 web searches per task. Use them wisely."
+**Answer**
+
+Enforce a rolling limit at the tool boundary. A semaphore caps concurrent work, but ten fast calls could release their permits and let another ten complete in the same minute. A rolling window records when requests were admitted.
+
+```python
+from collections import deque
+
+sent = deque()
+for second in [0] * 20 + [59, 60]:
+    while sent and sent[0] <= second - 60:
+        sent.popleft()
+    if len(sent) < 10:
+        sent.append(second)
+print(len(sent), list(sent))
+```
+
+```text
+1 [60]
+```
+
+Ten calls fit at second zero. The rest of the burst and the call at 59 are denied. At second 60 the original ten age out. In production, use a shared atomic decision for all workers on the same quota. Deduplicate related searches, bound the waiting queue and return a retry time when work cannot start within the request deadline.
 
 ---
 
 **Q9: Your agent needs to interact with a REST API that requires OAuth2 authentication with token refresh. How do you design the tool?**
 
-**Answer:** **Architecture**: The agent should never see or handle tokens directly. Authentication is handled entirely in the tool wrapper. (1) **Tool design**: The agent sees a simple tool: `crm_query(query: str) → dict`. No auth parameters exposed. The tool wrapper handles auth transparently. (2) **Token management layer**: Store tokens in a secure backend (not in the LLM context): `class OAuthToolWrapper: def __init__(self, client_id, client_secret, token_url): self.access_token = None; self.refresh_token = None; self.expiry = None`. On each tool call: check if token is expired → refresh if needed → make API call with valid token. (3) **Token refresh flow**: ```python def _ensure_valid_token(self): if self.expiry < time.time() - 60: # refresh 60s before expiry response = requests.post(self.token_url, data={"grant_type": "refresh_token", "refresh_token": self.refresh_token}); self.access_token = response.json()["access_token"]```. (4) **Error handling**: If refresh fails (401): initiate re-authentication flow. Don't expose auth errors to the agent — return: "Tool temporarily unavailable, please try again later." If the tool returns 403 (forbidden): return "You don't have permission to access this resource." (5) **Token storage**: Store refresh tokens in an encrypted secrets manager (AWS Secrets Manager, HashiCorp Vault). Never in environment variables, config files, or LLM context. (6) **Scope limitation**: Request minimal OAuth scopes. If the agent only needs to read CRM data, don't request write scopes. (7) **Per-user tokens**: In multi-user systems, each user has their own OAuth tokens. The tool wrapper receives user_id and retrieves the corresponding tokens. The agent can't access other users' data.
+**Answer**
+
+Give the agent a narrow business operation, such as finding a customer by an approved account ID. Resolve the caller’s authorized connection in the service layer. A maintained OAuth client should handle expiry and renewal. The model receives only the permitted business result or an actionable status.
+
+Keep credentials out of prompts, traces and tool errors. Serialize renewal for a given connection so parallel calls cannot replace newer state with an older response. If authorization has been revoked, stop and ask the user to reconnect through the normal consent flow. Test expiry, revocation and concurrent calls with a fake provider.
 
 ---
 
@@ -361,7 +408,11 @@
 
 **Q11: Your tool returns a 500KB JSON response from a database query. This exceeds the model's context window. How do you handle large tool outputs?**
 
-**Answer:** **Problem**: 500KB ≈ 125K tokens. Most models have 4K-128K context limits, and even if it fits, performance degrades with very long contexts. **Solutions**: (1) **Truncation with summary**: Return the first N rows (e.g., 20) plus a summary: "Returned 20 of 5,432 results. Total revenue: $X. Average: $Y. Use the filter tool to narrow results." This gives the model enough to work with while indicating more data exists. (2) **Server-side aggregation**: Don't return raw data. Compute aggregates in the tool: ```python def query_tool(sql): results = db.execute(sql); return {"row_count": len(results), "columns": results.columns, "summary_stats": compute_stats(results), "sample_rows": results[:10].to_dict()}```. The model gets structured insights, not raw data. (3) **Pagination**: Return page 1 with a cursor: `{"results": [...first 50...], "next_cursor": "abc123", "total": 5432}`. The model can call the tool again with the cursor to get more results if needed. (4) **Schema-aware filtering**: Let the model specify what columns and filters it needs upfront. Tool: `query(table, columns, where, limit)`. The model requests only what it needs. (5) **Two-step approach**: Step 1: Return only metadata (schema, row count, column statistics). Step 2: Based on the metadata, the model writes a more targeted query. (6) **External computation**: For analysis tasks, pipe the data through a code execution tool (Python sandbox) instead of feeding raw data to the LLM. The code produces a small result that the LLM can interpret. (7) **Streaming summaries**: Process the 500KB in chunks, summarize each chunk, then summarize the summaries (map-reduce pattern).
+**Answer**
+
+Start with the user’s question. For a total, run a parameterized aggregate on the authorized data and return the count, units, filters and time range. For a list, return a bounded page and a continuation reference. For a statistical summary, distinguish the full population from any sample.
+
+For example, if there are 5,432 matching orders and the response includes 20 examples, label both counts. Summing that page would answer a different question. Test empty results, oversized individual fields, and a page boundary where two records share the same timestamp. Apply byte and token limits after serialization.
 
 ---
 
@@ -375,7 +426,7 @@
 
 **Q13: Your customer support agent forgets what the user said 10 messages ago because the conversation exceeds the context window. Design a memory architecture.**
 
-**Answer:** **Three-tier memory system**: (1) **Working memory (in-context)**: The last 4-6 messages in their entirety. These are in the LLM's context window. The model has full fidelity on recent conversation. Cost: ~1000-2000 tokens. (2) **Short-term memory (conversation summary)**: After every 6 messages, summarize the older messages into a running summary using a cheap model (GPT-4o-mini). The summary includes: key facts mentioned, user preferences, decisions made, unresolved issues. Append new summary to previous summary. Keep to 500 tokens. This goes at the top of the system prompt. (3) **Long-term memory (persistent store)**: Use a vector database (Qdrant, Pinecone) or a dedicated service (mem0) to store important facts across conversations: user's name, preferences, past issues, product owned. Retrieve relevant memories via semantic search at the start of each conversation and inject into system prompt. **Implementation**: ```python context = [system_prompt, f"User profile: {long_term_memory}", f"Conversation summary: {short_term_summary}", *last_4_messages, current_message]```. **Memory extraction**: After each message, run a quick extraction: "What new facts about the user were mentioned? (name, preferences, issues)" → store in long-term memory. Use structured extraction (Pydantic model) to ensure consistent storage. **Memory decay**: Not all memories are equally important. Score by recency and relevance. Rarely-accessed memories decay and eventually get archived. **Privacy**: Allow users to view and delete their stored memories. Comply with GDPR right-to-erasure. Encrypt stored memories at rest.
+**Answer:** **Three-tier memory system**: (1) **Working memory (in-context)**: The last 4-6 messages in their entirety. These are in the LLM's context window. The model has full fidelity on recent conversation. Cost: ~1000-2000 tokens. (2) **Short-term memory (conversation summary)**: After every 6 messages, summarize the older messages into a running summary using a cheap model (GPT-4o-mini). The summary includes: key facts mentioned, user preferences, decisions made, unresolved issues. Append new summary to previous summary. Keep to 500 tokens. This goes at the top of the system prompt. (3) **Long-term memory (persistent store)**: Use a vector database (Qdrant, Pinecone) or a dedicated service (mem0) to store important facts across conversations: user's name, preferences, past issues, product owned. Retrieve relevant memories via semantic search at the start of each conversation and inject into system prompt. **Implementation**: `context = [system_prompt, f"User profile: {long_term_memory}", f"Conversation summary: {short_term_summary}", *last_4_messages, current_message]`. **Memory extraction**: After each message, run a quick extraction: "What new facts about the user were mentioned? (name, preferences, issues)" → store in long-term memory. Use structured extraction (Pydantic model) to ensure consistent storage. **Memory decay**: Not all memories are equally important. Score by recency and relevance. Rarely-accessed memories decay and eventually get archived. **Privacy**: Allow users to view and delete their stored memories. Comply with GDPR right-to-erasure. Encrypt stored memories at rest.
 
 ---
 
@@ -393,7 +444,7 @@
 
 **Q16: Your agent uses mem0 for memory management. A user says "Actually, my email is john@new.com, not john@old.com." How does the memory system handle updates vs. contradictions?**
 
-**Answer:** **mem0's approach**: mem0 automatically detects and resolves memory conflicts. When a new memory contradicts an existing one: (1) **Conflict detection**: mem0 embeds the new fact and searches for semantically similar existing memories. If it finds "email is john@old.com" with high similarity to "email is john@new.com", it detects a conflict. (2) **Resolution strategy**: mem0 uses an LLM to decide: should the old memory be updated, deleted, or should both coexist? For factual attributes (email, address, name), it updates — replaces old with new. For preferences that evolve ("likes Python" then "now prefers Rust"), it may keep both with timestamps. (3) **Implementation**: ```python m = Memory(); m.add("Email is john@new.com", user_id="john")``` → mem0 internally: (a) embeds the new fact, (b) retrieves similar memories, (c) finds conflict with john@old.com, (d) calls LLM: "Should I update, add, or keep both? Old: email john@old.com, New: email john@new.com" → LLM: "UPDATE", (e) replaces old memory with new one. **Challenges with mem0**: (1) **False conflicts**: "User works at Google" and "User interviewed at Google" — similar embeddings but different facts. mem0 might incorrectly merge these. Fix: add metadata tags (work_history, current_employment) to distinguish. (2) **Partial updates**: "User has 2 kids" → "User has 3 kids" — is this an update (had another child) or a correction? Without explicit user signal, assume it's a correction and update. (3) **Best practice**: When the user explicitly says "actually" or "correction", extract the old and new values explicitly, and perform a targeted update rather than relying on similarity search.
+**Answer:** **mem0's approach**: mem0 automatically detects and resolves memory conflicts. When a new memory contradicts an existing one: (1) **Conflict detection**: mem0 embeds the new fact and searches for semantically similar existing memories. If it finds "email is john@old.com" with high similarity to "email is john@new.com", it detects a conflict. (2) **Resolution strategy**: mem0 uses an LLM to decide: should the old memory be updated, deleted, or should both coexist? For factual attributes (email, address, name), it updates — replaces old with new. For preferences that evolve ("likes Python" then "now prefers Rust"), it may keep both with timestamps. (3) **Implementation**: `m = Memory(); m.add("Email is john@new.com", user_id="john")` → mem0 internally: (a) embeds the new fact, (b) retrieves similar memories, (c) finds conflict with john@old.com, (d) calls LLM: "Should I update, add, or keep both? Old: email john@old.com, New: email john@new.com" → LLM: "UPDATE", (e) replaces old memory with new one. **Challenges with mem0**: (1) **False conflicts**: "User works at Google" and "User interviewed at Google" — similar embeddings but different facts. mem0 might incorrectly merge these. Fix: add metadata tags (work_history, current_employment) to distinguish. (2) **Partial updates**: "User has 2 kids" → "User has 3 kids" — is this an update (had another child) or a correction? Without explicit user signal, assume it's a correction and update. (3) **Best practice**: When the user explicitly says "actually" or "correction", extract the old and new values explicitly, and perform a targeted update rather than relying on similarity search.
 
 ---
 
@@ -413,25 +464,51 @@
 
 **Q19: You're using LangGraph to build a multi-step research agent. The agent sometimes reaches a state where no edge condition matches, causing the graph to hang. How do you debug and prevent this?**
 
-**Answer:** **Debugging**: (1) **Enable tracing**: Use LangSmith integration to trace every node execution, state transition, and edge evaluation. Visualize the graph execution in LangSmith's UI — you'll see exactly where the graph stopped. (2) **State logging**: Log the full state at each node: `def node_fn(state): logger.info(f"Node X: state={state}"); ...`. Check if the state has unexpected values that no conditional edge handles. (3) **Edge condition coverage**: List all possible return values from conditional edge functions. Verify every value maps to a node. Common bug: the conditional function returns "complete" but the edge map only has "completed" (typo). **Prevention**: (1) **Default edge**: Always add a fallback/default edge in conditional routing: ```python workflow.add_conditional_edges("router", route_fn, {"search": "search_node", "answer": "answer_node"}, default="error_handler")```. Any unmatched condition goes to error_handler. (2) **Enum-based routing**: Use Python enums for edge labels instead of strings. Catches typos at compile time. ```python class Route(Enum): SEARCH = "search"; ANSWER = "answer"```. (3) **State validation**: At each node, validate the state before processing. If required fields are missing, route to an error recovery node. (4) **Max iterations**: Wrap the graph in a recursion limit: `app.invoke(input, config={"recursion_limit": 25})`. Prevents infinite loops. (5) **Checkpointing**: Use LangGraph's built-in checkpointing (MemorySaver or SqliteSaver). If the graph hangs, you can inspect the last checkpoint to see exactly what state caused the hang. (6) **Unit test edges**: Write tests for each conditional edge function with all possible state combinations.
+**Answer**
+
+Capture the node name, route label, state schema version and run ID. Avoid logging the full state. Replay the failing transition with a synthetic fixture. A silent stop may indicate an unmapped label, a valid terminal edge, a pending interrupt or a stalled dependency.
+
+```python
+targets = {"search": "retrieve", "answer": "respond"}
+def route(label):
+    return targets.get(label, "review")
+
+assert route("search") == "retrieve"
+assert route("completed") == "review"
+print(route("complete"))
+```
+
+```text
+review
+```
+
+Make the fallback a real, bounded node. Test every supported label against the registered destinations and verify that each path reaches a terminal state or a deliberate pause. See the [LangGraph graph API](https://docs.langchain.com/oss/python/langgraph/graph-api).
 
 ---
 
 **Q20: You need to implement human-in-the-loop approval in a LangGraph workflow. The agent should pause at certain nodes, wait for human input, then continue. How?**
 
-**Answer:** **LangGraph's built-in support**: (1) **interrupt_before / interrupt_after**: LangGraph supports node-level interrupts: ```python workflow.add_node("execute_action", execute); graph = workflow.compile(checkpointer=MemorySaver(), interrupt_before=["execute_action"])```. When the graph reaches "execute_action", it pauses and returns the current state. (2) **Resume flow**: The calling code receives the state, presents it to the human (via UI, Slack, email), collects approval, and resumes: ```python # Initial run result = graph.invoke(input, config={"configurable": {"thread_id": "1"}}); # Human reviews state, approves; # Resume graph.invoke(Command(resume="approved"), config={"configurable": {"thread_id": "1"}})```. (3) **Checkpointing is required**: Human-in-the-loop requires a checkpointer because the graph state must persist while waiting for human input. Use MemorySaver (in-memory, dev), SqliteSaver (local persistent), or PostgresSaver (production). (4) **State modification**: The human can not only approve/reject but also modify the state before resuming. Example: agent proposes an email draft → human edits the draft in the UI → modified state is sent back → graph continues with the edited draft. (5) **Timeout handling**: Set a timeout for human response. If no response in 30 minutes, route to a timeout handler (send reminder, escalate, or auto-reject). (6) **Selective interrupts**: Only interrupt for high-risk actions (payments, deletions, external communications). Low-risk actions (data queries, calculations) proceed automatically. Use a risk scorer node before the action node — if risk > threshold, route to human approval, otherwise proceed. (7) **Audit trail**: Log every human decision: {action_proposed, human_decision, timestamp, user_id}. Critical for compliance.
+**Answer**
+
+Use a durable checkpointer and a thread ID scoped to the authorized caller. A review node calls `interrupt` with the exact proposal and its revision. The caller displays the proposal and records an explicit decision. Resume the same thread using `Command(resume=decision)` and route approval, rejection and requested changes separately. The [LangGraph interrupts guide](https://docs.langchain.com/oss/python/langgraph/interrupts) documents the restart behavior.
+
+A resumed node starts again from its beginning. Keep external effects out of the code before the interrupt. In a separate execution node, verify that the approved revision is still current and use a durable operation identity. Test double submission, a stale approval and a process restart while the reviewer is away.
 
 ---
 
 **Q21: You built a LangGraph agent with 5 nodes. It works for simple queries but takes 30+ seconds for complex ones because nodes execute sequentially. How do you parallelize?**
 
-**Answer:** **LangGraph parallelization**: (1) **Fan-out / Fan-in pattern**: If nodes are independent, execute them in parallel. LangGraph automatically parallelizes nodes that don't depend on each other: ```python workflow.add_edge(START, "search_web"); workflow.add_edge(START, "search_db"); workflow.add_edge(START, "search_docs"); workflow.add_edge("search_web", "synthesize"); workflow.add_edge("search_db", "synthesize"); workflow.add_edge("search_docs", "synthesize")```. Three searches run in parallel, all feeding into synthesize. (2) **Subgraph parallelization**: Create independent subgraphs for independent tasks. The parent graph invokes them concurrently. (3) **Map-reduce**: For "process N items" tasks, use LangGraph's `Send` API: ```python def router(state): return [Send("process_item", {"item": item}) for item in state["items"]]```. Each item is processed in a separate node execution, potentially in parallel. Results are collected back into the parent state. (4) **Async execution**: Use async node functions (`async def node(state)`) with async LLM calls. Multiple LLM calls can be in-flight simultaneously. (5) **What can't be parallelized**: Nodes with data dependencies must be sequential. If node B needs node A's output, they can't run in parallel. Identify the critical path and optimize it. (6) **Caching**: If a node produces the same output for the same input (deterministic), cache its results. Skip re-execution on subsequent runs.
+**Answer**
+
+Measure individual node durations and list their data dependencies. If three retrievals take 4, 6 and 9 seconds, sequential execution spends 19 seconds on retrieval alone. In parallel the ideal retrieval time is nine seconds plus scheduling overhead. A later synthesis step still runs after those results arrive.
+
+Fan out independent branches and store their results under separate source IDs or a defined merge operation. Join them once before synthesis. Set a deadline per branch and decide which sources are mandatory. A slow optional source can yield a labeled partial result, while missing mandatory evidence should prevent a confident answer. Bound concurrency across simultaneous user requests.
 
 ---
 
 **Q22: You need to build a research agent that writes a report. The first draft is usually mediocre. How do you implement a self-improvement loop?**
 
-**Answer:** **Iterative refinement architecture (LangGraph)**: (1) **Graph structure**: ```Research → Draft → Review → {Accept: END, Revise: Draft}```. Three nodes: Researcher (gathers info), Drafter (writes report), Reviewer (evaluates quality). Conditional edge from Reviewer: if quality_score ≥ 8/10 → Accept → END. If score < 8 → Revise → Draft with feedback. (2) **Reviewer node**: A separate LLM call (or the same model with a different prompt) that evaluates the draft on specific criteria: factual accuracy (are claims supported by research?), completeness (all topics covered?), clarity (well-structured?), coherence (logical flow?). Returns: score (1-10) + specific feedback ("Section 3 lacks data to support the growth claim"). (3) **Feedback loop**: The Drafter receives: original instructions + research + previous draft + reviewer feedback. It revises specifically based on the feedback. Key: the feedback must be specific and actionable, not vague ("make it better"). (4) **Max iterations**: Limit to 3 revision cycles. After 3, accept the best draft (track quality scores per iteration). Diminishing returns after 2-3 iterations. (5) **Multi-reviewer**: Use 2-3 reviewers with different focuses (factual accuracy, writing style, completeness). The Drafter addresses all feedback in one revision. (6) **Specialization**: Separate research from writing. Researcher uses tools (web search, database). Drafter only writes based on research notes. This prevents the writer from hallucinating facts. (7) **Checkpointing**: Save each draft version. The user can request any version, not just the final one. Useful if over-revision removes good content.
+**Answer:** **Iterative refinement architecture (LangGraph)**: (1) **Graph structure**: `Research → Draft → Review → {Accept: END, Revise: Draft}`. Three nodes: Researcher (gathers info), Drafter (writes report), Reviewer (evaluates quality). Conditional edge from Reviewer: if quality_score ≥ 8/10 → Accept → END. If score < 8 → Revise → Draft with feedback. (2) **Reviewer node**: A separate LLM call (or the same model with a different prompt) that evaluates the draft on specific criteria: factual accuracy (are claims supported by research?), completeness (all topics covered?), clarity (well-structured?), coherence (logical flow?). Returns: score (1-10) + specific feedback ("Section 3 lacks data to support the growth claim"). (3) **Feedback loop**: The Drafter receives: original instructions + research + previous draft + reviewer feedback. It revises specifically based on the feedback. Key: the feedback must be specific and actionable, not vague ("make it better"). (4) **Max iterations**: Limit to 3 revision cycles. After 3, accept the best draft (track quality scores per iteration). Diminishing returns after 2-3 iterations. (5) **Multi-reviewer**: Use 2-3 reviewers with different focuses (factual accuracy, writing style, completeness). The Drafter addresses all feedback in one revision. (6) **Specialization**: Separate research from writing. Researcher uses tools (web search, database). Drafter only writes based on research notes. This prevents the writer from hallucinating facts. (7) **Checkpointing**: Save each draft version. The user can request any version, not just the final one. Useful if over-revision removes good content.
 
 ---
 
@@ -482,3 +559,17 @@
 **Q30: You're evaluating whether to use a standard RAG pipeline vs. fine-tuning the LLM on your domain documents. When should you choose each approach?**
 
 **Answer:** **RAG advantages**: (1) **Dynamic knowledge**: Documents can be added/removed/updated without retraining. Essential for knowledge bases that change frequently (support docs, product info, news). (2) **Attribution**: Can cite sources — "According to [Document X]..." Critical for regulated industries. (3) **No training cost**: Just embed and index documents. Hours to set up vs. days/weeks for fine-tuning. (4) **Factual accuracy**: Answers are grounded in retrieved text, reducing hallucination. (5) **Scale**: Can handle millions of documents. Fine-tuning can't memorize millions of documents reliably. **Fine-tuning advantages**: (1) **Behavior/style**: Teaching the model HOW to respond (tone, format, reasoning style). RAG teaches WHAT to know, fine-tuning teaches HOW to behave. (2) **Latency**: No retrieval step. Single model call. Faster by 200-500ms. (3) **Internalized knowledge**: For stable, foundational domain knowledge (medical terminology, legal reasoning patterns), fine-tuning embeds it in the model weights. Always available without retrieval. (4) **Complex reasoning**: Fine-tuning can teach multi-step domain-specific reasoning patterns that RAG + prompting can't. **Use RAG when**: Knowledge changes frequently, you need source citations, you have a large document corpus, accuracy is critical. **Use fine-tuning when**: You need to change the model's behavior/style, domain knowledge is stable, latency is critical, the knowledge fits in training data. **Best answer: use both**: Fine-tune for behavior + domain reasoning, RAG for factual grounding. Example: Fine-tune the model to understand legal reasoning patterns and terminology, but use RAG to retrieve specific case law and statutes. This combination outperforms either alone.
+
+## Review questions
+
+**1. Why keep the total budget?**
+
+Irrelevant new IDs can reset the progress counter forever. Bound tokens, elapsed time and tool calls independently.
+
+**2. How could a revised document be overlooked?**
+
+Include its revision in the identity when the same document can gain new evidence.
+
+**3. What should the agent return on exhaustion?**
+
+Report supported findings with their sources and name unresolved questions. A stop condition alone gives no evidence of task completion.

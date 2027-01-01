@@ -35,11 +35,11 @@
 
 ---
 
-# Core concepts
+## Core concepts
 
-## 1. Reading from and writing to S3 / ADLS Gen2 / GCS
+### 1. Reading from and writing to S3 / ADLS Gen2 / GCS
 
-### 1.1 Object stores are not file systems
+#### 1.1 Object stores are not file systems
 
 Everything in this module rests on one fact: S3, ADLS Gen2 and GCS are object stores (ADLS Gen2 with a hierarchical-namespace overlay). Spark was designed around HDFS semantics, and the Hadoop `FileSystem` connectors emulate those semantics on top of object APIs. The gaps show up as performance and correctness issues.
 
@@ -58,7 +58,7 @@ Consequences:
 - Directory listing cost scales with number of objects. Partition discovery on millions of small files is dominated by LIST calls.
 - Request rate limits: S3 supports ~3,500 PUT/COPY/POST/DELETE and ~5,500 GET/HEAD per second *per prefix*; ADLS has account-level ingress/egress and request limits; GCS has per-bucket scaling behaviour that grows with traffic (start-up ramp can return 429/503).
 
-### 1.2 Scheme and connector matrix
+#### 1.2 Scheme and connector matrix
 
 | Cloud | Use this scheme | Connector (OSS Spark) | On Databricks |
 |---|---|---|---|
@@ -68,7 +68,7 @@ Consequences:
 
 Legacy: `wasbs://` (Blob driver) and `adl://` (ADLS Gen1, retired) should not be used for new work. `s3n://` is long deprecated.
 
-### 1.3 OSS Spark configuration
+#### 1.3 OSS Spark configuration
 
 **S3A** (OSS Spark 3.5 ships against Hadoop 3.3.4; align `hadoop-aws` exactly with your Hadoop version or you get `NoSuchMethodError`/`ClassNotFoundException` for SDK classes).
 
@@ -127,7 +127,7 @@ On Databricks, never hard-code the secret; use `dbutils.secrets.get("scope", "ke
 
 **GCS**: on Dataproc/GKE the connector uses the node service account via metadata server. Off-GCP or for impersonation use `fs.gs.auth.type` / `google.cloud.auth.service.account.json.keyfile` (names vary by connector version, check the connector's CONFIGURATION.md).
 
-### 1.4 Delta on object stores: the log atomicity problem
+#### 1.4 Delta on object stores: the log atomicity problem
 
 Delta commits by writing `_delta_log/<version>.json` and requires *mutual exclusion*: exactly one writer may create version N.
 
@@ -143,7 +143,7 @@ spark.io.delta.storage.S3DynamoDBLogStore.ddb.region=us-east-1
 - S3 now supports conditional writes (`If-None-Match`); newer Delta/Databricks versions can use this. Verify your Delta version's release notes before dropping DynamoDB in OSS.
 - On Databricks, multi-cluster concurrent writes to S3-backed Delta tables are supported out of the box (the platform coordinates commits); do not apply the OSS DynamoDB setup there.
 
-### 1.5 Performance and cost practices
+#### 1.5 Performance and cost practices
 
 | Concern | Practice |
 |---|---|
@@ -155,7 +155,7 @@ spark.io.delta.storage.S3DynamoDBLogStore.ddb.region=us-east-1
 | Lifecycle to cold tiers | Never transition `_delta_log` or live data files to Glacier/Archive; Delta cannot read them. Use lifecycle rules only on `vacuum`-ed paths or raw landing data you have finished with. |
 | Read throughput | Columnar formats with predicate pushdown; `spark.sql.files.maxPartitionBytes` (default 128 MB) and `spark.sql.files.openCostInBytes` (default 4 MB) govern split sizing. |
 
-### 1.6 Reading with Databricks conveniences
+#### 1.6 Reading with Databricks conveniences
 
 ```python
 # Auto Loader over cloud storage (works on all three clouds)
@@ -173,9 +173,9 @@ Gotcha: path-based access to a location governed by Unity Catalog requires an ex
 
 ---
 
-## 2. IAM roles and service principals for cloud access
+### 2. IAM roles and service principals for cloud access
 
-### 2.1 The credential hierarchy (from worst to best)
+#### 2.1 The credential hierarchy (from worst to best)
 
 1. Static keys in code or Spark conf (leaks, rotation pain, no audit by principal). Avoid.
 2. Static keys in secret scopes referenced from cluster config. Better, still long-lived.
@@ -183,7 +183,7 @@ Gotcha: path-based access to a location governed by Unity Catalog requires an ex
 4. **Unity Catalog storage credentials** (IAM role / managed identity / GCP service account) with external locations and grants. Credentials are vended per request, scoped to the path and privilege; this is the target state.
 5. Short-lived federated identity for CI/CD (OIDC, workload identity federation) - no stored secrets at all.
 
-### 2.2 AWS
+#### 2.2 AWS
 
 **Instance profile (legacy cluster-level access)**
 
@@ -221,7 +221,7 @@ Permission policy: `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`, `s3:ListBu
 
 **IRSA / EKS**: for OSS Spark on EKS, use IAM Roles for Service Accounts; S3A's `WebIdentityTokenCredentialsProvider` (via the default chain) picks up the projected token.
 
-### 2.3 Azure
+#### 2.3 Azure
 
 | Mechanism | Scope | Notes |
 |---|---|---|
@@ -243,12 +243,12 @@ az role assignment create \
 
 If the storage firewall is on, the Databricks subnets need service endpoints or private endpoints, and (for serverless compute) the NCC (network connectivity configuration) private endpoint rules or firewall allow-listing must be set up.
 
-### 2.4 GCP
+#### 2.4 GCP
 
 - Cluster-level: the cluster runs as a Google service account (set in cluster config); grants on buckets apply to everyone on that cluster.
 - Unity Catalog: a storage credential is backed by a Databricks-generated Google service account; you grant it `roles/storage.legacyBucketReader` and `roles/storage.objectAdmin` (verify role names against current docs) on the bucket.
 
-### 2.5 Service principals in Databricks vs cloud
+#### 2.5 Service principals in Databricks vs cloud
 
 Two different things share the name:
 
@@ -267,7 +267,7 @@ w = WorkspaceClient()
 print(w.current_user.me().user_name)   # the SP's application id
 ```
 
-### 2.6 Pitfalls
+#### 2.6 Pitfalls
 
 - **Mixing credential models**: a cluster with an instance profile plus UC. In UC-enabled modes the cluster's instance profile may be ignored for UC-governed paths, while still used for non-UC paths on single-user/no-isolation clusters; the resulting "works on cluster A, not B" bugs are access-mode related.
 - **Missing KMS permissions** on SSE-KMS buckets: reads succeed on metadata, fail on data with `AccessDenied` from KMS.
@@ -276,9 +276,9 @@ print(w.current_user.me().user_name)   # the SP's application id
 
 ---
 
-## 3. DBFS — mounts and Unity Catalog volumes
+### 3. DBFS — mounts and Unity Catalog volumes
 
-### 3.1 What DBFS is
+#### 3.1 What DBFS is
 
 DBFS is a Databricks abstraction layer mapping `dbfs:/` paths onto cloud storage:
 
@@ -296,7 +296,7 @@ Current guidance (verify against docs for your workspace date):
 - New workspaces have the public DBFS root disabled/restricted; UC-enabled shared compute and serverless do not support FUSE `/dbfs` access to mounts the same way.
 - Replace with **external locations** (governed paths) and **volumes** (governed non-tabular files).
 
-### 3.2 Legacy mounts (know them for migration and interviews)
+#### 3.2 Legacy mounts (know them for migration and interviews)
 
 ```python
 configs = {
@@ -319,7 +319,7 @@ dbutils.fs.unmount("/mnt/raw")
 
 Problems: mount credentials are workspace-global; mounts are cached per cluster and go stale on credential rotation (`dbutils.fs.refreshMounts()`); no per-user audit trail on storage; not portable across workspaces; Terraform support is awkward (`databricks_mount`).
 
-### 3.3 Unity Catalog volumes
+#### 3.3 Unity Catalog volumes
 
 A volume is a UC securable (`catalog.schema.volume`) that governs a directory of arbitrary files.
 
@@ -359,7 +359,7 @@ with open("report.pdf", "rb") as f:
 
 Volumes are for **files**, not for tables: do not create Delta tables by path inside a volume (tables belong under managed storage or external-table locations; Databricks blocks overlapping table/volume paths).
 
-### 3.4 Migration playbook: mounts -> UC
+#### 3.4 Migration playbook: mounts -> UC
 
 ```
 1. Inventory      : dbutils.fs.mounts(); grep notebooks/jobs for "/mnt/"
@@ -377,9 +377,9 @@ Init scripts and libraries should also move: UC volumes (and workspace files) ar
 
 ---
 
-## 4. Unity Catalog external locations and storage credentials
+### 4. Unity Catalog external locations and storage credentials
 
-### 4.1 Object model
+#### 4.1 Object model
 
 ```
 Metastore (one per region per account)
@@ -394,7 +394,7 @@ Metastore (one per region per account)
 
 Managed storage root resolution for a managed table: schema `MANAGED LOCATION` -> catalog `MANAGED LOCATION` -> metastore root (if configured). Best practice today: do **not** rely on a single metastore root; assign a managed location per catalog (isolation, cost attribution, blast radius).
 
-### 4.2 DDL
+#### 4.2 DDL
 
 ```sql
 -- 1. Storage credential (usually created via UI/CLI/Terraform because it needs the cloud role ARN)
@@ -420,7 +420,7 @@ CREATE CATALOG finance MANAGED LOCATION 's3://acme-finance-lake/managed';
 -- (UI: "Test connection"; CLI: databricks external-locations validate / API validate)
 ```
 
-### 4.3 How access actually works (credential vending)
+#### 4.3 How access actually works (credential vending)
 
 ```
 User/Job on UC compute --> query planning sends (principal, table/path, op)
@@ -439,7 +439,7 @@ Properties worth stating in an interview:
 - Users never hold, see, or need cloud IAM rights to the bucket. Direct cloud access to the same bucket (e.g. an engineer's own AWS credentials) bypasses UC governance - so lock bucket policies to the UC role and break-glass admins only.
 - Path-based access is checked against the **longest matching** external location; overlapping external locations and tables nested under other tables' paths are rejected to keep governance unambiguous.
 
-### 4.4 External vs managed tables
+#### 4.4 External vs managed tables
 
 | Aspect | Managed | External |
 |---|---|---|
@@ -449,12 +449,12 @@ Properties worth stating in an interview:
 | Interop | Treated as owned by UC; direct path access discouraged | Other engines can read/write the path |
 | Use when | Default for new Delta tables | Data shared with non-Databricks writers, existing lake layout, regulatory placement |
 
-### 4.5 Federated and file-event features
+#### 4.5 Federated and file-event features
 
 - **Lakehouse Federation**: foreign catalogs (Snowflake, BigQuery, Postgres, MySQL, SQL Server, Redshift, Glue/Hive metastore federation, etc.) queried through UC with pushdown.
 - **File events on external locations**: UC can manage the notification infrastructure (queues/subscriptions) per external location so that Auto Loader (`cloudFiles.useManagedFileEvents`) and file-arrival triggers do not each need their own SQS/Event Grid setup. Check that your DBR/serverless version supports it.
 
-### 4.6 Pitfalls
+#### 4.6 Pitfalls
 
 - External location URL must be a prefix of table/volume paths; granting `CREATE EXTERNAL TABLE` without `READ FILES` is a valid combination but surprises users.
 - `s3://` vs `s3a://` mismatches in `LOCATION` can cause "location not covered by any external location" - register using the form UC expects (`s3://`) and use the same form in DDL.
@@ -464,9 +464,9 @@ Properties worth stating in an interview:
 
 ---
 
-## 5. Integrating with Azure Data Factory / AWS Glue / GCP Dataflow
+### 5. Integrating with Azure Data Factory / AWS Glue / GCP Dataflow
 
-### 5.1 Where each tool fits
+#### 5.1 Where each tool fits
 
 | Tool | Strength | Typical role next to Databricks |
 |---|---|---|
@@ -477,7 +477,7 @@ Properties worth stating in an interview:
 
 Rule of thumb: let the cloud-native service do what it is uniquely good at (connectors, on-prem gateway, existing Beam code) and avoid a second Spark engine for transformation when you already run Databricks.
 
-### 5.2 ADF -> Databricks
+#### 5.2 ADF -> Databricks
 
 ADF has Databricks activities: Notebook, Python, JAR, and (newer) Job activity that triggers a Databricks Workflow by job ID. Authentication to Databricks: linked service using an access token, managed identity, or service principal (managed identity / SP preferred).
 
@@ -502,7 +502,7 @@ Design guidance:
 - Pass run identity (`run_date`, batch id) as job parameters; never rely on "now()" inside notebooks for backfills.
 - Pass back outputs with `dbutils.notebook.exit(json.dumps(...))` for Notebook activities.
 
-### 5.3 AWS Glue
+#### 5.3 AWS Glue
 
 Three integration axes:
 
@@ -515,7 +515,7 @@ Three integration axes:
 spark.sql("SELECT * FROM glue_db.orders LIMIT 10")
 ```
 
-### 5.4 GCP Dataflow
+#### 5.4 GCP Dataflow
 
 Beam pipelines (Java/Python) read Pub/Sub, window/aggregate, write to GCS (Parquet/Avro) or BigQuery. Databricks consumption patterns:
 
@@ -523,7 +523,7 @@ Beam pipelines (Java/Python) read Pub/Sub, window/aggregate, write to GCS (Parqu
 - Dataflow template "Pub/Sub to GCS" for simple landing.
 - Databricks can read Pub/Sub via the built-in Pub/Sub source on recent runtimes (check runtime version) or via Spark connectors; for simple fan-in prefer Pub/Sub -> GCS -> Auto Loader.
 
-### 5.5 Handoff contract checklist
+#### 5.5 Handoff contract checklist
 
 ```
 - Landing path convention  : /<domain>/<source>/<ingest_date>/<batch_id>/file
@@ -538,9 +538,9 @@ Pitfall: object stores expose objects only when the PUT completes, but ADLS (wit
 
 ---
 
-## 6. Event-driven pipelines
+### 6. Event-driven pipelines
 
-### 6.1 Cloud event sources
+#### 6.1 Cloud event sources
 
 | Cloud | Object-created events | Fan-out/queue | Notes |
 |---|---|---|---|
@@ -548,7 +548,7 @@ Pitfall: object stores expose objects only when the PUT completes, but ADLS (wit
 | Azure | Blob events -> Event Grid subscription -> Storage Queue | Storage Queue | Needs `Storage Queue Data Contributor` + Event Grid contributor rights for auto-setup |
 | GCP | GCS Pub/Sub notifications | Pub/Sub subscription | Auto Loader creates topic + subscription |
 
-### 6.2 Auto Loader: directory listing vs file notification vs file events
+#### 6.2 Auto Loader: directory listing vs file notification vs file events
 
 ```
 cloudFiles.useNotifications = false (default)  -> directory listing
@@ -578,7 +578,7 @@ df = (spark.readStream.format("cloudFiles")
 
 Important semantics: events are at-least-once and can be lost/late; always schedule a periodic backfill (`cloudFiles.backfillInterval`) for completeness. Exactly-once file processing is achieved by Auto Loader's checkpoint (RocksDB file-state store keyed by path+mtime); `cloudFiles.allowOverwrites` controls whether a re-uploaded same-named file is reprocessed (default false).
 
-### 6.3 Databricks file arrival trigger
+#### 6.3 Databricks file arrival trigger
 
 A Workflow job trigger monitors a UC volume / external location path and starts the job when new files appear.
 
@@ -601,7 +601,7 @@ resources:
 
 Limits: the path must be in UC (volume or external location), polling-based with documented lag; not a substitute for sub-second event handling.
 
-### 6.4 Pushing events into other compute
+#### 6.4 Pushing events into other compute
 
 - **S3 event -> Lambda -> Databricks Jobs API `run-now`** with parameters: simple but you own retries/dedup/ordering. Use SQS between S3 and Lambda for buffering, and make `run-now` idempotent with `idempotency_token`.
 - **Event Grid -> Azure Function / Logic App -> Jobs API**: same pattern.
@@ -628,7 +628,7 @@ def handler(event, context):
 
 (Better: fetch the token from Secrets Manager / use OAuth M2M; `job_parameters` requires jobs defined with job-level parameters.)
 
-### 6.5 Design trade-offs
+#### 6.5 Design trade-offs
 
 | Need | Choose |
 |---|---|
@@ -639,16 +639,16 @@ def handler(event, context):
 
 ---
 
-## 7. Databricks on Azure — Azure-specific services
+### 7. Databricks on Azure — Azure-specific services
 
-### 7.1 Platform specifics
+#### 7.1 Platform specifics
 
 - First-party service (Azure Databricks): billed through Azure, Entra ID SSO native, Azure RBAC, one resource per workspace in a managed resource group.
 - Workspace storage: a managed storage account (DBFS root) in the managed resource group; customer data should live in your own ADLS Gen2 accounts.
 - Networking: VNet injection (two subnets: host/container, delegated to `Microsoft.Databricks/workspaces`), Secure Cluster Connectivity (no public IPs on nodes, "NPIP"), Private Link (front-end and back-end/transitive), NSG rules managed by the service.
 - Serverless: network connectivity configurations (NCC) and private endpoint rules to reach storage with firewalls.
 
-### 7.2 ADLS Gen2 + UC
+#### 7.2 ADLS Gen2 + UC
 
 ```
 Storage account (HNS enabled) --- container "lake"
@@ -660,7 +660,7 @@ UC storage credential --> external location abfss://lake@acct.dfs.core.windows.n
 
 Use hierarchical namespace always (atomic rename, ACLs, performance). Mind two ACL systems: Azure RBAC (coarse) and POSIX-like ACLs on the HNS (fine); with UC, rely on RBAC to the connector only and govern users through UC.
 
-### 7.3 Event Hubs (Kafka-compatible) with Structured Streaming
+#### 7.3 Event Hubs (Kafka-compatible) with Structured Streaming
 
 Event Hubs exposes a Kafka endpoint (port 9093, SASL_SSL, namespace in Standard tier or above). Use the built-in Kafka source rather than the legacy `azure-event-hubs-spark` connector.
 
@@ -681,7 +681,7 @@ raw = (spark.readStream.format("kafka")
 
 Notes: the `kafkashaded.` prefix applies on Databricks (shaded Kafka client); in OSS Spark use `org.apache.kafka...`. Event Hubs partitions = Kafka partitions (fixed at creation in Standard; dynamic in Premium/Dedicated). Throughput is governed by throughput units / processing units; consumer groups map to `kafka.group.id` (not recommended to set with Spark; Spark generates unique group ids and manages offsets in its checkpoint). Entra ID/OAuth auth via SASL OAUTHBEARER is preferred over connection strings.
 
-### 7.4 Synapse and Fabric
+#### 7.4 Synapse and Fabric
 
 - Synapse dedicated SQL pool connector: `com.databricks.spark.sqldw` format, staging through ADLS (`tempDir`), COPY statement under the hood. Legacy-ish; for new designs consider Lakehouse Federation or Fabric/OneLake.
 - Synapse Spark and Databricks both read Delta in ADLS; to share, use Delta tables in storage with separate catalogs, or Delta Sharing.
@@ -691,7 +691,7 @@ Notes: the `kafkashaded.` prefix applies on Databricks (shaded Kafka client); in
 - Key Vault: Key Vault-backed secret scopes (read-only from Databricks; created via UI/API using an Entra token).
 - Purview: lineage/catalog scanning of Databricks; UC lineage is the primary source.
 
-### 7.5 Azure pitfalls
+#### 7.5 Azure pitfalls
 
 | Symptom | Likely cause |
 |---|---|
@@ -703,15 +703,15 @@ Notes: the `kafkashaded.` prefix applies on Databricks (shaded Kafka client); in
 
 ---
 
-## 8. Databricks on AWS — AWS-specific services
+### 8. Databricks on AWS — AWS-specific services
 
-### 8.1 Platform specifics
+#### 8.1 Platform specifics
 
 - Control plane in Databricks' AWS account; data plane (clusters, S3 DBFS root bucket) in yours. Cross-account role for the workspace (EC2/VPC actions), credential configuration, storage configuration, network configuration (customer-managed VPC) objects registered at the account level.
 - Networking: customer-managed VPC with private subnets in at least two AZs, PrivateLink for the control plane (front-end and back-end), S3/STS/Kinesis VPC endpoints to cut NAT cost, secure cluster connectivity (relay). Egress to Maven/PyPI via firewall or internal mirrors.
 - Compute: EC2 instance types (Graviton supported), spot with fallback to on-demand (`availability: SPOT_WITH_FALLBACK`), EBS autoscaling, fleet instance types.
 
-### 8.2 S3 patterns
+#### 8.2 S3 patterns
 
 - One bucket per environment/domain with separate prefixes for `landing/`, `managed/`, `checkpoints/`, `tmp/`.
 - Enable bucket versioning only where needed; set lifecycle rule to abort incomplete multipart uploads (7 days) - they accrue cost silently, and failed Spark writes leave them behind.
@@ -719,7 +719,7 @@ Notes: the `kafkashaded.` prefix applies on Databricks (shaded Kafka client); in
 - S3 Express One Zone is not a drop-in for Delta logs; verify before using.
 - Block public access, enforce TLS (`aws:SecureTransport`) via bucket policy, restrict to VPC endpoint (`aws:sourceVpce`).
 
-### 8.3 Kinesis Data Streams
+#### 8.3 Kinesis Data Streams
 
 ```python
 df = (spark.readStream.format("kinesis")
@@ -735,11 +735,11 @@ parsed = df.selectExpr("CAST(data AS STRING) AS json", "approximateArrivalTimest
 
 Notes: the Kinesis source is Databricks-specific (not in OSS Spark). Shard throughput limits (1 MB/s or 1,000 records/s write per shard, 2 MB/s read shared across classic consumers) dominate design; enhanced fan-out (`consumerMode` = `efo`) gives each consumer a dedicated 2 MB/s/shard (verify option names for your DBR). Because of the throughput cap, many teams use MSK (managed Kafka) or Kinesis -> Firehose -> S3 -> Auto Loader for simpler scaling.
 
-### 8.4 Glue Data Catalog
+#### 8.4 Glue Data Catalog
 
 Options, in order of preference for new work: (1) UC as the catalog; Glue federated read-only for legacy tables; (2) hive_metastore backed by Glue for legacy workspaces. Do not let two catalogs write to the same Delta table location with divergent governance.
 
-### 8.5 Other AWS integrations
+#### 8.5 Other AWS integrations
 
 | Service | Integration |
 |---|---|
@@ -751,7 +751,7 @@ Options, in order of preference for new work: (1) UC as the catalog; Glue federa
 | CloudWatch | Cluster log delivery goes to S3/DBFS; ship to CloudWatch via agent/init script |
 | EMR | Migration source; map EMRFS/S3A configs to UC external locations |
 
-### 8.6 AWS pitfalls
+#### 8.6 AWS pitfalls
 
 - `java.nio.file.AccessDeniedException ... Bucket owner mismatch` on cross-account writes: enable `BucketOwnerEnforced`.
 - Throttling on S3 with `SlowDown`: reduce parallel writers to one prefix; compaction jobs scattered across many partitions can create bursts.
@@ -760,9 +760,9 @@ Options, in order of preference for new work: (1) UC as the catalog; Glue federa
 
 ---
 
-## 9. Terraform for Databricks
+### 9. Terraform for Databricks
 
-### 9.1 Provider layout
+#### 9.1 Provider layout
 
 Two provider configurations are needed because there are two API surfaces:
 
@@ -809,7 +809,7 @@ provider "databricks" {
 
 Layering advice: separate state files for (1) cloud foundation (VPC, buckets, IAM), (2) account/workspace creation, (3) UC metastore/catalog/grants, (4) workspace content (clusters/policies/jobs). Workspace-content providers depend on workspace URL that only exists after layer 2; mixing them in one root module causes provider-configuration ordering errors.
 
-### 9.2 Unity Catalog on AWS
+#### 9.2 Unity Catalog on AWS
 
 ```hcl
 resource "aws_iam_role" "uc_finance" {
@@ -864,7 +864,7 @@ resource "databricks_schema" "gl" {
 }
 ```
 
-### 9.3 Cluster policy, cluster, SQL warehouse, job
+#### 9.3 Cluster policy, cluster, SQL warehouse, job
 
 ```hcl
 resource "databricks_cluster_policy" "etl" {
@@ -929,7 +929,7 @@ resource "databricks_job" "daily_orders" {
 }
 ```
 
-### 9.4 Operating Terraform with Databricks
+#### 9.4 Operating Terraform with Databricks
 
 | Topic | Guidance |
 |---|---|
@@ -942,7 +942,7 @@ resource "databricks_job" "daily_orders" {
 | Secrets | `databricks_secret_scope` + `databricks_secret` write values into state; prefer Key Vault-backed scopes or create secrets out-of-band. |
 | Permissions | `databricks_permissions` is authoritative per object (it replaces all ACLs on that object) - include all principals or you wipe others. `databricks_grants` is authoritative for a securable; `databricks_grant` is additive per principal. |
 
-### 9.5 Azure notes
+#### 9.5 Azure notes
 
 ```hcl
 resource "azurerm_databricks_workspace" "this" {
@@ -984,9 +984,9 @@ resource "databricks_storage_credential" "azure" {
 
 ---
 
-## 10. CI/CD for Databricks
+### 10. CI/CD for Databricks
 
-### 10.1 What gets deployed
+#### 10.1 What gets deployed
 
 | Artefact | Mechanism |
 |---|---|
@@ -996,7 +996,7 @@ resource "databricks_storage_credential" "azure" {
 | SQL/DDL migrations | Versioned scripts executed by a job task or a migration tool (Flyway-style) |
 | Secrets | Out-of-band (Key Vault / Secrets Manager), never in repo |
 
-### 10.2 Asset Bundles
+#### 10.2 Asset Bundles
 
 A bundle is a `databricks.yml` plus source files that declaratively defines resources and deployment targets.
 
@@ -1084,7 +1084,7 @@ Under the hood: bundle deploy syncs files to the workspace `root_path`, uploads 
 
 `mode: development` vs `production`: development prefixes names, tags resources, disables schedules/triggers, and lets you override the cluster with `--compute-id`; production validates that `run_as`/`root_path` are set sensibly and applies stricter checks (e.g. git branch check when configured).
 
-### 10.3 GitHub Actions
+#### 10.3 GitHub Actions
 
 ```yaml
 name: deploy
@@ -1137,7 +1137,7 @@ jobs:
 
 Better still: use OIDC token federation (`DATABRICKS_AUTH_TYPE=github-oidc` with a federation policy on the service principal) to drop the stored client secret. Pin `setup-cli` to a version tag rather than `main` in real pipelines.
 
-### 10.4 Azure DevOps
+#### 10.4 Azure DevOps
 
 ```yaml
 trigger: { branches: { include: [main] } }
@@ -1158,7 +1158,7 @@ steps:
 
 (For Azure, the CLI supports Entra ID service principal auth via `ARM_*` env vars or Azure CLI/managed identity auth.)
 
-### 10.5 Testing strategy
+#### 10.5 Testing strategy
 
 ```
 unit tests      : pure-Python transformations on a local SparkSession or Databricks Connect (fast, no cluster for logic that is DataFrame-in/DataFrame-out)
@@ -1170,13 +1170,13 @@ rollback        : redeploy previous git tag; Delta time travel for data (RESTORE
 
 Gotchas: do not edit jobs in the prod UI (bundle redeploy overwrites); use `bundle deployment bind` to adopt existing resources; keep one bundle per deployable unit to avoid giant blast radius; use `git_source` jobs only if you accept runtime dependence on the Git provider's availability.
 
-### 10.6 Git folders (Repos) vs bundles
+#### 10.6 Git folders (Repos) vs bundles
 
 Git folders sync a branch into the workspace for development; bundles deploy a *versioned artefact set* for production. Production jobs should not point at a mutable branch in a user's Git folder.
 
 ---
 
-# Deep-dive Q&A
+## Deep-dive Q&A
 
 **Q1 (Intermediate). Why is the classic FileOutputCommitter a problem on S3, and how do Delta and the S3A committers address it?**
 
@@ -1252,9 +1252,9 @@ Isolation of lifecycle (checkpoints must never be vacuumed/lifecycle-expired), p
 
 ---
 
-# Worked examples
+## Worked examples
 
-## Worked example 1 — Secure multi-account S3 lakehouse with UC, end to end
+### Worked example 1 — Secure multi-account S3 lakehouse with UC, end to end
 
 Goal: a finance domain bucket, governed by UC, readable by analysts via tables only, writable by a pipeline service principal.
 
@@ -1305,7 +1305,7 @@ Under the hood: when an analyst queries `finance.gl.ledger`, UC verifies grants 
 
 Verification: `SELECT * FROM system.access.audit WHERE action_name = 'generateTemporaryTableCredential'` shows who requested credentials; `system.access.table_lineage` shows read/write lineage.
 
-## Worked example 2 — Event-driven landing-to-bronze pipeline with Auto Loader and a DAB
+### Worked example 2 — Event-driven landing-to-bronze pipeline with Auto Loader and a DAB
 
 Requirement: partner drops CSV files into `s3://acme-landing/orders/` at irregular times; 5-minute freshness; at-least-once delivery from partner (duplicates by re-upload).
 
@@ -1360,7 +1360,7 @@ resources:
 
 Silver dedups with MERGE on `order_id` (see Module 10). What happens under the hood: the file-arrival trigger polls the external location; when a new object appears it starts a run (serverless, here); Auto Loader consults its RocksDB file-state in the checkpoint, discovers new files via the notification queue (plus periodic backfill), reads them, and the Delta commit is atomic. If the job fails halfway, rerun is safe: the stream checkpoint ensures each file contributes to exactly one successful commit; duplicates from partner re-uploads of *different* file names are removed in silver.
 
-## Worked example 3 — Terraform + Bundle + GitHub Actions promotion flow
+### Worked example 3 — Terraform + Bundle + GitHub Actions promotion flow
 
 Layout:
 
@@ -1389,7 +1389,7 @@ Under the hood: `bundle deploy` (a) uploads files to `${workspace.root_path}`, (
 
 ---
 
-# Cheat sheet
+## Cheat sheet
 
 | Area | Item | Value / Command |
 |---|---|---|
@@ -1415,7 +1415,7 @@ Under the hood: `bundle deploy` (a) uploads files to `${workspace.root_path}`, (
 
 ---
 
-# Quiz
+## Quiz
 
 **1.** Which Azure role must a UC access connector's managed identity hold to read/write ADLS data?
 A. Contributor  B. Storage Blob Data Contributor  C. Reader  D. User Access Administrator
@@ -1447,7 +1447,7 @@ A. Encrypt payloads  B. Avoid duplicate runs on retried triggers  C. Select clus
 **10.** In `mode: development` a bundle:
 A. Applies prod schedules  B. Prefixes resource names and pauses schedules/triggers  C. Deletes state  D. Requires service principal
 
-<details>
+<details markdown="1">
 <summary>Answers</summary>
 
 1. B - data-plane role is required; Contributor is management plane only.
@@ -1465,13 +1465,13 @@ A. Applies prod schedules  B. Prefixes resource names and pauses schedules/trigg
 
 ---
 
-# Scenario-based problems
+## Scenario-based problems
 
-## Scenario 1 — "Permission denied only in prod" (debugging)
+### Scenario 1 — "Permission denied only in prod" (debugging)
 
 Symptoms: A nightly job reading `s3://acme-finance-lake/curated/ledger` via an external table succeeds in dev, fails in prod with `Input path ... overlaps with ... / PERMISSION_DENIED: User does not have READ FILES on External Location`. Same code, same bucket naming. Prod job runs as service principal `etl-prod-sp`. 40 TB table, 6 downstream consumers.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 Reasoning: dev works because the developer is a metastore admin / owner of the external location, or because dev has a legacy instance profile. In prod the SP only has what was granted.
@@ -1494,11 +1494,11 @@ GRANT READ FILES ON EXTERNAL LOCATION finance_ext TO `etl-prod-sp`;
 Codify in Terraform `databricks_grants` so dev/prod do not drift.
 </details>
 
-## Scenario 2 — Slow, expensive writes to S3 with throttling (debugging)
+### Scenario 2 — Slow, expensive writes to S3 with throttling (debugging)
 
 Symptoms: A 6 TB daily Parquet (not Delta) write to `s3a://lake/curated/events/dt=.../hr=.../` takes 3 hours; logs show `503 Slow Down` and a long tail after tasks finish at 100%. Cluster is idle for the last 70 minutes. 20,000 output files per day.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 Diagnosis: the idle tail is job commit renaming (copy+delete) 20,000 files via FileOutputCommitter; 503s come from high request concurrency against a few prefixes; too many tiny files (6 TB / 20k = 300 MB is fine, but check the distribution; hr-level partitioning with skew could make many files tiny).
@@ -1519,7 +1519,7 @@ Fixes in order:
 ```
 </details>
 
-## Scenario 3 — Coding: idempotent trigger Lambda
+### Scenario 3 — Coding: idempotent trigger Lambda
 
 Constraints: S3 -> SQS -> Lambda; messages can be delivered more than once; each object must produce exactly one job run; job id 4242 accepts parameter `object_key`.
 
@@ -1535,7 +1535,7 @@ def handler(event, context):
         # TODO: trigger the Databricks job run
 ```
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 Derive the token from the object identity (bucket, key, etag/sequencer) rather than the SQS message id, since S3 itself can emit duplicate notifications with different message ids. Tokens must be <= 64 characters. Handle partial failures by raising only for failed messages (use batch item failures).
@@ -1580,7 +1580,7 @@ def handler(event, context):
 Why it works: the same (key, etag) always yields the same token; Databricks returns the existing run for a repeated token, so retries and duplicate events do not create duplicate runs. (Idempotency tokens are retained for a limited window, so also make the job idempotent.) Better alternative at scale: skip Lambda and use Auto Loader / file-arrival triggers.
 </details>
 
-## Scenario 4 — Coding: migrate mount-based code to UC safely
+### Scenario 4 — Coding: migrate mount-based code to UC safely
 
 Situation: 300 notebooks use `/mnt/raw/...` and `/mnt/curated/...`. Mounts point to `abfss://raw@acct...` and `abfss://curated@acct...`. Prod must keep running during migration; zero edits to 300 notebooks in one release is not possible.
 
@@ -1592,7 +1592,7 @@ def p(path: str) -> str:
     return f"/mnt/{path}"
 ```
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 Strategy: introduce a path resolution layer with a feature flag, migrate data governance first, then flip. Steps: create credential + external locations for both containers; create external volumes over the same paths (`/Volumes/main/raw/raw_files`) so *no data copy* is needed; convert Delta data to tables via `CREATE TABLE ... LOCATION`; flip the resolver; remove mounts after one release cycle.
@@ -1621,11 +1621,11 @@ CREATE TABLE main.curated.orders USING DELTA
 Validation: run both modes on a canary job and diff row counts/checksums; grep for remaining `"/mnt/"` strings in CI (a lint step fails the build when new ones appear); flip `PATH_MODE=uc` per job via bundle variables; finally `dbutils.fs.unmount` and revoke the mount SP. Where code uses tables, prefer `spark.table("main.curated.orders")` over any path.
 </details>
 
-## Scenario 5 — Terraform drift and a destroyed ACL
+### Scenario 5 — Terraform drift and a destroyed ACL
 
 Symptoms: After a routine `terraform apply`, a team loses access to a shared SQL warehouse and two jobs; engineers say they had been added manually via the UI last week. Environment: 1 workspace, 40 jobs, 12 warehouses, 3 platform engineers.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 Cause: `databricks_permissions` is authoritative; UI-added principals not in HCL are removed on apply. Immediate recovery: re-add via UI/API, then codify. Prevent recurrence:
@@ -1644,11 +1644,11 @@ resource "databricks_permissions" "wh_use" {
 5. Use `terraform plan -generate-config-out` / the exporter to import existing objects.
 </details>
 
-## Scenario 6 — Event Hubs stream stalls after a week
+### Scenario 6 — Event Hubs stream stalls after a week
 
 Symptoms: A streaming job reading Event Hubs via the Kafka endpoint runs fine, then at ~7 days begins failing with authentication errors; restarts succeed. Connection string stored in a Key Vault-backed scope. Cluster is a long-lived job cluster.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 Probable causes: (1) the SAS key was rotated in Event Hubs and the cluster's config (captured at start through the JAAS string) is stale; the secret is read once at query start; (2) a policy-based token expiry. Remedies: restart the query on a schedule or on auth failure (job with retries re-reads the secret); prefer OAUTHBEARER with a managed identity/service principal and the Kafka OAuth callback handler, so tokens refresh in-process; alert on `StreamingQueryListener` termination; set job `max_retries` with a restart-on-failure policy. Do not hardcode the connection string in Spark conf.
@@ -1656,7 +1656,37 @@ Probable causes: (1) the SAS key was rotated in Event Hubs and the cluster's con
 
 ---
 
-# References
+## Reconcile an interrupted cloud transfer
+
+A successful listing only describes objects present at a point in time. Use an immutable source manifest with version identifiers. A name present at both ends may still refer to a stale copy.
+
+```python
+expected = {"a": 3, "b": 4, "c": 2}
+copied = {"a": 3, "b": 2, "extra": 1}
+print(sorted(k for k, v in expected.items() if copied.get(k) != v))
+print(sorted(copied.keys() - expected.keys()))
+```
+
+```text
+['b', 'c']
+['extra']
+```
+
+## Review questions
+
+**1. Why compare against a pinned manifest?**
+
+A changing source can otherwise make a complete copy look incomplete or mix generations.
+
+**2. When can a reader switch prefixes?**
+
+Validate content and permissions, then publish the new manifest pointer as a single guarded update.
+
+**3. Should extra objects be deleted immediately?**
+
+First check ownership, retention and references from older snapshots. A difference report alone cannot authorize removal.
+
+## References
 
 - Apache Spark documentation: https://spark.apache.org/docs/latest/
 - Spark Cloud Integration guide: https://spark.apache.org/docs/latest/cloud-integration.html

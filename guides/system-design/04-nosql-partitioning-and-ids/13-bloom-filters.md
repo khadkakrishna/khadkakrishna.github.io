@@ -92,6 +92,23 @@ if __name__ == "__main__":
     print(f"measured false positive rate: {fp:.2%}")           # close to 1%
 ```
 
+## Construct a false positive by hand
+
+Use precomputed bit positions to isolate the membership test. Two inserted keys collectively set every bit required by an absent third key. A positive answer must be verified when exact membership matters.
+
+```python
+bits = set()
+for positions in [(1, 4), (2, 5)]:
+    bits.update(positions)
+for query in [(1, 5), (1, 6)]:
+    print(set(query).issubset(bits))
+```
+
+```text
+True
+False
+```
+
 ## Common Interview Questions
 
 - **"Explain how a Bloom filter works and when you would use one."** A Bloom filter uses a bit array and multiple hash functions to test set membership. Inserting an element sets k bit positions; querying checks those same positions. If any bit is 0, the element is definitely absent. If all are 1, it is probably present (with a configurable false positive rate). Use cases include database read optimization (avoiding disk reads for absent keys), deduplication (detecting already-seen items in a stream), and security (checking URLs against blocklists). The key value proposition is extreme space efficiency for membership testing.
@@ -105,6 +122,16 @@ if __name__ == "__main__":
 - **Google Bigtable's SSTable Filters:** Google's Bigtable paper describes using Bloom filters to reduce the number of disk accesses for read operations. Each SSTable is paired with an in-memory Bloom filter. When a tablet server handles a read, it checks Bloom filters to identify which SSTables might contain the requested row. Google reported that Bloom filters significantly reduced the number of disk seeks, particularly for rows that do not exist -- a common case in many workloads. This optimization has been adopted by virtually every LSM-tree-based storage system, including LevelDB, RocksDB, HBase, and Cassandra.
 - **Chrome Safe Browsing:** Google Chrome uses a local Bloom filter to check every URL the user visits against a set of known malicious URLs. The Bloom filter is downloaded and updated periodically (it compresses to a few megabytes). If a URL tests negative against the Bloom filter, it is guaranteed safe and no network request is needed. Only URLs that test positive (including false positives) are sent to Google's servers for a full check. This design protects user privacy (most URLs are never sent to Google) while maintaining security (no malicious URL is missed).
 - **Medium's Recommendation Deduplication:** Medium uses Bloom filters to track which articles a user has already seen, preventing the recommendation system from showing the same article twice. Each user has a Bloom filter that is updated as they view articles. When generating recommendations, candidate articles are checked against the user's Bloom filter, and any that test positive (already seen or false positive) are filtered out. The occasional false positive means a user might miss a recommendation they have not seen, but this is far less disruptive than showing duplicates, and the memory savings over maintaining a full set per user are enormous at scale.
+
+## Review questions
+
+**1. Why can the second lookup skip storage?**
+
+Bit six is unset. With complete insertion and no unsafe deletions an inserted key could not lack that bit.
+
+**2. Why avoid clearing shared bits on delete?**
+
+Another key may depend on them. Use counts with correct deletion bookkeeping or rebuild from live records.
 
 ## Useful Links
 

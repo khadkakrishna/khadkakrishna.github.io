@@ -110,6 +110,21 @@ message OrderEvent {
 }
 ```
 
+## Estimate serialization overhead
+
+Compare two measured payload sizes under the same call rate. This isolates transfer volume. Encoding CPU, compression, framing and connection reuse can dominate elapsed time in a real comparison.
+
+```python
+calls = 2000
+for payload in (900, 360):
+    print(calls * payload / 1_000_000, "MB/s")
+```
+
+```text
+1.8 MB/s
+0.72 MB/s
+```
+
 ## Common Interview Questions
 
 - When would you choose gRPC over REST, and when would REST be the better choice?
@@ -123,6 +138,16 @@ message OrderEvent {
 - **Google Cloud APIs:** Google offers both REST and gRPC interfaces for most of their cloud services, allowing developers to choose the style that fits their needs. Internally, Google services communicate almost exclusively via gRPC (and its predecessor, Stubby).
 - **Netflix:** Netflix uses gRPC for internal service-to-service communication (with protobuf schemas) while exposing REST APIs for their public-facing interfaces consumed by client applications on various devices.
 - **Envoy proxy:** Envoy, widely used in service meshes, natively supports both HTTP/REST and gRPC, enabling transparent protocol translation. It can accept gRPC from clients and route to REST backends, or vice versa.
+
+## Review questions
+
+**1. Does the smaller message prove lower latency?**
+
+No. Measure serialization, queueing and network time for the same schema and clients.
+
+**2. Why might a public API still use JSON?**
+
+Human inspection and broad client support can outweigh the bandwidth savings.
 
 ## Useful Links
 

@@ -99,6 +99,20 @@ for p in lint(reqs):
     print(p)   # -> N1: not measurable -> 'The redirect should be fast'
 ```
 
+## Turn “fast” into a test
+
+A feed must render within 200 ms on at least 95% of attempts. Counting only successes rewards dropping slow requests. Include timeouts in the denominator unless the contract explicitly excludes them.
+
+```python
+times = [150] * 94 + [300] + [None] * 5
+good = sum(t is not None and t <= 200 for t in times)
+print(good / len(times) >= 0.95)
+```
+
+```text
+False
+```
+
 ## Common Interview Questions
 
 - How would you approach a system design problem where the requirements are intentionally vague?
@@ -112,6 +126,16 @@ for p in lint(reqs):
 - **Twitter/X redesigning their timeline:** When Twitter moved from a purely chronological feed to an algorithmic one, the requirements clarification phase had to reconcile the needs of casual readers (who wanted relevance) with power users (who wanted recency), leading to a toggle feature.
 - **Stripe's API design:** Stripe is famous for its developer-friendly APIs. This quality stems directly from rigorous requirements clarification that centered developer experience as a first-class requirement alongside correctness and security.
 - **Amazon's two-pizza team principle:** Amazon's organizational structure forces requirements clarification at the team level, where each small team must clearly define what their service does, what it does not do, and what contracts it exposes to other teams.
+
+## Review questions
+
+**1. Would excluding timeouts change the decision?**
+
+Yes. 94 of 95 completed attempts pass, but only 94 of 100 users got timely results.
+
+**2. What remains ambiguous?**
+
+Specify device class, load, measurement window and whether timing ends at server response or visible render.
 
 ## Useful Links
 

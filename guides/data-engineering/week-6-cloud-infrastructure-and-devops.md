@@ -181,6 +181,23 @@
 
 ---
 
+## Check capacity during a rolling deployment
+
+An infrastructure change replaces two workers at once. Compare surviving capacity against peak load while replacements start. Assume each healthy worker has already been benchmarked at the target latency.
+
+```python
+from math import ceil
+workers, peak, per_worker = 8, 650, 100
+needed = ceil(peak / per_worker)
+print(workers - needed)
+print((workers - 2) * per_worker >= peak)
+```
+
+```text
+1
+False
+```
+
 ## Scenario-Based Interview Questions — Week 6
 
 ### Q1. Your Terraform plan shows it wants to destroy and recreate a production RDS database because someone changed the `engine_version` parameter. The database has 500GB of critical data. How do you handle this?
@@ -193,12 +210,14 @@ Some parameters in AWS RDS are "force new" — changing them requires creating a
 **Safe handling:**
 
 1. **Check if it's an in-place upgrade:**
+
    ```hcl
    # Minor version: 13.4 → 13.12 (usually in-place, apply_immediately or maintenance window)
    # Major version: 13.x → 16.x (requires special handling)
    ```
 
 2. **For major version upgrades — use lifecycle rules:**
+
    ```hcl
    resource "aws_db_instance" "production" {
      engine_version = "16.2"
@@ -212,6 +231,7 @@ Some parameters in AWS RDS are "force new" — changing them requires creating a
    ```
 
 3. **Perform the upgrade outside Terraform:**
+
    ```bash
    # Use AWS CLI for major version upgrade (in-place, not destroy)
    aws rds modify-db-instance \
@@ -251,10 +271,12 @@ Some parameters in AWS RDS are "force new" — changing them requires creating a
 **Proper handling:**
 1. **Wait for the lock to release.** Legitimate applies typically take minutes.
 2. **Check who holds the lock:**
+
    ```bash
    terraform force-unlock <lock-id>  # Only if the holder crashed/died
    ```
 3. **Use a CI/CD pipeline for applies** — only one pipeline runs at a time:
+
    ```yaml
    # GitHub Actions with concurrency control
    concurrency:
@@ -324,6 +346,7 @@ dbt run --select broken_model
 **Prevention — CI/CD guardrails:**
 
 1. **CI pipeline runs dbt on every PR:**
+
    ```yaml
    # .github/workflows/dbt-ci.yml
    - name: dbt build (dev)
@@ -334,6 +357,7 @@ dbt run --select broken_model
    ```
 
 2. **Data testing gate:**
+
    ```yaml
    - name: dbt test
      run: dbt test --select state:modified+
@@ -341,6 +365,7 @@ dbt run --select broken_model
    ```
 
 3. **Row count comparison:**
+
    ```yaml
    - name: Compare row counts
      run: |
@@ -349,6 +374,7 @@ dbt run --select broken_model
    ```
 
 4. **Required reviewers for critical models:**
+
    ```yaml
    # CODEOWNERS
    models/gold/fct_revenue.sql @data-platform-leads
@@ -362,6 +388,7 @@ dbt run --select broken_model
    - If tests fail, staging is discarded — production unchanged.
 
 6. **Rollback mechanism:**
+
    ```bash
    # Keep previous model versions
    dbt run --select fct_revenue --full-refresh --vars '{"schema_suffix": "_rollback"}'
@@ -422,6 +449,7 @@ task_b = PythonOperator(
 **Fixes:**
 
 1. **Move compute to the same region as data (best):**
+
    ```bash
    # Move the Spark/EMR cluster to us-east-1
    # $0 for same-region S3 access
@@ -430,6 +458,7 @@ task_b = PythonOperator(
 
 2. **If compute MUST stay in us-west-2:**
    - **S3 Cross-Region Replication:** Replicate only the datasets that the west-2 cluster reads:
+
      ```hcl
      resource "aws_s3_bucket_replication_configuration" "replicate" {
        role = aws_iam_role.replication.arn
@@ -451,6 +480,7 @@ task_b = PythonOperator(
    - Predicate pushdown: filter early to reduce data movement.
 
 4. **Use VPC endpoints:** While this doesn't reduce cross-region costs, it reduces intra-region NAT Gateway costs:
+
    ```hcl
    resource "aws_vpc_endpoint" "s3" {
      vpc_id = aws_vpc.main.id
@@ -466,6 +496,7 @@ task_b = PythonOperator(
 **Answer:**
 
 1. **Reduce image size:**
+
    ```dockerfile
    # Before: 5GB (full Ubuntu + all packages)
    FROM python:3.11-slim  # Start from slim base (~150MB vs ~800MB)
@@ -486,6 +517,7 @@ task_b = PythonOperator(
    Target: < 1GB image.
 
 2. **Pre-pull images on nodes:**
+
    ```yaml
    # DaemonSet that pre-pulls the image on all nodes
    apiVersion: apps/v1
@@ -504,6 +536,7 @@ task_b = PythonOperator(
 3. **Use ECR/GCR in the same region** as the Kubernetes cluster. Cross-region image pull adds latency.
 
 4. **Image caching on nodes:**
+
    ```yaml
    # Kubernetes kubelet config
    imageGCHighThresholdPercent: 85
@@ -512,6 +545,7 @@ task_b = PythonOperator(
    ```
 
 5. **Scale proactively, not reactively:**
+
    ```yaml
    # HPA based on scheduled scaling (scale up BEFORE the peak)
    apiVersion: autoscaling/v2
@@ -541,6 +575,7 @@ task_b = PythonOperator(
 **Solution — Split into smaller, independent state files:**
 
 1. **Split by layer (recommended structure):**
+
    ```
    terraform/
    ├── networking/        # VPC, subnets, security groups (rarely changes)
@@ -558,6 +593,7 @@ task_b = PythonOperator(
    ```
 
 2. **Cross-module data sharing via `terraform_remote_state` or outputs:**
+
    ```hcl
    # In airflow/main.tf: read networking outputs
    data "terraform_remote_state" "networking" {
@@ -576,6 +612,7 @@ task_b = PythonOperator(
    ```
 
 3. **Use Terragrunt for DRY multi-environment management:**
+
    ```
    environments/
    ├── terragrunt.hcl       # Common config
@@ -628,6 +665,7 @@ ALTER TABLE orders ALTER COLUMN new_col SET NOT NULL;
 **Safe migration process:**
 
 1. **Test on a staging copy first:**
+
    ```bash
    # Restore production snapshot to staging
    aws rds restore-db-instance-from-db-snapshot --db-instance-identifier staging-test
@@ -635,6 +673,7 @@ ALTER TABLE orders ALTER COLUMN new_col SET NOT NULL;
    ```
 
 2. **Set timeouts to prevent blocking:**
+
    ```sql
    SET lock_timeout = '10s';        -- Abort if can't acquire lock in 10 seconds
    SET statement_timeout = '7200s';  -- Abort if takes > 2 hours
@@ -643,6 +682,7 @@ ALTER TABLE orders ALTER COLUMN new_col SET NOT NULL;
 3. **Run during low-traffic period** (if possible).
 
 4. **Monitor during migration:**
+
    ```sql
    SELECT * FROM pg_stat_progress_create_index;  -- PostgreSQL 12+
    -- Shows: blocks_done, blocks_total, phase
@@ -660,12 +700,14 @@ ALTER TABLE orders ALTER COLUMN new_col SET NOT NULL;
 **Common causes:**
 
 1. **XCom bloat:** Tasks pushing large data through XComs. The `xcom` table has grown to tens of GBs.
+
    ```sql
    SELECT pg_size_pretty(pg_total_relation_size('xcom'));
    -- If > 1GB, it's a problem
    ```
 
 2. **Task instance history:** Millions of rows in `task_instance` and `dag_run` tables from years of history.
+
    ```sql
    SELECT COUNT(*) FROM task_instance;  -- If > 10M, needs cleanup
    ```
@@ -677,12 +719,14 @@ ALTER TABLE orders ALTER COLUMN new_col SET NOT NULL;
 **Fixes:**
 
 1. **Clean up old metadata:**
+
    ```bash
    # Airflow CLI — delete old DAG runs and task instances
    airflow db clean --clean-before-timestamp "2023-01-01" --yes
    ```
 
 2. **Clean XCom table:**
+
    ```sql
    DELETE FROM xcom WHERE timestamp < NOW() - INTERVAL '7 days';
    VACUUM xcom;
@@ -691,6 +735,7 @@ ALTER TABLE orders ALTER COLUMN new_col SET NOT NULL;
 3. **Scale the RDS instance:** Upgrade from `db.t3.medium` to `db.r6g.large` (more CPU/memory).
 
 4. **Tune PostgreSQL for Airflow:**
+
    ```
    shared_buffers = 25% of RAM
    effective_cache_size = 75% of RAM
@@ -699,6 +744,7 @@ ALTER TABLE orders ALTER COLUMN new_col SET NOT NULL;
    ```
 
 5. **Reduce scheduler pressure:**
+
    ```ini
    # airflow.cfg
    scheduler_heartbeat_sec = 10        # Reduce heartbeat frequency
@@ -796,6 +842,7 @@ jobs:
 **Layered access control:**
 
 1. **Bucket policy (deny by default):**
+
    ```json
    {
      "Effect": "Deny",
@@ -811,6 +858,7 @@ jobs:
    ```
 
 2. **IAM policies per team/role:**
+
    ```hcl
    # Terraform: Analytics team can read Silver/Gold, not Bronze
    resource "aws_iam_policy" "analytics_read" {
@@ -842,6 +890,7 @@ jobs:
    ```
 
 3. **S3 Access Points (simplified per-team access):**
+
    ```hcl
    resource "aws_s3_access_point" "analytics" {
      bucket = aws_s3_bucket.data_lake.id
@@ -890,6 +939,7 @@ jobs:
 **Implementation:**
 
 1. **Airflow metrics → Prometheus + Grafana:**
+
    ```python
    # airflow.cfg
    [metrics]
@@ -899,6 +949,7 @@ jobs:
    ```
 
 2. **Custom data quality alerts (Airflow callback):**
+
    ```python
    def data_quality_check(context):
        result = run_query("""
@@ -913,6 +964,7 @@ jobs:
    ```
 
 3. **Snowflake monitoring:**
+
    ```sql
    -- Create a scheduled task to check warehouse queuing
    CREATE TASK monitor_warehouse_queuing
@@ -943,6 +995,7 @@ jobs:
 **Solutions:**
 
 1. **Environment variables for all configuration:**
+
    ```python
    # Never hardcode hostnames or credentials
    POSTGRES_HOST = os.environ.get("POSTGRES_HOST", "localhost")
@@ -950,6 +1003,7 @@ jobs:
    ```
 
 2. **Use Helm charts that mirror Docker Compose:**
+
    ```yaml
    # values-local.yaml
    postgresql:
@@ -963,6 +1017,7 @@ jobs:
    ```
 
 3. **Test containers for integration tests:**
+
    ```python
    # Use testcontainers to run the same services in CI
    from testcontainers.postgres import PostgresContainer
@@ -973,6 +1028,7 @@ jobs:
    ```
 
 4. **Use Tilt or Skaffold for local Kubernetes development:**
+
    ```yaml
    # Tiltfile — runs the same K8s manifests locally
    k8s_yaml('k8s/airflow-deployment.yaml')
@@ -1009,6 +1065,7 @@ kubectl describe node <node-name> | grep -A 5 "Conditions:"
 **Root causes and fixes:**
 
 1. **Spark executors requesting less memory than they use:**
+
    ```yaml
    # Executor pod template
    resources:
@@ -1020,6 +1077,7 @@ kubectl describe node <node-name> | grep -A 5 "Conditions:"
    If Spark uses 10GB but requests only 8GB, the node is overcommitted.
 
    **Fix:** Set `spark.executor.memoryOverhead` properly:
+
    ```python
    spark.conf.set("spark.executor.memory", "8g")
    spark.conf.set("spark.executor.memoryOverhead", "4g")  # Total: 12GB
@@ -1027,6 +1085,7 @@ kubectl describe node <node-name> | grep -A 5 "Conditions:"
    ```
 
 2. **Too many pods scheduled on a node:**
+
    ```yaml
    # Limit pods per node
    apiVersion: v1
@@ -1041,6 +1100,7 @@ kubectl describe node <node-name> | grep -A 5 "Conditions:"
    ```
 
 3. **Node right-sizing:**
+
    ```bash
    # Use larger nodes (fewer, bigger)
    # Instead of: 20 nodes × 16GB = 320GB total, many context switches
@@ -1048,6 +1108,7 @@ kubectl describe node <node-name> | grep -A 5 "Conditions:"
    ```
 
 4. **Resource quotas per namespace:**
+
    ```yaml
    apiVersion: v1
    kind: ResourceQuota
@@ -1061,6 +1122,7 @@ kubectl describe node <node-name> | grep -A 5 "Conditions:"
    ```
 
 5. **Priority classes:** Give Spark executors lower priority than Airflow workers so executors are evicted first, not the scheduler:
+
    ```yaml
    apiVersion: scheduling.k8s.io/v1
    kind: PriorityClass
@@ -1078,6 +1140,7 @@ kubectl describe node <node-name> | grep -A 5 "Conditions:"
 **Phase 1 — Import existing resources into Terraform state:**
 
 1. **Discovery — catalog existing resources:**
+
    ```bash
    # Use AWS CLI to list resources
    aws rds describe-db-instances --query 'DBInstances[].DBInstanceIdentifier'
@@ -1086,6 +1149,7 @@ kubectl describe node <node-name> | grep -A 5 "Conditions:"
    ```
 
 2. **Write Terraform configs matching existing resources:**
+
    ```hcl
    resource "aws_s3_bucket" "data_lake" {
      bucket = "company-data-lake-prod"  # Match existing bucket name
@@ -1093,6 +1157,7 @@ kubectl describe node <node-name> | grep -A 5 "Conditions:"
    ```
 
 3. **Import into state:**
+
    ```bash
    terraform import aws_s3_bucket.data_lake company-data-lake-prod
    terraform import aws_db_instance.airflow_metadata airflow-metadata-prod
@@ -1131,6 +1196,7 @@ terraformer import aws --resources=s3,rds,iam --regions=us-east-1
 **7:30 AM — SLA at risk (30 minutes until deadline):**
 
 1. **Triage (5 minutes):**
+
    ```bash
    # Check Airflow — which task is running/failed?
    airflow tasks list daily_pipeline --state running
@@ -1146,6 +1212,7 @@ terraformer import aws --resources=s3,rds,iam --regions=us-east-1
    - **Upstream data late?** Check if source data has arrived in S3.
 
 3. **Immediate actions (by 7:45 AM):**
+
    ```
    If task failed → manual retry: airflow tasks run daily_pipeline failed_task 2024-03-15
    If Snowflake slow → scale warehouse: ALTER WAREHOUSE dbt_wh SET SIZE = 'XLARGE'
@@ -1182,6 +1249,7 @@ critical_task = PythonOperator(
 **Encryption at rest:**
 
 1. **Enable default encryption on the bucket (instant, no re-encryption needed for new objects):**
+
    ```hcl
    resource "aws_s3_bucket_server_side_encryption_configuration" "data_lake" {
      bucket = aws_s3_bucket.data_lake.id
@@ -1197,6 +1265,7 @@ critical_task = PythonOperator(
    New objects are automatically encrypted. Existing objects remain unencrypted.
 
 2. **Encrypt existing objects (background job):**
+
    ```bash
    # S3 Batch Operations to re-encrypt existing objects
    aws s3api create-job \
@@ -1207,6 +1276,7 @@ critical_task = PythonOperator(
    This copies each object to itself with encryption — no downtime, no data movement outside S3.
 
 3. **Deny unencrypted uploads (enforce going forward):**
+
    ```json
    {
      "Effect": "Deny",
@@ -1224,6 +1294,7 @@ critical_task = PythonOperator(
 **Encryption in transit:**
 
 4. **Enforce HTTPS (deny HTTP):**
+
    ```json
    {
      "Effect": "Deny",
@@ -1309,6 +1380,7 @@ def compute_slis():
 **Abstraction layers for portability:**
 
 1. **Storage abstraction (don't hardcode cloud paths):**
+
    ```python
    # Bad
    df = spark.read.parquet("s3://my-bucket/data/")
@@ -1321,12 +1393,14 @@ def compute_slis():
    ```
 
 2. **Use Delta Lake / Iceberg (cloud-agnostic table format):**
+
    ```python
    # Works on both S3 and GCS
    df.write.format("delta").save(f"{STORAGE_PATH}/silver/orders")
    ```
 
 3. **Container-based Spark (portable runtime):**
+
    ```dockerfile
    FROM apache/spark:3.5.0
    COPY requirements.txt .
@@ -1336,6 +1410,7 @@ def compute_slis():
    Same image runs on EKS (AWS) or GKE (GCP).
 
 4. **Terraform modules for cloud-specific infrastructure:**
+
    ```hcl
    # modules/spark-cluster/aws/main.tf
    resource "aws_emr_cluster" "spark" { ... }
@@ -1351,6 +1426,7 @@ def compute_slis():
    ```
 
 5. **Configuration management:**
+
    ```yaml
    # config/aws.yaml
    storage:
@@ -1374,6 +1450,7 @@ def compute_slis():
 **Answer:**
 
 1. **Airflow logs → external storage:**
+
    ```python
    # airflow.cfg — write logs to S3 instead of local disk
    [logging]
@@ -1384,6 +1461,7 @@ def compute_slis():
    Delete local logs: they're now in S3. Add S3 lifecycle policy to delete logs > 30 days.
 
 2. **Spark shuffle data → local SSD (ephemeral storage):**
+
    ```yaml
    # Use instance store (NVMe SSDs) for shuffle, not EBS
    spec:
@@ -1400,12 +1478,14 @@ def compute_slis():
    Shuffle data is temporary — no need for persistent volumes.
 
 3. **PVC cleanup — delete completed job PVCs:**
+
    ```bash
    # Find and delete PVCs from completed Spark jobs
    kubectl get pvc -l spark-role=executor --field-selector status.phase=Released -o name | xargs kubectl delete
    ```
 
 4. **EBS volume right-sizing:**
+
    ```yaml
    # Use gp3 instead of gp2 (better price/performance)
    apiVersion: storage.k8s.io/v1
@@ -1421,6 +1501,7 @@ def compute_slis():
    ```
 
 5. **Log rotation and retention:**
+
    ```yaml
    # Limit container log size
    containers:
@@ -1449,6 +1530,7 @@ def compute_slis():
 **Implementation:**
 
 1. **S3 Cross-Region Replication:**
+
    ```hcl
    resource "aws_s3_bucket_replication_configuration" "data_lake_dr" {
      role   = aws_iam_role.replication.arn
@@ -1464,6 +1546,7 @@ def compute_slis():
    ```
 
 2. **RDS cross-region replica:**
+
    ```hcl
    resource "aws_db_instance" "airflow_dr" {
      replicate_source_db = aws_db_instance.airflow_primary.arn
@@ -1475,6 +1558,7 @@ def compute_slis():
    ```
 
 3. **Terraform DR deployment:**
+
    ```bash
    # DR runbook — deploy infrastructure in us-west-2
    cd terraform/environments/dr
@@ -1483,6 +1567,7 @@ def compute_slis():
    ```
 
 4. **Automated failover with Route 53:**
+
    ```hcl
    resource "aws_route53_health_check" "primary" {
      fqdn = "airflow.primary.company.com"
@@ -1511,6 +1596,7 @@ def compute_slis():
    - **SageMaker Studio:** AWS-integrated, managed Jupyter.
 
 2. **Version control for notebooks:**
+
    ```bash
    # Use nbstripout to strip outputs before committing (reduces diff noise)
    pip install nbstripout
@@ -1522,6 +1608,7 @@ def compute_slis():
    ```
 
 3. **Standardized project template:**
+
    ```
    notebooks/
    ├── exploration/          # Exploratory analysis (not production)
@@ -1534,6 +1621,7 @@ def compute_slis():
    ```
 
 4. **Environment management:**
+
    ```dockerfile
    # Standard notebook image
    FROM jupyter/datascience-notebook:latest
@@ -1547,6 +1635,7 @@ def compute_slis():
    - Exploratory notebooks: no review needed (personal workspace).
    - Production notebooks (scheduled, outputting data): requires PR review like any code.
    - Use **Papermill** to parameterize and schedule notebooks:
+
      ```python
      import papermill as pm
      pm.execute_notebook('daily_report.ipynb', 'output/daily_report_20240315.ipynb',
@@ -1562,6 +1651,7 @@ def compute_slis():
 **Mitigation (you can't eliminate it, but you can protect the state file):**
 
 1. **Encrypt the state file at rest:**
+
    ```hcl
    terraform {
      backend "s3" {
@@ -1576,6 +1666,7 @@ def compute_slis():
    ```
 
 2. **Restrict access to the state bucket:**
+
    ```hcl
    resource "aws_s3_bucket_policy" "state_access" {
      bucket = "terraform-state"
@@ -1591,6 +1682,7 @@ def compute_slis():
    ```
 
 3. **Don't put passwords in Terraform at all:**
+
    ```hcl
    # Bad: password in Terraform (ends up in state)
    resource "aws_db_instance" "prod" {
@@ -1611,6 +1703,7 @@ def compute_slis():
    ```
 
 4. **Mark sensitive outputs:**
+
    ```hcl
    output "db_password" {
      value     = aws_db_instance.prod.password
@@ -1619,6 +1712,7 @@ def compute_slis():
    ```
 
 5. **Enable state file versioning** (for recovery if state is corrupted or accidentally deleted):
+
    ```hcl
    resource "aws_s3_bucket_versioning" "state" {
      bucket = "terraform-state"
@@ -1633,6 +1727,7 @@ def compute_slis():
 **Answer:**
 
 1. **Generate DAGs dynamically (reduce file count):**
+
    ```python
    # Instead of 500 individual DAG files, use a factory pattern
    # dags/dynamic_dag_factory.py
@@ -1648,6 +1743,7 @@ def compute_slis():
    500 DAG files → 1 factory file + 1 YAML config. Significantly less disk space.
 
 2. **Package shared code as a wheel:**
+
    ```bash
    # Instead of copying shared Python modules to the DAGs folder:
    cd shared_code/
@@ -1658,6 +1754,7 @@ def compute_slis():
    ```
 
 3. **Use `.airflowignore` to exclude non-DAG files:**
+
    ```
    # .airflowignore
    README.md
@@ -1684,6 +1781,7 @@ def compute_slis():
 **Pre-upgrade testing:**
 
 1. **Run existing jobs on the new version in parallel:**
+
    ```bash
    # Create a new EMR cluster with Spark 3.5
    aws emr create-cluster --release-label emr-7.0.0 --applications Name=Spark
@@ -1693,6 +1791,7 @@ def compute_slis():
    ```
 
 2. **Check the Spark migration guide:**
+
    ```
    Spark 3.4 → 3.5 breaking changes:
    - spark.sql.legacy.timeParserPolicy default changed
@@ -1701,6 +1800,7 @@ def compute_slis():
    ```
 
 3. **Pinned dependencies in Docker:**
+
    ```dockerfile
    # Pin Spark version explicitly
    FROM apache/spark:3.5.1-java17
@@ -1710,6 +1810,7 @@ def compute_slis():
 **Gradual rollout:**
 
 4. **Canary deployment:**
+
    ```python
    # Run 10% of jobs on Spark 3.5, 90% on Spark 3.4
    # Monitor for failures, performance changes
@@ -1720,6 +1821,7 @@ def compute_slis():
    ```
 
 5. **Compatibility mode:**
+
    ```python
    # Enable legacy behavior during migration
    spark.conf.set("spark.sql.legacy.timeParserPolicy", "LEGACY")
@@ -1750,6 +1852,7 @@ Snowflake → Query History API → Custom exporter → Elasticsearch
 **Implementation:**
 
 1. **Kubernetes logging (Airflow + Spark):**
+
    ```yaml
    # Fluentd DaemonSet — collects logs from all pods
    apiVersion: apps/v1
@@ -1772,6 +1875,7 @@ Snowflake → Query History API → Custom exporter → Elasticsearch
    ```
 
 2. **Structured logging (make logs parseable):**
+
    ```python
    # Airflow tasks — structured JSON logging
    import structlog
@@ -1787,6 +1891,7 @@ Snowflake → Query History API → Custom exporter → Elasticsearch
    ```
 
 3. **Snowflake query logging:**
+
    ```python
    # Export Snowflake query history to centralized logging
    @task(schedule='*/15 * * * *')
@@ -1843,6 +1948,7 @@ Snowflake → Query History API → Custom exporter → Elasticsearch
 **Architecture: Centralized secrets management:**
 
 1. **AWS Secrets Manager (or HashiCorp Vault):**
+
    ```python
    import boto3
    
@@ -1857,6 +1963,7 @@ Snowflake → Query History API → Custom exporter → Elasticsearch
    ```
 
 2. **Environment-specific secrets (naming convention):**
+
    ```
    data-platform/dev/postgres
    data-platform/staging/postgres
@@ -1866,6 +1973,7 @@ Snowflake → Query History API → Custom exporter → Elasticsearch
    ```
 
 3. **Airflow — use Secrets Backend:**
+
    ```python
    # airflow.cfg
    [secrets]
@@ -1875,6 +1983,7 @@ Snowflake → Query History API → Custom exporter → Elasticsearch
    Airflow automatically looks up connections and variables from Secrets Manager.
 
 4. **Kubernetes — External Secrets Operator:**
+
    ```yaml
    apiVersion: external-secrets.io/v1beta1
    kind: ExternalSecret
@@ -1909,6 +2018,7 @@ Snowflake → Query History API → Custom exporter → Elasticsearch
 **Development workflow:**
 
 1. **Git branching strategy:**
+
    ```
    main (production) ← PR with review
    └── feature/add-customer-model ← developer branch
@@ -1920,11 +2030,13 @@ Snowflake → Query History API → Custom exporter → Elasticsearch
    ```
 
 2. **Environment strategy:**
+
    ```
    Developer → Personal dev schema (Snowflake)
    PR/CI → Ephemeral staging schema (auto-created, auto-destroyed)
    Main branch → Production schema
    ```
+
    ```yaml
    # dbt profiles.yml
    target: "{{ env_var('DBT_TARGET', 'dev') }}"
@@ -1937,6 +2049,7 @@ Snowflake → Query History API → Custom exporter → Elasticsearch
    ```
 
 3. **Code review requirements:**
+
    ```yaml
    # CODEOWNERS
    # Critical models require senior review
@@ -1952,6 +2065,7 @@ Snowflake → Query History API → Custom exporter → Elasticsearch
    ```
 
 4. **CI/CD pipeline (automated quality gates):**
+
    ```yaml
    on: pull_request
    jobs:
@@ -1971,3 +2085,17 @@ Snowflake → Query History API → Custom exporter → Elasticsearch
    - Runbooks: how to handle common incidents (pipeline failure, data quality alert, rollback).
 
 6. **On-call rotation:** With 15 engineers, establish a weekly rotation. On-call engineer handles production alerts during business hours. Escalation to senior engineers for critical issues.
+
+## Review questions
+
+**1. What rollout is feasible without extra nodes?**
+
+Replace one at a time and wait for readiness. Seven workers meet this simplified demand.
+
+**2. What if one worker is already unhealthy?**
+
+There is no spare capacity at peak. Bring up a replacement before further removals.
+
+**3. What signal should halt the rollout?**
+
+Use sustained end-to-end freshness or error regressions alongside worker health checks.

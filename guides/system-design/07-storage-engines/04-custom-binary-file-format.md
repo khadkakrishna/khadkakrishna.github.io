@@ -95,6 +95,23 @@ while (rec := decode_record(blob)) is not None:
     print(rec)
 ```
 
+## Decode a length-prefixed record
+
+A multibyte string exposes the difference between character count and encoded byte count. Prefix the encoded payload with a two-byte unsigned big-endian length and check for truncation before decoding.
+
+```python
+import struct
+payload = "café".encode("utf-8")
+record = struct.pack(">H", len(payload)) + payload
+size, = struct.unpack(">H", record[:2])
+assert len(record[2:]) == size
+print(size, record[2:].decode("utf-8"))
+```
+
+```text
+5 café
+```
+
 ## Common Interview Questions
 
 - Why use a binary format instead of JSON or CSV for a storage engine?
@@ -108,6 +125,16 @@ while (rec := decode_record(blob)) is not None:
 - **Apache Parquet**: A columnar binary format that stores data in row groups with per-column chunks, min/max statistics, and a file footer containing schema and offset metadata. Its format enables predicate pushdown and efficient analytical scans across petabyte-scale datasets.
 - **SQLite file format**: Organizes data into B-tree pages with a well-documented binary layout including a file header (magic string, page size, format versions), page headers, cell pointers, and overflow pages. It is one of the most widely deployed file formats in the world.
 - **Protocol Buffers (Google)**: A schema-driven binary serialization format using tag-length-value encoding with varints for compact representation. It supports forward and backward compatibility through field numbering and unknown field preservation.
+
+## Review questions
+
+**1. What breaks if the header says four?**
+
+The slice cuts the final UTF-8 character in half and misaligns the next record.
+
+**2. What limit does this header impose?**
+
+Two unsigned bytes represent at most 65,535 payload bytes. Reject longer inputs or version the format.
 
 ## Useful Links
 

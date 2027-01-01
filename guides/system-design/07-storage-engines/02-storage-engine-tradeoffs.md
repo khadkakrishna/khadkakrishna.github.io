@@ -86,6 +86,20 @@ for name, m in engines.items():
 # Output makes the RUM tradeoff visible: neither engine wins on all axes.
 ```
 
+## Compare foreground and deferred work
+
+An in-place engine writes one 4 KiB page per edit. An append engine writes 200 bytes per edit plus background rewrites. Compute the physical byte budget for one thousand unbatched edits.
+
+```python
+for rewrites in (2, 24):
+    print(1000 * 4096, 1000 * 200 * (1 + rewrites))
+```
+
+```text
+4096000 600000
+4096000 5000000
+```
+
 ## Common Interview Questions
 
 - Explain the RUM conjecture and how it applies to storage engine design.
@@ -99,6 +113,16 @@ for name, m in engines.items():
 - **RocksDB (Meta/Facebook)**: An LSM-tree engine used as the storage backend for CockroachDB, TiKV, and Meta's internal services. Meta tunes RocksDB's compaction strategy, bloom filter bits, and compression differently for each workload, demonstrating the importance of matching tuning knobs to access patterns.
 - **MySQL InnoDB**: A B-tree engine that is the default for MySQL and powers much of the web. Its clustered index design makes primary key lookups extremely fast but secondary index lookups require a double lookup (index then data page).
 - **Apache Cassandra**: Uses an LSM-tree engine internally with configurable compaction strategies (SizeTiered, Leveled, TimeWindow) to handle different workloads -- SizeTiered for write-heavy, Leveled for read-heavy, and TimeWindow for time-series data.
+
+## Review questions
+
+**1. Why does the preferred layout change?**
+
+Repeated compaction can exceed the cost of a full-page write even for small records.
+
+**2. What costs are missing?**
+
+Log writes, page coalescing, cache effects and the read path all influence observed latency.
 
 ## Useful Links
 

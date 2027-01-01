@@ -1160,7 +1160,7 @@ CI: unit tests run with `SPARK_MODE=local`; an integration stage sets `SPARK_MOD
 10. Which is the recommended way to give a production job data access?
    - A. Run as the job creator's user  B. Run as a service principal with UC grants  C. Embed an IAM key in notebook  D. Use DBFS mounts with root credentials
 
-<details>
+<details markdown="1">
 <summary>Answers</summary>
 
 1. B. Table data stays in your cloud storage; the control plane holds metadata and UI state.
@@ -1184,7 +1184,7 @@ CI: unit tests run with `SPARK_MODE=local`; an integration stage sets `SPARK_MOD
 
 A 3 AM ETL (2 TB processed, 40 minutes) moved from a job cluster to an "existing all-purpose cluster" ID during a UC migration because the job task referenced `existing_cluster_id`. Cost per run doubled and runs now occasionally slow when analysts attach. Fix it and describe how you will prove the savings.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 Cause: task uses `existing_cluster_id`, billed at the all-purpose DBU rate and sharing resources with interactive users. Fix: define a `job_cluster_key` cluster in the job (standard access mode, Photon if profiled beneficial, policy-compliant, autoscale 4-16, spot workers with on-demand driver, tags `team`, `pipeline`), reference it from tasks, and `run_as` a service principal with UC grants.
@@ -1219,7 +1219,7 @@ Prove savings with `system.billing.usage` filtered by `usage_metadata.job_id` an
 
 After enabling UC, auditors find analysts running notebooks that read `s3://prod-data/...` directly and export PII. UC grants look correct. Investigate and remediate.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 Likely cause: legacy clusters with instance profiles (no-isolation or dedicated clusters with an instance profile attached) can reach the bucket directly, bypassing UC. Steps:
@@ -1258,7 +1258,7 @@ def terminate_stale_all_purpose(max_hours=8):
     ...
 ```
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 ```python
@@ -1316,7 +1316,7 @@ df.write.mode("overwrite").saveAsTable(f"{env}.gold.daily_orders")
 
 Rewrite to be robust.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 ```python
@@ -1355,7 +1355,7 @@ Reasoning: widgets declared with defaults avoid "InputWidgetNotDefined"; job par
 
 A developer's Databricks Connect script (Python 3.11 locally, cluster on DBR 15.4 with Python 3.11) runs DataFrame code fine, but a `pandas_udf` importing an internal package `acme_utils` fails with `ModuleNotFoundError` on the cluster, and another script fails with "Python versions in client and worker differ". Diagnose and fix.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 UDF bodies run on cluster workers; the cloudpickle'd function references `acme_utils` which exists only on the developer's laptop. And Python minor versions must match for pickled code objects.
@@ -1375,7 +1375,7 @@ spark.addArtifacts("dist/acme_utils-0.3.0-py3-none-any.whl", pyfile=True)
 
 Hundreds of small jobs (30-90 seconds of compute each) are triggered by events throughout the day; each job cluster takes ~5 minutes to start, breaching a 5-minute end-to-end SLA. Budget is limited. Options?
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 Compute start dominates. Options in order of fit:

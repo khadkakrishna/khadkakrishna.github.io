@@ -1072,7 +1072,7 @@ Under the hood: `dropDuplicates` produces an Exchange; the `REBALANCE` hint adds
 
 ### Quiz answers
 
-<details>
+<details markdown="1">
 <summary>Show answers</summary>
 
 1. **B** — `unionByName` is narrow (like `UNION ALL`); the others add an `Exchange`.
@@ -1098,7 +1098,7 @@ Under the hood: `dropDuplicates` produces an Exchange; the `REBALANCE` hint adds
 
 **Question.** Explain, fix, and still deliver one file.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 `coalesce(1)` is narrow, so the scan + pandas UDF + write all collapse into one task. Idle cores confirm the single-task bottleneck.
@@ -1137,7 +1137,7 @@ for i in range(100):
 
 **Task.** Fix the plan growth and avoid recomputing everything for each `count()`.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 Diagnosis: lineage (plan) grows linearly with iterations; Catalyst analysis/optimisation is super-linear in plan depth (driver CPU), and each `count()` recomputes the entire history. Executors are idle during driver planning.
@@ -1171,7 +1171,7 @@ Notes: checkpoint (eager) truncates the plan so planning time stays constant; th
 
 **Symptoms.** A long-running notebook caches `dim_customer` (`spark.table("dim_customer").cache()`) at the start. A separate job updates the Delta table hourly. The notebook's report keeps showing yesterday's customer attributes, but a fresh notebook shows correct data. Data volume: 40 GB dimension.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 The DataFrame was materialised once into `InMemoryRelation`; later queries on the same plan hit the cache, not the table. Writes by another cluster do not invalidate this session's cache.
@@ -1196,7 +1196,7 @@ def run_report():
 
 **Symptoms.** A job writes 1.2 TB/day partitioned by `country` (190 values) and `event_date`. Output has ~80,000 files averaging 15 MB; Delta reads are slow and listing/commit is slow. The dev uses `df.repartition(800).write.partitionBy("country").parquet(...)`. A few countries hold 40% of the data.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 `repartition(800)` is round-robin, so every task holds rows for most of the 190 countries; each task opens a writer per country, producing up to 800*190 files, most tiny, while hot countries still get many small files.
@@ -1230,7 +1230,7 @@ Option C (Delta on Databricks): enable `delta.autoOptimize.optimizeWrite=true` (
 res = (events.groupBy("session_id").agg(F.collect_list("event").alias("events"))).collect()
 ```
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 The grouping key `session_id` has tens of millions of values, and `collect_list` aggregates all event structs; the result is not small — the "10k rows" assumption was wrong (and per-session lists add overhead). Raising `maxResultSize` only moves the OOM to the driver heap.
@@ -1246,7 +1246,7 @@ Remedies:
 
 **Symptoms.** An ML team uses `train, test = df.randomSplit([0.8, 0.2], seed=42)` on a DataFrame built from a shuffle (`join` + `groupBy`) and saw (rarely) the same user in both train and test, only on days with spot-instance preemptions. Data: 300M rows.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 `randomSplit` relies on the same row order inside each partition for both evaluations (train and test are two lazy plans). Shuffle outputs are unordered across retries; with executor loss a recomputed partition can have a different row order, so the per-row random draws map to different rows -> overlap/omission.

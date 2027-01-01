@@ -93,6 +93,22 @@ fp = sum(item in bloom for item in unseen) / len(unseen)
 print(f"bits/item={bloom.m / N:.1f}, k={bloom.k}, false-positive rate={fp:.3%}")
 ```
 
+## Quantify a mistaken suppression
+
+A feed has four candidates and one previously viewed item. A probabilistic filter reports an extra positive. Compare suppressing all positives with verifying them against an exact recent-history set.
+
+```python
+items = [1, 2, 3, 4]
+seen, maybe = {1}, {1, 3}
+print([x for x in items if x not in maybe])
+print([x for x in items if x not in maybe or x not in seen])
+```
+
+```text
+[2, 4]
+[2, 3, 4]
+```
+
 ## Common Interview Questions
 
 - You are designing a social media feed for 500 million users. Each user has seen an average of 10,000 posts. How would you implement seen filtering, and what data structure would you choose?
@@ -106,6 +122,16 @@ print(f"bits/item={bloom.m / N:.1f}, k={bloom.k}, false-positive rate={fp:.3%}")
 - **Instagram** -- uses seen filtering in its Explore feed to avoid showing users content they have already interacted with, employing Bloom filters stored in a distributed cache to efficiently check millions of seen-item sets with minimal memory overhead.
 - **LinkedIn** -- implements a multi-layer seen-filtering architecture for its news feed, combining short-term exact sets (for items seen in the current session) with longer-term Bloom filters (for items seen in previous sessions) to balance precision and memory usage.
 - **Twitter/X** -- uses probabilistic data structures for timeline deduplication, ensuring that when a tweet appears in multiple relevance buckets (chronological, algorithmic, topic-based), it is shown to the user only once.
+
+## Review questions
+
+**1. What did the false positive cost?**
+
+Item three lost a legitimate first exposure.
+
+**2. When should you pay for exact verification?**
+
+When missing an unseen item has significant impact, such as a required notice, or the candidate pool is very small.
 
 ## Useful Links
 

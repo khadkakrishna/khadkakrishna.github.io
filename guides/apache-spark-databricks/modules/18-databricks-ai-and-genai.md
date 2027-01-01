@@ -44,11 +44,11 @@
 
 ---
 
-# Core concepts
+## Core concepts
 
-## 1. Databricks AI overview — Mosaic AI platform
+### 1. Databricks AI overview — Mosaic AI platform
 
-### 1.1 What "Mosaic AI" is
+#### 1.1 What "Mosaic AI" is
 
 "Mosaic AI" is the umbrella brand (after Databricks' 2023 acquisition of MosaicML) for AI/ML capabilities on the Data Intelligence Platform. It is not one product but a set of components that share Unity Catalog governance and the lakehouse data layer:
 
@@ -76,7 +76,7 @@ Capabilities by function (names indicative; verify current naming):
 | Training | Mosaic AI training stack: LLM Foundry/Composer (open-source from MosaicML), Foundation Model Fine-tuning API, distributed training via TorchDistributor |
 | Apps | Databricks Apps (host Streamlit/Gradio/Dash/FastAPI apps next to data) |
 
-### 1.2 Positioning vs SageMaker and Vertex AI
+#### 1.2 Positioning vs SageMaker and Vertex AI
 
 | Dimension | Databricks Mosaic AI | AWS SageMaker (+ Bedrock) | GCP Vertex AI |
 |---|---|---|---|
@@ -90,7 +90,7 @@ Capabilities by function (names indicative; verify current naming):
 
 Interview framing: "Pick the platform where the data and governance already live; the differentiator for Databricks is that retrieval, features, evaluation data and models are all governed UC objects with lineage, and that batch LLM inference can be expressed as a SQL function over a Delta table."
 
-### 1.3 Architecture of a typical GenAI application on Databricks
+#### 1.3 Architecture of a typical GenAI application on Databricks
 
 ```
  Source docs (PDF/HTML/wiki) -> Volume -> parse/chunk (Spark) -> Delta table (chunks, metadata, ACL tags)
@@ -106,9 +106,9 @@ Interview framing: "Pick the platform where the data and governance already live
 
 ---
 
-## 2. Foundation Model APIs
+### 2. Foundation Model APIs
 
-### 2.1 Two consumption modes
+#### 2.1 Two consumption modes
 
 | Mode | Billing | Latency/throughput | Use when |
 |---|---|---|---|
@@ -117,7 +117,7 @@ Interview framing: "Pick the platform where the data and governance already live
 
 Which models are available as pay-per-token (Meta Llama family, Mistral/Mixtral, embedding models such as BGE and GTE, DBRX in earlier releases, and others) depends on region and changes quickly; some are retired on a published deprecation schedule. Always read the current "supported models" page and pin by endpoint name, with an upgrade plan.
 
-### 2.2 Endpoint API — OpenAI-compatible
+#### 2.2 Endpoint API — OpenAI-compatible
 
 Foundation Model endpoints are served through Model Serving and expose OpenAI-compatible chat/completions/embeddings schemas, so the OpenAI client works against the workspace URL.
 
@@ -159,7 +159,7 @@ print(resp["choices"][0]["message"]["content"])
 
 REST shape (stable): `POST {host}/serving-endpoints/{name}/invocations` with the chat schema above (`messages`, `max_tokens`, `temperature`, `stop`, `n`, optionally `tools`/`tool_choice` and `response_format` for supported models).
 
-### 2.3 Structured output and tool calling
+#### 2.3 Structured output and tool calling
 
 ```python
 resp = client.chat.completions.create(
@@ -181,7 +181,7 @@ resp = client.chat.completions.create(
 ```
 Support for `json_schema`/`tools` is model-dependent; check each model's capability matrix. Even with schema-constrained decoding, validate outputs (Pydantic) and handle refusals/truncation (`finish_reason == "length"`).
 
-### 2.4 Operating considerations
+#### 2.4 Operating considerations
 
 | Concern | Detail |
 |---|---|
@@ -195,9 +195,9 @@ Support for `json_schema`/`tools` is model-dependent; check each model's capabil
 
 ---
 
-## 3. Vector Search
+### 3. Vector Search
 
-### 3.1 Concepts
+#### 3.1 Concepts
 
 A Vector Search **endpoint** is the compute that hosts one or more **indexes**. An index stores embedding vectors plus metadata columns and supports approximate nearest neighbour (ANN) search; Databricks's implementation is a managed service (HNSW-style graph ANN under the hood; do not depend on the algorithm details), with:
 
@@ -220,7 +220,7 @@ Delta table (id PK, text, metadata..., CDF on)
    UC-governed object: catalog.schema.index_name
 ```
 
-### 3.2 Create an endpoint and a Delta Sync index
+#### 3.2 Create an endpoint and a Delta Sync index
 
 ```python
 from databricks.vector_search.client import VectorSearchClient
@@ -267,7 +267,7 @@ index = vsc.create_delta_sync_index(
 )
 ```
 
-### 3.3 Query
+#### 3.3 Query
 
 ```python
 idx = vsc.get_index("vs_endpoint_main", "main.rag.doc_chunks_idx")
@@ -289,7 +289,7 @@ Trigger a sync after updating the source table (for TRIGGERED pipelines):
 idx.sync()
 ```
 
-### 3.4 Design and trade-offs
+#### 3.4 Design and trade-offs
 
 | Topic | Guidance |
 |---|---|
@@ -302,7 +302,7 @@ idx.sync()
 | Deletes | Deleting source rows propagates through CDF; direct-access indexes need explicit `delete` calls |
 | Scores | Similarity score scale depends on metric; do not hard-code absolute thresholds across embedding models |
 
-### 3.5 Failure modes
+#### 3.5 Failure modes
 
 - Source table lacks CDF -> index creation fails or sync stalls.
 - Primary key not unique -> overwritten vectors, wrong citations.
@@ -312,9 +312,9 @@ idx.sync()
 
 ---
 
-## 4. Mosaic AI Model Serving
+### 4. Mosaic AI Model Serving
 
-### 4.1 What it serves
+#### 4.1 What it serves
 
 A serving endpoint hosts one or more **served entities**:
 
@@ -327,7 +327,7 @@ A serving endpoint hosts one or more **served entities**:
 
 Endpoints are serverless (Databricks-managed compute), support autoscaling (including scale-to-zero on CPU/GPU workloads, with cold-start latency), traffic splitting between served entities (A/B, canary), and request/response logging to **inference tables** (Delta, UC) for monitoring and evaluation.
 
-### 4.2 Creating an endpoint (SDK)
+#### 4.2 Creating an endpoint (SDK)
 
 ```python
 from databricks.sdk import WorkspaceClient
@@ -360,13 +360,13 @@ resp = w.serving_endpoints.query(name="support-agent",
                                  messages=[{"role": "user", "content": "Reset my MFA?"}])
 ```
 
-### 4.3 Provisioned throughput and GPU serving
+#### 4.3 Provisioned throughput and GPU serving
 
 - **Provisioned throughput (PT)** for foundation or fine-tuned models: you provision in units of tokens-per-second bands ("model units"); price scales with the provisioned bands, not tokens. Min/max bands allow autoscaling between them. Used for latency SLAs and large throughput. Model must be a supported architecture (Llama/Mistral families etc.).
 - **GPU serving** for custom models (Hugging Face pipelines, vLLM-style serving of custom LLMs): choose GPU workload types (e.g. `GPU_SMALL` / `GPU_MEDIUM` / `GPU_LARGE` tiers mapping to A10G/A100/H100-class GPUs, cloud-dependent - verify). Model size dictates GPU memory: weights in fp16 ~ 2 bytes/param (7B ~14 GB, 70B ~140 GB) plus KV cache; quantisation (int8/int4) shrinks this.
 - Cold start for GPU scale-from-zero can be minutes (image + weights load): do not scale to zero for interactive production endpoints.
 
-### 4.4 Operational features
+#### 4.4 Operational features
 
 | Feature | Notes |
 |---|---|
@@ -377,7 +377,7 @@ resp = w.serving_endpoints.query(name="support-agent",
 | Limits | Payload size, request timeout (long generations may need streaming), concurrency per workload size; use streaming (`stream=True`) for chat UX |
 | Logs/metrics | Build logs, service logs, Prometheus/Datadog export of endpoint metrics (QPS, latency, errors, provisioned concurrency) |
 
-### 4.5 Custom pyfunc LLM wrapper (pattern)
+#### 4.5 Custom pyfunc LLM wrapper (pattern)
 
 ```python
 import mlflow
@@ -413,7 +413,7 @@ with mlflow.start_run():
 
 ---
 
-## 5. AI Playground
+### 5. AI Playground
 
 AI Playground is a no-code chat UI in the workspace (Machine Learning / Playground) for:
 
@@ -428,9 +428,9 @@ Practical use: model selection triage (quality/latency/cost on 10-20 representat
 
 ---
 
-## 6. LLM fine-tuning on Databricks
+### 6. LLM fine-tuning on Databricks
 
-### 6.1 Decide: prompt, RAG, or fine-tune?
+#### 6.1 Decide: prompt, RAG, or fine-tune?
 
 | Problem | Best lever |
 |---|---|
@@ -442,7 +442,7 @@ Practical use: model selection triage (quality/latency/cost on 10-20 representat
 
 Cost ladder: prompt engineering -> few-shot -> RAG -> LoRA SFT -> full fine-tune -> continued pretraining. Climb only as evaluation shows need.
 
-### 6.2 Methods
+#### 6.2 Methods
 
 | Method | What changes | Memory | When |
 |---|---|---|---|
@@ -453,7 +453,7 @@ Cost ladder: prompt engineering -> few-shot -> RAG -> LoRA SFT -> full fine-tune
 | Instruction tuning (SFT) | Prompt/response pairs | Any of above | Behaviour/format |
 | Preference tuning (DPO etc.) | Chosen/rejected pairs | Any | Style/safety alignment |
 
-### 6.3 Foundation Model Fine-tuning (managed) API
+#### 6.3 Foundation Model Fine-tuning (managed) API
 
 Databricks offers a managed fine-tuning API (formerly "Mosaic AI Model Training" / Foundation Model Training): you supply a UC/Volume path to training data (JSONL with `prompt`/`response` or `messages` chat format), choose a supported base model, and it runs on managed GPU infrastructure, writing checkpoints to a UC volume and registering the resulting model to UC. API is `databricks.model_training` / `foundation_model.create` in earlier SDKs; the interface is evolving, so treat the following as shape-only:
 
@@ -474,7 +474,7 @@ print(run.name, run.status)
 
 After training: the registered UC model can be deployed to a **provisioned throughput** endpoint; evaluate against the base model on a held-out set and with Agent Evaluation/MLflow `evaluate` before promotion.
 
-### 6.4 Self-managed LoRA/QLoRA on a GPU cluster (Hugging Face stack)
+#### 6.4 Self-managed LoRA/QLoRA on a GPU cluster (Hugging Face stack)
 
 ```python
 # Runs on a GPU cluster (ML runtime). Libraries: transformers, peft, trl, bitsandbytes, accelerate.
@@ -507,7 +507,7 @@ trainer.model.save_pretrained("/Volumes/main/ft/artifacts/support-lora")   # ada
 ```
 (TRL argument names change between versions - e.g. `tokenizer` vs `processing_class`; pin versions.) Multi-GPU/multi-node: `TorchDistributor` or `accelerate`/DeepSpeed/FSDP on a multi-node GPU cluster; log everything with MLflow autologging; merge adapters (`merge_and_unload`) before serving on PT, or serve base + adapter on a custom endpoint.
 
-### 6.5 Data preparation (where Spark earns its keep)
+#### 6.5 Data preparation (where Spark earns its keep)
 
 ```python
 from pyspark.sql import functions as F
@@ -529,7 +529,7 @@ split.where("h < 10").drop("h").write.mode("overwrite").saveAsTable("main.ft.sup
 
 Data quality dominates: de-duplicate, remove PII (or ensure authorisation), balance classes, keep format consistent, hold out a *time-split or entity-split* eval set. 500-5,000 high-quality examples often suffice for style/format tasks with LoRA; more for new capabilities.
 
-### 6.6 Pitfalls
+#### 6.6 Pitfalls
 
 - **Catastrophic forgetting**/capability regression: evaluate on general benchmarks and safety prompts too.
 - **Overfitting** on small sets: monitor eval loss, early-stop, lower LR/epochs, use LoRA dropout.
@@ -539,9 +539,9 @@ Data quality dominates: de-duplicate, remove PII (or ensure authorisation), bala
 
 ---
 
-## 7. RAG — end-to-end
+### 7. RAG — end-to-end
 
-### 7.1 Pipeline
+#### 7.1 Pipeline
 
 ```
 INGEST (offline)                                                      QUERY (online)
@@ -560,7 +560,7 @@ INGEST (offline)                                                      QUERY (onl
                                                        log trace (MLflow), feedback, evaluation
 ```
 
-### 7.2 Ingest and chunking with Spark
+#### 7.2 Ingest and chunking with Spark
 
 ```python
 from pyspark.sql import functions as F, types as T
@@ -605,7 +605,7 @@ Chunking strategy table:
 | Parent-child (retrieve small, return parent) | Precision + context | Extra storage and join |
 | Semantic chunking (embedding similarity breaks) | Topic-coherent | Costly; gains inconsistent |
 
-### 7.3 Retrieval + generation
+#### 7.3 Retrieval + generation
 
 ```python
 from databricks.vector_search.client import VectorSearchClient
@@ -633,7 +633,7 @@ def answer(question: str, k: int = 5) -> dict:
     return {"answer": r.choices[0].message.content, "sources": [r_[1] for r_ in rows]}
 ```
 
-### 7.4 Quality levers (in order of typical impact)
+#### 7.4 Quality levers (in order of typical impact)
 
 1. **Chunking and parsing quality** (garbage in -> garbage retrieved).
 2. **Retrieval quality**: hybrid search, metadata filters, top-k tuning (retrieve 20, rerank to 5), query rewriting for conversational context (condense follow-up into standalone query).
@@ -644,15 +644,15 @@ def answer(question: str, k: int = 5) -> dict:
 
 Failure taxonomy to debug: *retrieval miss* (right chunk not in top-k -> fix chunking/embeddings/hybrid), *context noise* (irrelevant chunks distract), *generation unfaithful* (answer not supported by context -> prompt/model/guardrails), *stale index*, *access-control leak* (retrieved a chunk the user shouldn't see).
 
-### 7.5 Security
+#### 7.5 Security
 
 Prompt injection via retrieved documents (indirect injection) is the main RAG-specific risk: treat retrieved text as untrusted data; never grant tools destructive capabilities based on retrieved instructions; apply least-privilege on tools; filter outputs. Enforce entitlements at retrieval via metadata filters tied to the authenticated user (not model-provided), and log which chunks were served.
 
 ---
 
-## 8. AI Agent Framework
+### 8. AI Agent Framework
 
-### 8.1 What an agent is here
+#### 8.1 What an agent is here
 
 An agent = an LLM in a loop with **tools**: the model decides (via tool/function-calling) to call a tool, receives the result, and continues until it produces a final answer. Mosaic AI Agent Framework is the set of authoring, logging, deployment and monitoring conventions (not a new orchestration engine): you can author with plain Python, LangChain/LangGraph, LlamaIndex, OpenAI SDK, or custom code, then log with MLflow, register in UC, and `agents.deploy` to a Model Serving endpoint with a Review App and inference table.
 
@@ -661,7 +661,7 @@ An agent = an LLM in a loop with **tools**: the model decides (via tool/function
                         ^ tools: UC functions (SQL/Python), Vector Search retriever, MCP servers, custom Python, other agents
 ```
 
-### 8.2 Authoring interface — `ResponsesAgent` / `ChatAgent` (MLflow)
+#### 8.2 Authoring interface — `ResponsesAgent` / `ChatAgent` (MLflow)
 
 MLflow defines agent interfaces for Databricks serving. The current recommended interface has moved over time (`ChatModel` -> `ChatAgent` -> `ResponsesAgent`); verify which your MLflow version recommends. Shape using `ChatAgent`:
 
@@ -723,7 +723,7 @@ mlflow.models.set_model(SupportAgent())
 
 (Inside served containers there may be no global `spark`; real agents call UC functions or SQL warehouses through the SDK - the snippet is for shape. The `spark.sql` string interpolation is only safe because `order_id` is cast to int; never interpolate model-generated strings into SQL.)
 
-### 8.3 Tools as Unity Catalog functions
+#### 8.3 Tools as Unity Catalog functions
 
 UC SQL/Python functions are governed, discoverable tools with ACLs and lineage:
 
@@ -741,7 +741,7 @@ tools = UCFunctionToolkit(function_names=["main.agents.order_status"]).tools
 
 Tool quality principles: the `COMMENT` and parameter descriptions are the tool's prompt - write them for the LLM; keep tools narrow and idempotent where possible; validate arguments; return compact results (token budget); make writes require confirmation steps; set per-tool permissions with least privilege.
 
-### 8.4 Log, register, deploy
+#### 8.4 Log, register, deploy
 
 ```python
 import mlflow
@@ -773,7 +773,7 @@ agents.deploy("main.agents.support_agent", uc_model.version)    # creates endpoi
 
 What `agents.deploy` does (conceptually): creates a serving endpoint with the agent, configures **automatic authentication passthrough** for declared resources (short-lived credentials scoped to those resources), enables the Review App for stakeholder feedback, and enables inference tables / tracing capture. Declaring `resources` is mandatory for passthrough - forgetting a resource gives a permission error at serve time though the agent works in the notebook (which runs as you).
 
-### 8.5 Design patterns
+#### 8.5 Design patterns
 
 | Pattern | Notes |
 |---|---|
@@ -787,9 +787,9 @@ Failure modes: infinite tool loops (cap iterations), wrong tool selection (impro
 
 ---
 
-## 9. Agent Evaluation
+### 9. Agent Evaluation
 
-### 9.1 What to measure
+#### 9.1 What to measure
 
 | Dimension | Question | Typical judge/metric |
 |---|---|---|
@@ -802,7 +802,7 @@ Failure modes: infinite tool loops (cap iterations), wrong tool selection (impro
 | Latency, token cost, tool-call counts | Operational | Trace-derived |
 | Retrieval recall@k / MRR / nDCG | If ground-truth documents are labelled | Programmatic |
 
-### 9.2 Evaluation dataset
+#### 9.2 Evaluation dataset
 
 ```python
 import pandas as pd
@@ -822,7 +822,7 @@ eval_df = pd.DataFrame([
 
 Good evaluation sets: 50-300 representative questions curated from real traffic (inference tables, Review App feedback), including hard negatives (unanswerable questions: expected behaviour is refusal), multi-hop, ambiguous, adversarial/injection, and out-of-scope. Version them as UC tables. Subject-matter experts label expected facts (facts are easier to judge than whole-response equality).
 
-### 9.3 Running evaluation
+#### 9.3 Running evaluation
 
 ```python
 import mlflow
@@ -851,7 +851,7 @@ def cites_source(outputs: str) -> bool:
 # mlflow.genai.evaluate(data=dataset, predict_fn=agent_fn, scorers=[cites_source, ...])
 ```
 
-### 9.4 LLM-as-judge: validity and pitfalls
+#### 9.4 LLM-as-judge: validity and pitfalls
 
 - **Judge bias**: position bias (prefers first answer in pairwise), verbosity bias, self-preference (judge favours outputs from its own model family), sycophancy to confident tone.
 - **Calibration**: have humans label 50-100 examples; measure judge-human agreement (Cohen's kappa); refine judge prompts/guidelines until agreement is acceptable. Databricks built-in judges are tuned but still need spot-checking in your domain.
@@ -861,7 +861,7 @@ def cites_source(outputs: str) -> bool:
 - **Don't evaluate with the same model that you use to generate** for high-stakes comparisons.
 - Combine with deterministic checks (schema validity, regex, citations present, tool-call correctness) - cheap and exact.
 
-### 9.5 Production monitoring loop
+#### 9.5 Production monitoring loop
 
 ```
 inference table (requests/responses/traces) -> sample -> run judges (scheduled job) -> metrics table -> dashboard/alerts
@@ -872,9 +872,9 @@ Regression gate in CI: evaluate candidate agent on the golden set; block deploy 
 
 ---
 
-## 10. MLflow for LLMs
+### 10. MLflow for LLMs
 
-### 10.1 Components
+#### 10.1 Components
 
 | Capability | API |
 |---|---|
@@ -886,7 +886,7 @@ Regression gate in CI: evaluate candidate agent on the golden set; block deploy 
 | Registry | UC models with aliases (`@champion`) |
 | Experiment tracking | Params (model, temperature, chunk size), metrics (judge pass rate), artifacts (prompts, eval tables) |
 
-### 10.2 Tracing example
+#### 10.2 Tracing example
 
 ```python
 import mlflow
@@ -908,7 +908,7 @@ def rag_answer(question: str) -> str:
 
 A trace is a tree: root span (`rag_answer`) -> `retrieve` (RETRIEVER) -> LLM span (CHAT_MODEL) with token usage. Traces are stored with the experiment (and exported to inference tables for served agents) and can be searched (`mlflow.search_traces`) to build evaluation datasets from production.
 
-### 10.3 Logging runs for prompt/chunking experiments
+#### 10.3 Logging runs for prompt/chunking experiments
 
 ```python
 import mlflow
@@ -920,7 +920,7 @@ for chunk_size, k in [(500, 3), (1000, 5), (1500, 5)]:
         mlflow.log_metrics({f"eval/{n}": v for n, v in res.metrics.items() if isinstance(v, (int, float))})
 ```
 
-### 10.4 Prompt versioning pattern
+#### 10.4 Prompt versioning pattern
 
 ```python
 import mlflow
@@ -936,9 +936,9 @@ Why: decouples prompt changes from code deploys, gives lineage from trace -> pro
 
 ---
 
-## 11. Lakehouse AI pattern
+### 11. Lakehouse AI pattern
 
-### 11.1 The idea
+#### 11.1 The idea
 
 Unstructured (documents, tickets, call transcripts, images), semi-structured (JSON events) and structured (orders, customers) data sit in one governed platform, so one query or agent can combine them: LLM transforms *derive structure from unstructured data* into Delta tables (extraction, classification, embeddings), and agents *reason over structured data through governed tools*.
 
@@ -954,7 +954,7 @@ Unstructured (documents, tickets, call transcripts, images), semi-structured (JS
                                       Apps / Dashboards / Genie spaces (NL-to-SQL)
 ```
 
-### 11.2 Patterns
+#### 11.2 Patterns
 
 | Pattern | Example |
 |---|---|
@@ -965,7 +965,7 @@ Unstructured (documents, tickets, call transcripts, images), semi-structured (JS
 | Feedback loop | Agent outputs/feedback land in Delta -> evaluation set -> fine-tuning data -> new model version |
 | Governance | Same ACLs/lineage/auditing for tables, indexes, models and agents; column masks apply when an agent queries through a UC function running as the user (OBO) |
 
-### 11.3 Example: LLM-enriched silver table
+#### 11.3 Example: LLM-enriched silver table
 
 ```sql
 CREATE OR REPLACE TABLE main.silver.tickets_enriched AS
@@ -980,9 +980,9 @@ Considerations: LLM enrichment is non-deterministic and costly: materialise resu
 
 ---
 
-## 12. Prompt engineering and templates — LangChain / LlamaIndex
+### 12. Prompt engineering and templates — LangChain / LlamaIndex
 
-### 12.1 Prompt structure that works
+#### 12.1 Prompt structure that works
 
 ```
 [SYSTEM]  role, scope, tone, hard constraints, refusal policy, output format
@@ -1007,7 +1007,7 @@ Techniques and when they pay off:
 
 Prompt injection hygiene: keep system instructions out of user-controllable text; never concatenate untrusted content into the system role; constrain tool permissions; validate/escape outputs used downstream (SQL, shell, HTML).
 
-### 12.2 LangChain on Databricks
+#### 12.2 LangChain on Databricks
 
 ```python
 from databricks_langchain import ChatDatabricks, DatabricksVectorSearch, DatabricksEmbeddings   # VERIFY package/class names
@@ -1035,7 +1035,7 @@ print(chain.invoke("What is the refund window?"))
 
 Log as an agent/model with `mlflow.langchain.log_model(chain, ...)` or the models-from-code pattern (preferred - avoids pickling closures), declaring `resources` for auth passthrough.
 
-### 12.3 LlamaIndex
+#### 12.3 LlamaIndex
 
 ```python
 from llama_index.core import VectorStoreIndex, Settings
@@ -1053,7 +1053,7 @@ print(engine.query("What is the refund window?"))
 
 Choose: LangChain/LangGraph for general chains and stateful agent graphs; LlamaIndex for document-centric ingestion/indexing/query engines. Both are optional; the OpenAI-compatible client plus plain Python is often sufficient, easier to trace and to evaluate. Keep third-party versions pinned (APIs churn weekly).
 
-### 12.4 Template hygiene
+#### 12.4 Template hygiene
 
 - Store prompts versioned (Prompt Registry, or Git + bundle variables), not inline strings scattered through code.
 - Parameterise with explicit placeholders and unit-test formatting (missing variable -> error, not silent).
@@ -1061,9 +1061,9 @@ Choose: LangChain/LangGraph for general chains and stateful agent graphs; LlamaI
 
 ---
 
-## 13. Embedding models
+### 13. Embedding models
 
-### 13.1 What to know
+#### 13.1 What to know
 
 An embedding model maps text to a dense vector so that semantically similar texts are close under cosine/dot/L2 distance. Retrieval quality depends on: model quality (MTEB-style benchmarks - domain-test yourself), dimensionality, max input length (tokens beyond are truncated silently!), language coverage, and whether queries/documents use asymmetric prefixes (some models need `query:`/`passage:` or instruction prefixes).
 
@@ -1076,7 +1076,7 @@ An embedding model maps text to a dense vector so that semantically similar text
 | OpenAI text-embedding-3-small/large | 1536/3072 dims, dimension reduction param; external model endpoint | Via External Models proxy |
 | Cohere / Voyage / others | Multilingual, rerank | External models |
 
-### 13.2 Computing embeddings at scale
+#### 13.2 Computing embeddings at scale
 
 **Option A - hosted endpoint via `ai_query` (simplest):**
 
@@ -1109,7 +1109,7 @@ out.write.mode("overwrite").saveAsTable("main.rag.doc_chunks_with_vectors")
 
 The Iterator-of-Series UDF form amortises model load across batches (loading per row would be catastrophic). On GPU clusters configure `spark.task.resource.gpu.amount` so tasks per GPU are sensible (e.g. 0.25 gives four tasks per GPU; ensure memory fits) - set cluster-level `spark.executor.resource.gpu.amount`/`spark.task.resource.gpu.amount`; on Databricks GPU runtimes, one task per GPU is a typical default.
 
-### 13.3 Practical guidance
+#### 13.3 Practical guidance
 
 - Normalise vectors (cosine = dot product on unit vectors) and use one metric consistently with the index.
 - Embed *chunk text + title/section header* (contextualised chunks) to improve recall.
@@ -1120,9 +1120,9 @@ The Iterator-of-Series UDF form amortises model load across batches (loading per
 
 ---
 
-## 14. Batch inference at scale
+### 14. Batch inference at scale
 
-### 14.1 Why Spark for LLM batch inference
+#### 14.1 Why Spark for LLM batch inference
 
 Online endpoints are built for latency; batch workloads (classify 200M rows, summarise 5M tickets, extract fields from 20M documents) need throughput, retries, checkpointing and cost control. Spark gives parallel read, partitioned execution, fault tolerance and sinks; the LLM is a remote service (endpoint) or a local model (GPU executors).
 
@@ -1134,7 +1134,7 @@ Three architectures:
 | **Pandas UDF calling an endpoint** | Custom concurrency/retry logic with thread pools per executor | Custom parsing, prompt logic, rate shaping | You own retry/backoff and idempotency |
 | **Local model on GPU executors** | `mapInPandas`/Pandas UDF loading a Hugging Face / vLLM model per worker | Very high volume with open models, data residency, cost optimisation | GPU cluster ops, model loading, memory |
 
-### 14.2 Throughput and cost maths
+#### 14.2 Throughput and cost maths
 
 ```
 rows = 20,000,000 tickets; avg prompt 400 input tokens (incl. instructions), 60 output tokens
@@ -1149,7 +1149,7 @@ Always benchmark on 10k rows: measure tokens/row, p50/p95 latency, error rate, a
 
 Levers: shorten system prompt (move constant instructions to a cached prefix where supported), cap `max_tokens`, request enumerated labels/short JSON, dedupe identical inputs before calling (`dropDuplicates` on text hash, then join back), filter rows that don't need LLM (rules first), downsize the model (fine-tuned 8B vs prompted 70B), and process only new/changed rows.
 
-### 14.3 Pattern: dedupe -> call -> join back -> persist
+#### 14.3 Pattern: dedupe -> call -> join back -> persist
 
 ```python
 from pyspark.sql import functions as F
@@ -1176,7 +1176,7 @@ result = (src.withColumn("h", F.sha2("body", 256))
 
 With `failOnError => false` the function returns a struct `(result, errorMessage)` instead of failing the whole query on a single bad row: essential for large batches. Persist errors, then re-run only failed rows (idempotent retry loop).
 
-### 14.4 Custom concurrency with a Pandas UDF
+#### 14.4 Custom concurrency with a Pandas UDF
 
 ```python
 import pandas as pd, time, random, os
@@ -1208,11 +1208,11 @@ def llm_label(texts: Iterator[pd.Series]) -> Iterator[pd.Series]:
 ```
 Total concurrency = (concurrent tasks) x (threads per task); set it to match endpoint QPS/TPM limits, else you only generate 429s. Use `repartition(n)` to control parallelism and `spark.sql.execution.arrow.maxRecordsPerBatch` to bound batch size.
 
-### 14.5 Local GPU batch inference
+#### 14.5 Local GPU batch inference
 
 For open models at very high volume: load the model once per worker (`mapInPandas` with a generator that loads the model before iterating), use a high-throughput engine (vLLM or Hugging Face with continuous batching) and size partitions to GPU count. Watch for: GPU OOM from large batch x sequence length, tokenizer parallelism warnings, driver-side `collect` of large outputs, and spot GPU preemption (checkpoint progress by writing partitions incrementally with a `row_id` key and skipping already-processed ids on retry).
 
-### 14.6 Operational checklist
+#### 14.6 Operational checklist
 
 - Idempotency key per row and write by MERGE/partition overwrite.
 - Persist raw model output + parsed fields + `model`, `prompt_version`, `ts`.
@@ -1223,16 +1223,16 @@ For open models at very high volume: load the model once per worker (`mapInPanda
 
 ---
 
-## 15. ai_query() and built-in AI functions
+### 15. ai_query() and built-in AI functions
 
-### 15.1 Overview
+#### 15.1 Overview
 
 AI Functions are SQL (and PySpark `expr`) functions that call hosted models from queries, notebooks, jobs and DLT pipelines. Two categories:
 
 1. **Task-specific functions** (fixed prompt/model managed by Databricks; simplest, optimised for batch): examples include `ai_classify`, `ai_extract`, `ai_summarize`, `ai_translate`, `ai_analyze_sentiment`, `ai_mask`, `ai_fix_grammar`, `ai_gen`, `ai_similarity`, `ai_forecast` (table-valued, time series), and document parsing functions in newer releases. The list and exact signatures evolve - verify against the AI Functions docs page.
 2. **General-purpose `ai_query`**: call any Model Serving endpoint (foundation model, external model, custom/fine-tuned model, even classic ML endpoints).
 
-### 15.2 `ai_query` signature (shape)
+#### 15.2 `ai_query` signature (shape)
 
 ```sql
 -- Basic
@@ -1259,7 +1259,7 @@ Key points:
 - Parallelism: the engine batches/parallelises requests across the input rows; throughput is bounded by the endpoint. Run large `ai_query` jobs through a job (not an interactive warehouse query) and consider provisioned throughput endpoints for scale.
 - Cost control: `LIMIT`/sampling during development; materialise results with `CREATE TABLE AS`; avoid in views that dashboards query repeatedly.
 
-### 15.3 Task-specific function examples
+#### 15.3 Task-specific function examples
 
 ```sql
 SELECT ai_classify('Payment failed twice', ARRAY('billing', 'outage', 'other'))      AS label,
@@ -1281,7 +1281,7 @@ df = (spark.table("main.bronze.tickets")
       .withColumn("category", F.expr("ai_classify(body, array('billing','outage','how-to','other'))")))
 ```
 
-### 15.4 Choosing between task-specific and `ai_query`
+#### 15.4 Choosing between task-specific and `ai_query`
 
 | Need | Use |
 |---|---|
@@ -1290,7 +1290,7 @@ df = (spark.table("main.bronze.tickets")
 | Multi-step reasoning/tools | Agent endpoint (`ai_query` can call it, but prefer a batch pipeline with explicit steps and evaluation) |
 | Very high volume with strict cost control | Provisioned throughput endpoint + `ai_query` in a job, or local GPU inference |
 
-### 15.5 Security and governance
+#### 15.5 Security and governance
 
 - Permissions: users need `CAN QUERY` on endpoints; data sent to endpoint is governed by the endpoint's hosting (Databricks-hosted vs external provider).
 - AI Gateway on the endpoint enforces guardrails and rate limits for `ai_query` traffic as well.
@@ -1299,9 +1299,9 @@ df = (spark.table("main.bronze.tickets")
 
 ---
 
-## 16. Unity Catalog for AI
+### 16. Unity Catalog for AI
 
-### 16.1 AI assets as securables
+#### 16.1 AI assets as securables
 
 | Asset | UC object | Notes |
 |---|---|---|
@@ -1314,7 +1314,7 @@ df = (spark.table("main.bronze.tickets")
 | Serving endpoints | Workspace-level objects with permissions (`CAN_QUERY`, `CAN_MANAGE`) - not (yet) UC securables | Governance via ACLs + AI Gateway |
 | External model credentials | UC connections / secrets | Keep secrets out of code |
 
-### 16.2 Registering and governing a model
+#### 16.2 Registering and governing a model
 
 ```python
 import mlflow
@@ -1330,11 +1330,11 @@ GRANT USE CATALOG ON CATALOG main TO `ml-serving-sp`;
 GRANT USE SCHEMA  ON SCHEMA main.ml TO `ml-serving-sp`;
 ```
 
-### 16.3 Lineage and audit for AI
+#### 16.3 Lineage and audit for AI
 
 UC lineage links: source table -> feature table / chunk table -> vector index -> model/agent version -> serving endpoint (and the reverse for impact analysis: "which models are affected if this column changes or is deleted for GDPR?"). Audit logs and system tables record who queried models/indexes/functions. Inference tables give request-level logs for post-hoc investigation.
 
-### 16.4 Governance patterns for GenAI
+#### 16.4 Governance patterns for GenAI
 
 1. **Separate catalogs by environment** (dev/stg/prod) with promotion by copying model versions (`mlflow.copy_model_version`) or by alias.
 2. **Access to knowledge**: put documents in tables with ACL tag columns; vector index filters derived from the *caller's identity* (agent obtains groups server-side).
@@ -1344,9 +1344,9 @@ UC lineage links: source table -> feature table / chunk table -> vector index ->
 
 ---
 
-## 17. Responsible AI — bias, monitoring, explainability
+### 17. Responsible AI — bias, monitoring, explainability
 
-### 17.1 Risk map
+#### 17.1 Risk map
 
 | Risk | Mitigation on Databricks |
 |---|---|
@@ -1359,7 +1359,7 @@ UC lineage links: source table -> feature table / chunk table -> vector index ->
 | Lack of explainability | SHAP/LIME for tabular models; retrieval citations and traces for LLMs |
 | IP/licensing | Track base model licences and training data provenance via UC lineage and tags |
 
-### 17.2 Fairness metrics (tabular classification) on Spark
+#### 17.2 Fairness metrics (tabular classification) on Spark
 
 ```python
 from pyspark.sql import functions as F
@@ -1379,7 +1379,7 @@ by_group.withColumn("demographic_parity_ratio", F.col("selection_rate") / F.lit(
 ```
 Libraries: Fairlearn (`MetricFrame`), AIF360; run on a sampled pandas DataFrame or via grouped pandas UDFs.
 
-### 17.3 SHAP on Spark
+#### 17.3 SHAP on Spark
 
 SHAP is expensive (model evaluations x background data); distribute over rows with a pandas UDF and broadcast the model and a small background set.
 
@@ -1408,22 +1408,22 @@ explained = feats.withColumn("shap", shap_values(F.struct(*[F.col(c) for c in FE
 ```
 Notes: `shap_values` output shape differs for multi-class models (list per class); `TreeExplainer` is fast for tree ensembles, `KernelExplainer` is model-agnostic but O(2^features) approximations - sample rows (not all) and use summarised background (kmeans). Store per-prediction attributions next to the prediction for audit (credit/regulatory "reason codes"). On Spark Connect/serverless, broadcast variables via `sparkContext` are unavailable - pass the model by loading it inside the UDF (cache at module scope).
 
-### 17.4 Monitoring GenAI in production
+#### 17.4 Monitoring GenAI in production
 
 - Inference tables -> scheduled judge scoring (groundedness, safety, relevance) -> metrics table -> alert on pass-rate drop.
 - Lakehouse Monitoring for tabular models: drift, data-quality and model-quality metrics tables + dashboards.
 - Human feedback capture (thumbs, Review App), triage queue, and incident playbooks (disable tool, switch model, roll back alias).
 - Documentation: model cards (intended use, limitations, evaluation results, data sources), approval records via UC tags/comments, and audit trails (lineage + audit logs).
 
-### 17.5 Regulatory touchpoints (conceptual)
+#### 17.5 Regulatory touchpoints (conceptual)
 
 EU AI Act risk tiers, GDPR automated-decision rights (explanations), sectoral rules (ECOA/FCRA adverse action reasons), and internal policies drive requirements for explainability, human oversight, logging and data minimisation. The platform provides *evidence* (lineage, audit, evaluation records); compliance is a process around it.
 
 ---
 
-## 18. Cost management for AI workloads
+### 18. Cost management for AI workloads
 
-### 18.1 Pricing models
+#### 18.1 Pricing models
 
 | Workload | Billing unit | Notes |
 |---|---|---|
@@ -1438,7 +1438,7 @@ EU AI Act risk tiers, GDPR automated-decision rights (explanations), sectoral ru
 
 Verify current rates on the pricing pages; this module deliberately has no dollar figures.
 
-### 18.2 Pay-per-token vs provisioned throughput break-even
+#### 18.2 Pay-per-token vs provisioned throughput break-even
 
 ```
 Let T = tokens per hour (input weighted + output weighted by price), p = pay-per-token $ per token (blended),
@@ -1449,7 +1449,7 @@ Rules of thumb: spiky/low volume -> pay-per-token; steady high volume or latency
                 batch -> provision for the batch window then scale down/delete.
 ```
 
-### 18.3 GPU instance selection
+#### 18.3 GPU instance selection
 
 Memory first: weights (params x bytes/param) + KV cache + activations/optimiser state.
 
@@ -1464,7 +1464,7 @@ Memory first: weights (params x bytes/param) + KV cache + activations/optimiser 
 Training memory rule: full fine-tune with Adam in mixed precision ~ 16-20 bytes/param (7B -> ~112-140 GB: multi-GPU with FSDP/ZeRO); LoRA ~ 1.2-1.5x weights depending on batch/seq; QLoRA ~ 0.5-0.7 bytes/param for the base + activations.
 Selection heuristics: inference is often memory-bandwidth-bound (H100/A100 > A10G for big models, but price/performance may favour smaller GPUs with quantisation); training is compute-bound (bf16 support: A100/H100/L4/A10G yes, T4 no -> fp16 only); multi-node training needs fast interconnect (NVLink/EFA/InfiniBand); spot/preemptible GPUs for fault-tolerant jobs with checkpointing; check cloud-specific quotas early (GPU quota requests take days).
 
-### 18.4 Cost controls
+#### 18.4 Cost controls
 
 1. **Right-size the model**: route easy requests to small models, hard ones to large (router/cascade); distill to a fine-tuned small model for narrow tasks.
 2. **Reduce tokens**: shorter prompts, cache static prefixes, trim retrieved context (k and chunk size), cap `max_tokens`, summarise conversation history.
@@ -1486,7 +1486,7 @@ GROUP BY ALL ORDER BY dbus DESC;
 
 ---
 
-# Deep-dive Q&A
+## Deep-dive Q&A
 
 **Q1 (Intermediate). RAG vs fine-tuning: how do you decide, and can you combine them?**
 
@@ -1570,9 +1570,9 @@ Weights = 13B x 2 bytes = ~26 GB in fp16 (8-bit ~13 GB, 4-bit ~7 GB). Add KV cac
 
 ---
 
-# Worked examples
+## Worked examples
 
-## Worked example 1 — Production RAG over internal runbooks (ingest -> index -> agent -> evaluate -> deploy)
+### Worked example 1 — Production RAG over internal runbooks (ingest -> index -> agent -> evaluate -> deploy)
 
 Goal: answer on-call questions from 12,000 Markdown/PDF runbooks, with citations; docs change daily; users must only see runbooks for teams they belong to.
 
@@ -1617,7 +1617,7 @@ The `user_teams` list comes from the authenticated caller (server-side lookup, e
 
 What to explain under the hood: CDF-driven incremental embedding (cost proportional to change, not corpus), filter pushdown in ANN search (pre-filter vs post-filter affects recall when filters are very selective), identity-bound filters for entitlement, and traces linking each answer to the chunk ids served (audit).
 
-## Worked example 2 — Batch LLM enrichment of 50M support tickets with cost control
+### Worked example 2 — Batch LLM enrichment of 50M support tickets with cost control
 
 Requirements: add `category`, `severity`, `product` to 50M tickets (existing) and ~400k new tickets/day; budget cap; deterministic reruns.
 
@@ -1660,7 +1660,7 @@ bad.write.mode("overwrite").saveAsTable("main.silver.ticket_enrichment_errors") 
 
 Cost model (evaluate on 10k sample first): tokens/row = prompt 350 + output 25; after deduplication (about 35% duplicates in this domain) 32.5M calls x 375 tokens = 12.2B tokens. Compare: (a) pay-per-token large model; (b) provisioned 70B for a 20-hour window; (c) fine-tune an 8B on 8k labelled outputs from the big model (distillation) and serve on a small PT/GPU endpoint - typically the cheapest for daily volume. The job is restartable because the `left_anti` against the enrichment table means a rerun only processes missing rows; `prompt_version` allows controlled re-enrichment when the prompt changes. Under the hood: Spark runs the query in tasks over `uniq` partitions; each task issues batched requests to the serving endpoint; with `failOnError => false` failures surface as `errorMessage` instead of failing the task; scaling concurrency beyond the endpoint's provisioned band just produces 429-driven retries.
 
-## Worked example 3 — Evaluation-gated agent promotion in CI
+### Worked example 3 — Evaluation-gated agent promotion in CI
 
 Pipeline (GitHub Actions + Databricks Asset Bundle):
 
@@ -1699,7 +1699,7 @@ Under the hood: model versions are immutable UC objects; aliases are mutable poi
 
 ---
 
-# Cheat sheet
+## Cheat sheet
 
 | Area | Item | Notes |
 |---|---|---|
@@ -1724,7 +1724,7 @@ Under the hood: model versions are immutable UC objects; aliases are mutable poi
 
 ---
 
-# Quiz
+## Quiz
 
 **1.** A Delta Sync Vector Search index requires the source table to have:
 A. A partition column  B. Change Data Feed enabled and a primary key  C. Liquid clustering  D. A column named `embedding`
@@ -1756,7 +1756,7 @@ A. It's required by Arrow  B. The model is loaded once per worker and reused acr
 **10.** Which control does NOT mitigate indirect prompt injection from retrieved documents?
 A. Least-privilege tools  B. Human confirmation for side-effecting actions  C. Increasing `max_tokens`  D. Egress allow-lists
 
-<details>
+<details markdown="1">
 <summary>Answers</summary>
 
 1. B - CDF drives incremental sync and a PK identifies vectors.
@@ -1774,13 +1774,13 @@ A. Least-privilege tools  B. Human confirmation for side-effecting actions  C. I
 
 ---
 
-# Scenario-based problems
+## Scenario-based problems
 
-## Scenario 1 — RAG answers cite documents users should not see (security/design)
+### Scenario 1 — RAG answers cite documents users should not see (security/design)
 
 Context: A multi-tenant support assistant (400 tenants, 30M chunks) uses one Vector Search index. A tenant admin reports an answer quoting another tenant's internal document. The agent obtains `tenant_id` from the request JSON. Fix within a week; must not rebuild 30M embeddings.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 Root causes: (1) entitlement taken from client-controlled input, (2) filter possibly omitted or not applied on some code path (e.g. hybrid/rerank branch), (3) no tests. Fix:
@@ -1804,7 +1804,7 @@ def retrieve(question: str, caller) -> list[dict]:
 ```
 </details>
 
-## Scenario 2 — Coding: robust batch classification with retries and idempotency
+### Scenario 2 — Coding: robust batch classification with retries and idempotency
 
 Context: 12M rows in `main.bronze.reviews(review_id, text)`. A first attempt using `ai_query` in a single `CREATE TABLE AS` failed after 6 hours when a handful of rows (very long texts, odd encodings) caused request errors; nothing was saved. Requirements: resumable, error rows captured, no duplicate model calls on rerun, label constrained to {positive, neutral, negative}.
 
@@ -1819,7 +1819,7 @@ FROM main.bronze.reviews
 """)
 ```
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 ```python
@@ -1864,7 +1864,7 @@ parsed = (res.select("review_id",
 Run in a loop/job with repeated invocations (or a `For each` task) until `todo` is empty. Properties: (1) each slice commits, so a failure loses at most one slice; (2) `left_anti` on labelled ids means reruns never re-call the model for completed rows; (3) invalid or errored rows are stored with `label NULL` and an error and retried next pass, with a retry-count column added if you need a cap; (4) `max_tokens=3`, `temperature=0` limit cost and variance; (5) truncation bounds the token count of pathological rows; (6) final audit: label distribution and 200-row human sample. For the long-term, evaluate a fine-tuned small classifier, usually 10-50x cheaper at this volume.
 </details>
 
-## Scenario 3 — Coding: fix an agent loop that never terminates and leaks tokens
+### Scenario 3 — Coding: fix an agent loop that never terminates and leaks tokens
 
 Context: A tool-calling agent sometimes calls `search_orders` repeatedly with slightly different arguments, ending at 40 tool calls and $0.60 per conversation; occasionally it passes `customer_id` as a string causing tool exceptions that it then retries endlessly. Add guardrails.
 
@@ -1882,7 +1882,7 @@ def run(messages):
             messages.append({"role": "tool", "tool_call_id": tc.id, "content": str(out)})
 ```
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 ```python
@@ -1926,32 +1926,32 @@ def run(messages):
 Reasoning: bound steps/tokens/time; validate arguments strictly (coercing `"123"` is either handled by Pydantic lax mode or rejected with a message the model can fix); dedupe identical calls; truncate tool output; return structured errors; fail closed with a safe fallback. Add evaluation cases for loops (assert tool calls <= N) and track `tool_calls_per_conversation` in traces/inference tables with alerts.
 </details>
 
-## Scenario 4 — Fine-tuning vs prompting for a classifier (decision + plan)
+### Scenario 4 — Fine-tuning vs prompting for a classifier (decision + plan)
 
 Context: A prompted 70B model classifies 3M contracts/month into 40 clause types at 91% accuracy, costing a lot and taking 20 hours/month. Legal wants >= 95% and cost halved. 25k human-labelled examples exist.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 Plan: (1) baseline evaluation on a held-out 2k set stratified by class, per-class precision/recall; inspect confusion pairs. (2) Try cheap levers: better label definitions, few-shot per hard class, constrained output (enum), retrieval of similar labelled examples (kNN few-shot). (3) Fine-tune: LoRA SFT of an 8B instruct model (or a small encoder classifier) on 20k examples, 5k hold-out, entity/time-split to avoid leakage (clauses from the same contract in both sets inflate accuracy). (4) Evaluate against the 70B on the hold-out; target >= 95% overall and per-class floors; calibrate confidence to route low-confidence cases (< threshold) to the 70B or humans. (5) Serve on provisioned throughput or batch via GPU executors; cost: 8B model ~ order-of-magnitude fewer FLOPs, shorter prompts (no few-shot) -> expect the >50% cost cut and shorter run time. (6) Monitor drift (new contract types), re-train quarterly using the human-corrected routed cases. Risks: class imbalance (use weighted loss/sampling), licensing of the base model, regression on rare clauses (per-class evaluation gates).
 </details>
 
-## Scenario 5 — GenAI cost spike investigation (cost/operations)
+### Scenario 5 — GenAI cost spike investigation (cost/operations)
 
 Context: AI spend jumped 4x in a week. Pay-per-token endpoint usage and one Vector Search endpoint are the largest items; a new "summarise every ticket on open" feature launched. Constraints: keep the feature, reduce spend by 60%.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 Investigation: attribute with `system.billing.usage` by endpoint/tag; inspect inference table token stats (`input_tokens`, `output_tokens` per request) and request counts per user/session; find duplicates (same ticket summarised on every open). Findings typically: no caching (N opens x full ticket history), long system prompt, `max_tokens` unset, large model for a simple task, dev endpoints left running (Vector Search endpoint idle).
 Actions: (1) cache summaries keyed by (ticket_id, ticket_version hash) in a Delta table; summarise on change, not on open; (2) summarise incrementally (previous summary + new messages); (3) use a smaller model for summaries after evaluating quality (judge + human sample); (4) cap `max_tokens` and trim history; (5) AI Gateway rate limits per user and budget alerts; (6) delete idle Vector Search endpoints/indexes and scale down dev; (7) move steady load to provisioned throughput only if utilisation is high enough (break-even 18.2). Expected: 70-90% fewer calls from caching, 3-10x lower per-call cost from the smaller model; report cost per resolved ticket as the KPI.
 </details>
 
-## Scenario 6 — Embedding refresh after a model change (migration)
+### Scenario 6 — Embedding refresh after a model change (migration)
 
 Context: 60M chunks embedded with an older 768-dim model; a better 1024-dim model improves recall@5 from 0.71 to 0.82 in tests. Need zero-downtime cutover, budget-aware.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 Create `doc_chunks_idx_v2` (new index, new embedding endpoint) from the same source table; for a self-managed approach, compute vectors in a Spark job (Pandas UDF iterator form, GPU/CPU workers, hash-based skipping) into a vectors table and build a self-managed-embeddings index from it, throttling to endpoint limits. Run both indexes in parallel; shadow-query v2 for a week via the evaluation harness and a traffic split in the agent (config flag), compare recall and end-to-end correctness; cut over by switching index name config (blue/green); keep v1 for rollback for one release, then delete it (cost). Note the old and new vectors cannot be mixed in one index. Budget: embedding cost = total tokens x price (or GPU-hours); reduce by skipping near-duplicate chunks and by re-embedding only active documents first (hot/cold prioritisation), with the long tail processed in the background and queries to v2 falling back to v1 for cold docs during transition (union at retrieval, with score normalisation caveats).
@@ -1959,7 +1959,37 @@ Create `doc_chunks_idx_v2` (new index, new embedding endpoint) from the same sou
 
 ---
 
-# References
+## Separate retrieval misses from generation errors
+
+Record whether each retrieved set contains an accepted source and whether the answer is supported. A single accuracy number hides the stage that needs work. Here each query has one annotated source.
+
+```python
+cases = [("a", ["b", "a"], True), ("c", ["a"], False), ("d", ["d"], False)]
+hits = [ok for gold, docs, ok in cases if gold in docs]
+print(len(hits), len(cases))
+print(sum(hits), len(hits))
+```
+
+```text
+2 3
+1 2
+```
+
+## Review questions
+
+**1. What do the denominators mean?**
+
+Retrieval found evidence for two of three queries. Only one of those two yielded a supported answer.
+
+**2. Which case should you debug in the prompt?**
+
+Inspect the third. Check the final assembled context for truncation before changing instructions.
+
+**3. How can a new index invalidate the metric?**
+
+Chunk IDs may change. Keep a stable mapping from annotated source passages to index revisions.
+
+## References
 
 - Databricks documentation (start here; navigate to Generative AI / Mosaic AI sections): https://docs.databricks.com/
 - Databricks AI Functions, Vector Search, Model Serving, Agent Framework and Agent Evaluation documentation live under the Generative AI section of the docs site above (page paths change; search the docs for the feature name).

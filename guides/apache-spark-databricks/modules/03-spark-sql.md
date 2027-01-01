@@ -1525,7 +1525,7 @@ A. Functions are not allowed in WHERE  B. A direct comparison on the raw column 
 
 ### Quiz answers
 
-<details>
+<details markdown="1">
 <summary>Show answers</summary>
 
 1. **C**. dense_rank gives tied rows the same rank with no gaps: 1,1,2.
@@ -1560,7 +1560,7 @@ SELECT * FROM (
 
 **Task.** Find the bug and the skew problem; rewrite so the window runs on pre-aggregated data partitioned correctly.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 **Bugs/issues.**
@@ -1629,7 +1629,7 @@ out = (logs.withColumn("kv", parse_kv("line"))
 
 **Task.** Rewrite using native functions only.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 ```python
@@ -1662,7 +1662,7 @@ If any piece truly needed Python (e.g. a library), use an iterator pandas UDF to
 
 **Task.** Explain both symptoms and fix.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 - Zero rows: `NOT IN` is null-aware; with any NULL in the subquery the predicate is never TRUE for non-matching users, so everything is filtered out.
@@ -1688,7 +1688,7 @@ Plan: `SortMergeJoin LeftAnti` (or shuffled hash join with `/*+ SHUFFLE_HASH(o) 
 
 **Task.** Diagnose and propose a robust architecture.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 **Diagnosis.**
@@ -1725,7 +1725,7 @@ FROM fact f JOIN dim_product p ON f.product_id = p.product_id;
 
 **Task.** Make it reliable and fast.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 **Why it fails.** The hint forces the broadcast of the whole `dim_product` as scanned (Parquet column pruning still applies but the build side includes whatever the hinted subplan outputs); even 2 columns of 40M rows are ~0.6-1 GB serialised and several GB as a hash relation in driver memory. Collecting through the driver and broadcasting to hundreds of executors takes minutes and is bandwidth/GC bound; production variability causes timeouts.

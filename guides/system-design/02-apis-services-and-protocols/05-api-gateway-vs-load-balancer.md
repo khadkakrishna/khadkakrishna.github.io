@@ -105,6 +105,22 @@ spec:
       targetPort: 8080
 ```
 
+## Separate routing policy from replica choice
+
+Resolve an API path to a service, then select a healthy instance within that service. A healthy catalog replica cannot satisfy a billing request simply because both share a frontend.
+
+```python
+routes = {"/items": "catalog", "/bill": "billing"}
+ready = {"catalog": ["c1"], "billing": []}
+for path, service in routes.items():
+    print(path, next(iter(ready[service]), "unavailable"))
+```
+
+```text
+/items c1
+/bill unavailable
+```
+
 ## Common Interview Questions
 
 - What is the difference between an API gateway and a load balancer, and when would you use each?
@@ -118,6 +134,16 @@ spec:
 - **AWS architecture:** AWS offers distinct services for each role: Application Load Balancer (ALB) for L7 load balancing, Network Load Balancer (NLB) for L4, and API Gateway for API management. A typical architecture uses API Gateway for external traffic and ALB for internal service-to-service load balancing.
 - **Kong API Gateway:** Kong is one of the most popular open-source API gateways, built on Nginx. It provides plugin-based authentication, rate limiting, logging, and transformation, with built-in load balancing for backend routing.
 - **Netflix Zuul:** Netflix developed Zuul as their API gateway to handle edge routing, authentication, and dynamic routing for hundreds of microservices. Zuul works alongside Ribbon (client-side load balancer) and Eureka (service discovery) in the Netflix OSS stack.
+
+## Review questions
+
+**1. What if the path is unknown?**
+
+Handle it as a missing route. A known service with no healthy instances is an availability problem.
+
+**2. Can one proxy perform both steps?**
+
+Yes. Policy selection and instance distribution are separate responsibilities even when deployed together.
 
 ## Useful Links
 

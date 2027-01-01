@@ -1434,7 +1434,7 @@ A. `filter($"amount" > 100)`  B. `filter(o => o.amount > 100)`  C. `where("amoun
 
 ### Quiz answers
 
-<details>
+<details markdown="1">
 <summary>Show answers</summary>
 
 1. **B**. Default `partitionOverwriteMode=static` deletes the whole target before writing.
@@ -1465,7 +1465,7 @@ df.write.mode("overwrite").partitionBy("dt").parquet("s3://lake/gold/daily_sales
 
 **Task.** Fix it so only `dt = run_date` is replaced, safely re-runnable, then say what you would change long-term.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 **Cause.** `partitionOverwriteMode=static` (default): overwrite wipes the entire target path.
@@ -1508,7 +1508,7 @@ enriched.groupBy("dt").agg(F.sum("amount")).show()
 
 **Task.** Diagnose and fix with a deterministic rule (primary contact preferred, otherwise most recently updated), without exploding the shuffle.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 **Diagnosis.** Many-to-one assumption violated: contacts has multiple rows per customer, so each order is duplicated per contact. Confirm: `contacts.groupBy("customer_id").count().filter("count > 1").count()` and compare `enriched.count()` with `orders.count()`.
@@ -1540,7 +1540,7 @@ Alternative without window: `contacts.groupBy("customer_id").agg(F.max_by("email
 
 **Task.** Decide how to handle it without turning off ANSI globally, and what the data-quality implication is.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 Old behaviour: non-ANSI cast returned NULL silently, so bad values vanished from aggregates (sums skipped them) with no signal. ANSI correctly surfaces them. Options:
@@ -1567,7 +1567,7 @@ Avoid `spark.sql.ansi.enabled=false` as a blanket fix: it re-enables overflow wr
 
 **Task.** Propose a design that yields a usable result.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 A pivot with N values compiles into N conditional aggregates per group; N = 8,000 creates a massive expression tree (code generation limits fall back to interpreted mode), a wide intermediate row, and a nondeterministic schema. Redesign:
@@ -1593,7 +1593,7 @@ Operationally: pass explicit values to eliminate the discovery job, aggregate fi
 
 **Task.** Explain and give the right procedure.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 Spark 2.x/Hive wrote dates using the hybrid Julian+Gregorian calendar; Spark 3 uses Proleptic Gregorian. Dates before 1582-10-15 differ by up to ~10 days between the calendars. `CORRECTED` reads the stored day numbers as Proleptic dates *without* conversion, which is right for files written by Spark 3+ but wrong for legacy-written files; `LEGACY` rebases hybrid -> Proleptic, which preserves the intended calendar date for Spark 2.x/Hive files.

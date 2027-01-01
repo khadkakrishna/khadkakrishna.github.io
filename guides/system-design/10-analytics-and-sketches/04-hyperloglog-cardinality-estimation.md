@@ -99,6 +99,21 @@ if __name__ == "__main__":
     print(a.count(), "(true: 150000)")
 ```
 
+## Trace a register merge
+
+A HyperLogLog register retains the largest observed rank in its bucket. Merging compatible shards takes the maximum at each position. Repeating one shard has no effect on that merged state.
+
+```python
+a, b = [0, 3, 2, 1], [2, 1, 2, 4]
+merged = list(map(max, a, b))
+print(merged)
+assert list(map(max, merged, b)) == merged
+```
+
+```text
+[2, 3, 2, 4]
+```
+
 ## Common Interview Questions
 
 - Explain how HyperLogLog works at a high level. Why does counting leading zeros give you a cardinality estimate?
@@ -112,6 +127,16 @@ if __name__ == "__main__":
 - **Redis** -- Provides native HyperLogLog support via PFADD, PFCOUNT, and PFMERGE commands. A single Redis key uses at most 12 KB regardless of cardinality. Widely used in production for real-time unique visitor counting, unique event tracking, and anomaly detection.
 - **Google BigQuery** -- The `APPROX_COUNT_DISTINCT` function uses HLL++ internally, allowing analysts to get approximate unique counts over petabyte-scale datasets in seconds rather than the minutes or hours an exact `COUNT(DISTINCT ...)` would require.
 - **Apache Druid** -- Stores HLL sketches as a first-class column type during ingestion. Queries that compute approximate distinct counts across billions of rows return in sub-second time because Druid merges pre-computed sketches rather than scanning raw data.
+
+## Review questions
+
+**1. Why avoid adding cardinality estimates?**
+
+The same entity may occur on both shards. Summation double counts the overlap.
+
+**2. What must agree across sketches?**
+
+Use compatible precision, hashing and input encoding so corresponding buckets represent the same partition.
 
 ## Useful Links
 

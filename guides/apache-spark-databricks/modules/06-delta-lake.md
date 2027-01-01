@@ -1165,7 +1165,7 @@ Selection guidance:
 
 ---
 
-# Deep-dive Q&A
+## Deep-dive Q&A
 
 **Q1 (Intermediate). How does Delta achieve atomic commits on object storage that has no multi-file transactions?**
 
@@ -1287,9 +1287,9 @@ Read-only access; recipients' clients must support the table's reader features (
 
 ---
 
-# Worked examples
+## Worked examples
 
-## Example 1 — Idempotent CDC upsert with dedup, DV-friendly layout and retries
+### Example 1 — Idempotent CDC upsert with dedup, DV-friendly layout and retries
 
 **Goal.** Apply a micro-batch of Debezium-style change events (`op` in `c/u/d`, `ts_ms`, `lsn`) to `main.silver.customers` exactly once effectively, even if the batch is retried.
 
@@ -1334,7 +1334,7 @@ def upsert_batch(batch_df, batch_id: int):
 5. If the micro-batch is retried after a driver crash (checkpoint offsets not committed), `foreachBatch` re-runs the same batch with the same `batch_id`; the `_lsn` guard keeps the merge idempotent. For blind-append sinks you would use `txnAppId`/`txnVersion` instead.
 6. Maintenance: run `OPTIMIZE main.silver.customers` regularly (or rely on Predictive Optimization), which clusters new files and purges DVs.
 
-## Example 2 — Reading the log: reconstructing what happened
+### Example 2 — Reading the log: reconstructing what happened
 
 Suppose these commits exist:
 
@@ -1377,7 +1377,7 @@ What each maintenance operation does here:
 - A streaming reader sees v2's change as an error (rewrite with `dataChange=true`) but ignores v3 (`dataChange=false`).
 - A new checkpoint at v10 would contain only `f4, f5` plus tombstones within retention.
 
-## Example 3 — Migrating a partitioned, Z-ordered table to liquid clustering safely
+### Example 3 — Migrating a partitioned, Z-ordered table to liquid clustering safely
 
 **Situation.** `main.events.clicks` (12 TB) is partitioned by `event_date` (about 1,000 partitions, 12 GB each) and Z-ordered by `user_id`. Queries filter by `user_id` and a date range; a new tenant-based filter pattern (`tenant_id`) has appeared and the hourly OPTIMIZE ZORDER cost is rising.
 
@@ -1412,7 +1412,7 @@ ALTER TABLE main.events.clicks_lc RENAME TO main.events.clicks;
 
 ---
 
-# Cheat sheet
+## Cheat sheet
 
 | Task | Command / property | Notes |
 |---|---|---|
@@ -1447,7 +1447,7 @@ ALTER TABLE main.events.clicks_lc RENAME TO main.events.clicks;
 
 ---
 
-# Quiz
+## Quiz
 
 **1.** What makes a Parquet file part of a Delta table version?
 - A. Being in the table directory
@@ -1506,9 +1506,9 @@ ALTER TABLE main.events.clicks_lc RENAME TO main.events.clicks;
 - C. `delete` and `insert`
 - D. `merge`
 
-## Answers
+### Answers
 
-<details>
+<details markdown="1">
 <summary>Show answers</summary>
 
 1. **B** — The log, not the directory contents, defines table membership.
@@ -1526,13 +1526,13 @@ ALTER TABLE main.events.clicks_lc RENAME TO main.events.clicks;
 
 ---
 
-# Scenario-based problems
+## Scenario-based problems
 
-## Scenario 1 — Nightly MERGE grows from 10 minutes to 3 hours (Debugging)
+### Scenario 1 — Nightly MERGE grows from 10 minutes to 3 hours (Debugging)
 
 **Symptoms.** `MERGE INTO silver.orders t USING updates s ON t.order_id = s.order_id` runs nightly against a 15 TB table with ~2M updated rows (0.01% of the table). Run time grew steadily from 10 min to 3 h as the table grew. The Spark UI shows pass 1 scanning all files and pass 2 rewriting ~85% of files. Table is unpartitioned and unclustered; `order_id` is a random UUID-like key; rows touched are spread across all files.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 Cause: no file-level pruning on `order_id` (random keys; every file's min/max spans the domain), so pass 1 scans everything and pass 2 rewrites every file containing at least one updated row (almost all).
@@ -1558,7 +1558,7 @@ Validate with `DESCRIBE HISTORY` operation metrics: `numTargetFilesRemoved`, `nu
 **Correctness warning about fix 1.** Adding `t.order_date >= ...` to `ON` changes the meaning of the merge, not just its speed. An update for an order older than 30 days no longer matches, so it falls into `WHEN NOT MATCHED THEN INSERT` and creates a **duplicate** order. Apply the date bound only if the business rule truly guarantees that late updates never happen, or route out-of-window updates to a separate, slower merge (or a quarantine table). The same filter on the source side (`s.order_date >= ...`) is not a replacement either, because it doesn't prune the target.
 </details>
 
-## Scenario 2 — Coding: dedup and idempotent upsert from a replayable source (Coding)
+### Scenario 2 — Coding: dedup and idempotent upsert from a replayable source (Coding)
 
 **Problem.** A bronze table `bronze.orders_events(order_id, status, amount, event_ts, ingest_id)` receives duplicate and out-of-order events. Write a function that upserts into `silver.orders(order_id, status, amount, event_ts)` so that: (1) only the latest event per `order_id` in the batch is applied, (2) an older event never overwrites a newer one already in silver, (3) events with `status = 'CANCELLED_DELETE'` delete the row, (4) the function is safe to retry.
 
@@ -1573,7 +1573,7 @@ def upsert_orders(batch_df, batch_id):
     pass
 ```
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 ```python
@@ -1603,11 +1603,11 @@ def upsert_orders(batch_df, batch_id):
 Reasoning: dedup guarantees one source row per key (avoids the multiple-match error); `s.event_ts > t.event_ts` (strict) prevents stale events overwriting newer data and makes replays no-ops for updates; the delete clause is guarded likewise (`>=` so a delete at the same timestamp wins); unmatched deletes do not insert phantom rows. Retrying the same batch produces the same final state because every clause is conditional on event time. Use it with `foreachBatch` (`.option("checkpointLocation", ...)`). A caveat: a delete followed by a late-arriving older update re-inserts the row (since no match exists); if that matters, keep a tombstone (soft delete flag) rather than physically deleting.
 </details>
 
-## Scenario 3 — Accidental delete discovered 3 days later (Recovery)
+### Scenario 3 — Accidental delete discovered 3 days later (Recovery)
 
 **Symptoms.** A developer ran `DELETE FROM gold.revenue WHERE region IS NULL` intending a different table; discovered 3 days later after dashboards dropped. In the meantime, daily appends and one `OPTIMIZE` ran. Table retention settings are defaults. Business wants the deleted rows back but must keep the 3 days of new data.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 1. Find the bad commit: `DESCRIBE HISTORY gold.revenue` -> version V with `operation = DELETE`, predicate `region IS NULL`, `numDeletedRows`.
@@ -1625,11 +1625,11 @@ WHEN NOT MATCHED THEN INSERT *;
 5. Act quickly: `VACUUM` after day 7 would make recovery impossible. Prevent recurrence: restrict `MODIFY` privilege in Unity Catalog, protect critical tables with `delta.appendOnly` where applicable, require PR review for DML scripts, keep `DEEP CLONE` backups, and consider longer `deletedFileRetentionDuration` for gold tables.
 </details>
 
-## Scenario 4 — Streaming job fails after an upstream "fix" (Debugging)
+### Scenario 4 — Streaming job fails after an upstream "fix" (Debugging)
 
 **Symptoms.** A Structured Streaming job reading `bronze.events` (Delta) failed overnight: "Detected a data update (for example part-0000...) in the source table at version 812. This is currently not supported." Upstream team ran a one-off `UPDATE` to correct a field. The stream must continue with minimal data loss and no reprocessing of the entire table.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 The update commit rewrote files with `dataChange=true`, which the append-only streaming source refuses to process (it cannot tell new rows from rewritten ones).
@@ -1642,7 +1642,7 @@ Options:
 After switching, keep the same checkpoint location (the option changes affect the reading behaviour but the checkpointed offsets remain valid for `skipChangeCommits`; switching to CDF requires a new checkpoint or `startingVersion` and a one-time reconciliation).
 </details>
 
-## Scenario 5 — Coding: replaceWhere reload with validation (Coding)
+### Scenario 5 — Coding: replaceWhere reload with validation (Coding)
 
 **Problem.** A daily job reloads `events` for date `D` from a corrected source. The table is clustered (not partitioned) and receives concurrent appends for other dates from a streaming job. Implement an idempotent, atomic reload that cannot write rows outside `D`, and verify that concurrent streaming appends do not break it.
 
@@ -1654,7 +1654,7 @@ def reload_day(spark, d: str, src_df):
     pass
 ```
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 ```python
@@ -1674,11 +1674,11 @@ def reload_day(spark, d: str, src_df):
 Reasoning: `replaceWhere` makes the delete and insert one commit, so readers never see an empty day; it validates that all written rows satisfy the predicate (constraint check, default on), and re-running yields the same final state (idempotent). Concurrent streaming appends for *other* dates are blind appends of files that cannot match `event_date = D`; Delta's conflict check evaluates the reload's read predicate against concurrently added files' partition/stats information; with a clustered table, the check is stats-based, so appended files whose date range includes `D` could trigger `ConcurrentAppendException`. Mitigations: catch `ConcurrentAppendException` and retry (appends of other dates will pass on retry), run the reload while the stream is paused, or ensure the streaming job writes only recent dates beyond `D`. If the table is partitioned by `event_date`, conflict detection is exact and concurrent appends to other partitions never conflict. Under `WriteSerializable`, appends rarely conflict with such overwrites; verify via commit info.
 </details>
 
-## Scenario 6 — Storage cost spike after enabling CDF and deletion vectors (Cost/Design)
+### Scenario 6 — Storage cost spike after enabling CDF and deletion vectors (Cost/Design)
 
 **Symptoms.** A 40 TB table receiving heavy daily `MERGE`s grew by 25% in a month after enabling CDF and DVs; no data growth in the source. Time-travel retention was set to 90 days "for audit".
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 Contributors: (1) 90-day `deletedFileRetentionDuration` retains every rewritten file for 90 days (copy-on-write churn can multiply storage); (2) CDF writes change files for each `MERGE` (`_change_data/`) retained until vacuumed; (3) DV files and un-purged soft-deleted rows add overhead until `OPTIMIZE`/`PURGE`; (4) `OPTIMIZE` rewrites create more tombstoned files.
@@ -1688,7 +1688,39 @@ Actions: quantify with `DESCRIBE DETAIL` (live size) vs actual storage size (clo
 
 ---
 
-# References
+## Prevent a late update from reviving a deletion
+
+A delete at source version 12 precedes a delayed update from version 11. Physically removing the target row also removes the comparison point for a later MERGE. Keep a tombstone with the latest version until the replay horizon has passed. This model assumes a unique source order per key.
+
+```python
+state = {}
+for key, version, value in [("A", 12, None), ("A", 11, "old")]:
+    if key not in state or version > state[key][0]:
+        state[key] = (version, value)
+print(state)
+print([k for k, (_, v) in state.items() if v is not None])
+```
+
+```text
+{'A': (12, None)}
+[]
+```
+
+## Review questions
+
+**1. Why deduplicate each source batch first?**
+
+Multiple source rows could match the same target. Pick the latest complete state deterministically and quarantine conflicting ties.
+
+**2. Can you use the Delta commit version as source order?**
+
+A delayed delivery can commit later. Keep the producer sequence separately from the order of table commits.
+
+**3. What else determines whether an old snapshot is readable?**
+
+Its log history and referenced files must remain available. Test restoration against the oldest promised snapshot before reducing retention.
+
+## References
 
 - Delta Lake documentation (open source): https://docs.delta.io/
 - Delta Lake protocol specification (GitHub): https://github.com/delta-io/delta/blob/master/PROTOCOL.md

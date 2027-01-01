@@ -96,6 +96,24 @@ def related(query, min_pair_count=2, k=3):
 print(related("laptop"))
 ```
 
+## Discount repeated queries within a visit
+
+A visitor repeats one query several times while refining a search. Count one vote per related term per visit so a single long visit cannot dominate the suggestions.
+
+```python
+from collections import Counter
+visits = [["tea", "cup", "cup"], ["tea", "milk"], ["tea", "milk"]]
+votes = Counter()
+for visit in visits:
+    if "tea" in visit:
+        votes.update(set(visit) - {"tea"})
+print(votes.most_common())
+```
+
+```text
+[('milk', 2), ('cup', 1)]
+```
+
 ## Common Interview Questions
 
 - How would you generate related search suggestions for a query that has no search history?
@@ -109,6 +127,16 @@ print(related("laptop"))
 - **Google "People Also Ask" and "Related Searches"**: Google shows related queries at the bottom of search results and "People Also Ask" expandable questions throughout the page, generated from a combination of session co-occurrence, click graphs, and knowledge graph relationships.
 - **Amazon "Customers Also Searched For"**: After viewing a product, Amazon suggests related search queries based on co-occurrence in shopping sessions and click patterns, helping users discover alternative products and refine their purchase intent.
 - **YouTube "Related Searches"**: YouTube suggests related search queries below the video player and in search results, using watch session data (which searches lead to watching the same videos) and video metadata similarity.
+
+## Review questions
+
+**1. Why might a highly popular term dominate anyway?**
+
+Raw counts capture global popularity. Compare joint frequency with each term’s baseline.
+
+**2. What should happen to rare private queries?**
+
+Exclude sensitive material and require sufficient independent support before surfacing suggestions.
 
 ## Useful Links
 

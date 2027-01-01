@@ -82,6 +82,27 @@ if __name__ == "__main__":
         print(x, round(hits[x] / trials, 3))     # all close to 0.300
 ```
 
+## Prove a one-slot reservoir is uniform
+
+On arrival i replace the current item with probability 1/i. An earlier item survives each later replacement with probability (j−1)/j. Multiply the fractions exactly for a five-element stream.
+
+```python
+from fractions import Fraction
+for i in range(1, 6):
+    p = Fraction(1, i)
+    for j in range(i + 1, 6):
+        p *= Fraction(j - 1, j)
+    print(i, p)
+```
+
+```text
+1 1/5
+2 1/5
+3 1/5
+4 1/5
+5 1/5
+```
+
 ## Common Interview Questions
 
 - Prove that Algorithm R produces a uniform random sample. Walk through the inductive argument.
@@ -95,6 +116,16 @@ if __name__ == "__main__":
 - **Apache Spark (DataFrame.sample)** -- Spark uses reservoir sampling internally when performing approximate sampling on DataFrames and RDDs, particularly when the input size is unknown or when exact Bernoulli sampling is not feasible.
 - **Google Dapper (Distributed Tracing)** -- Google's distributed tracing system uses reservoir sampling to select a representative sample of request traces from billions of daily requests, ensuring that rare but important traces (like high-latency outliers) can be captured without storing everything.
 - **Machine Learning Data Pipelines** -- Training pipelines for large language models and recommendation systems commonly use weighted reservoir sampling to construct balanced training batches from massive, imbalanced datasets streamed from data lakes.
+
+## Review questions
+
+**1. Why does the first item get no special advantage?**
+
+Its initial probability one is multiplied by four survival probabilities, leaving one fifth.
+
+**2. How does a reservoir of size k differ?**
+
+Fill the first k slots. Admit later item i with probability k/i and replace a uniformly selected slot.
 
 ## Useful Links
 

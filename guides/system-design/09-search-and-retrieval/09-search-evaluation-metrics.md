@@ -91,6 +91,22 @@ print("MRR     ", mrr(ranked_rels))                                     # 0.5
 print("nDCG@5  ", round(ndcg_at_k(ranked_rels, 5), 3))
 ```
 
+## Compare equal recall with different rankings
+
+Both result lists contain two relevant documents out of three possible. Precision at three and recall at three tie. Reciprocal rank exposes the cost of making the user skip the first result.
+
+```python
+gold = {"a", "b", "c"}
+for result in ["axb", "xab"]:
+    hits = [i for i, d in enumerate(result, 1) if d in gold]
+    print(len(hits) / len(gold), 1 / hits[0] if hits else 0)
+```
+
+```text
+0.6666666666666666 1.0
+0.6666666666666666 0.5
+```
+
 ## Common Interview Questions
 
 - What is nDCG, and why is it the standard metric for search evaluation?
@@ -104,6 +120,16 @@ print("nDCG@5  ", round(ndcg_at_k(ranked_rels, 5), 3))
 - **TREC (Text REtrieval Conference)**: An annual evaluation workshop run by NIST where search systems are evaluated on standard test collections with human relevance judgments. TREC has been the primary venue for search evaluation research since 1992, and its metrics (MAP, nDCG, precision@k) have become the standard for the field.
 - **Google Search**: Uses a combination of offline metrics (nDCG computed on queries judged by quality raters), live experiments (A/B tests on a percentage of traffic), and long-term metrics (user retention, query volume) to evaluate every ranking change. Thousands of experiments run simultaneously.
 - **Elasticsearch Ranking Evaluation API**: Provides built-in support for computing precision@k, recall@k, MRR, and nDCG against a labeled test set, making it practical for application developers to measure search quality without building custom evaluation infrastructure.
+
+## Review questions
+
+**1. Which result wins for a single-answer task?**
+
+The first list places a relevant result at rank one, giving reciprocal rank one.
+
+**2. Which metric captures graded usefulness deeper down?**
+
+Use discounted cumulative gain normalized against an ideal ordering at the same cutoff.
 
 ## Useful Links
 

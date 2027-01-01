@@ -94,6 +94,21 @@ for s in (leveled(5, 10), tiered(5, 10)):
 # Leveled: low RA/SA but high WA. Tiered: low WA but higher RA/SA.
 ```
 
+## Separate write and space amplification
+
+A 100 MB ingest triggers a rewrite of 400 MB of existing storage into a 450 MB compacted file. Until the new file is committed, both inputs and output must coexist. Ignore the WAL here.
+
+```python
+incoming, old, output = 100, 400, 450
+print((incoming + output) / incoming)
+print(old + incoming + output)
+```
+
+```text
+5.5
+950
+```
+
 ## Common Interview Questions
 
 - Explain the three amplification factors (read, write, space) and how they relate to each other.
@@ -107,6 +122,16 @@ for s in (leveled(5, 10), tiered(5, 10)):
 - **RocksDB (Meta/Facebook)**: Supports leveled (default), universal (tiered), and FIFO compaction. Meta monitors write amplification as a key metric and tunes the compaction strategy per workload. For their social graph storage, leveled compaction keeps read latencies low; for their logging pipelines, universal compaction maximizes write throughput.
 - **ScyllaDB**: Implements both size-tiered and leveled compaction strategies with an incremental compaction approach that breaks large compaction tasks into smaller steps to reduce latency spikes. ScyllaDB's approach demonstrates how compaction scheduling can be as important as the strategy itself.
 - **Apache Cassandra**: Offers SizeTieredCompactionStrategy (default, write-optimized), LeveledCompactionStrategy (read-optimized), and TimeWindowCompactionStrategy (time-series optimized). The choice of compaction strategy is one of the most impactful tuning decisions for Cassandra operators.
+
+## Review questions
+
+**1. Why count 550 MB of writes?**
+
+The initial flush and the compacted output both write bytes. Existing input reads are a separate cost.
+
+**2. How much free space is needed after flush?**
+
+Another 450 MB for the output under this all-at-once replacement plan.
 
 ## Useful Links
 
