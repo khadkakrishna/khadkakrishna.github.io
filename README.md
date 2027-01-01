@@ -100,7 +100,7 @@ Each folder under `guides/` is a topic, and every `.md` file inside it becomes a
 
 ## Deployment
 
-Pushing to `master` deploys to GitHub Pages through the workflows in `.github/workflows/`.
+Pushing to `master` or `main` runs the [GitHub Pages workflow](.github/workflows/deploy-pages.yml). It builds the site with Jekyll and deploys the result to GitHub Pages.
 
 ## License
 
