@@ -1,5 +1,7 @@
 # Module 02 — DataFrames and Datasets
 
+> **TLDR:** How Spark's schema-carrying DataFrame and typed Dataset APIs work: schemas, columns, reading and writing data, joins, set operations, null semantics, ANSI casting and nested types, with the correctness traps that matter in production.
+
 ## What you'll be able to do
 
 - Build DataFrames from files, collections, RDDs and tables with explicit schemas, and choose between `inferSchema`, DDL strings and `StructType`.
@@ -9,48 +11,47 @@
 - Manipulate arrays, maps and structs, and use explode, flatten, pivot, and higher-order functions without falling into cardinality or performance traps.
 - Cast safely under ANSI mode (default in Spark 4.0), using `try_cast` and friends.
 
-**Prerequisites:** Module 01 (architecture, lazy evaluation, plans). Basic SQL.
+**Prerequisites:** [Module 01](01-spark-fundamentals.md) (architecture, lazy evaluation, plans). Basic SQL.
 
 **Version scope:** Spark 3.5 / 4.x, DBR 14+ with Unity Catalog. Behaviour changes in 4.0 (ANSI mode on by default) are flagged.
 
----
-
-## Table of contents
-
-1. [DataFrame API](#1-dataframe-api)
-2. [Dataset API](#2-dataset-api)
-3. [Schema definition](#3-schema-definition)
-4. [Column operations](#4-column-operations)
-5. [Row and Column objects](#5-row-and-column-objects)
-6. [Reading data](#6-reading-data)
-7. [Writing data](#7-writing-data)
-8. [Temporary and global views](#8-temporary-views-and-global-views)
-9. [DataFrame joins](#9-dataframe-joins)
-10. [Union, intersect, except](#10-union-intersect-except)
-11. [Handling null values](#11-handling-null-values)
-12. [Type casting and conversions](#12-type-casting-and-data-type-conversions)
-13. [Complex types](#13-working-with-complex-types)
-14. [Explode, flatten, pivot](#14-explode-flatten-and-pivot)
-15. [Deep-dive Q&A](#deep-dive-qa)
-16. [Worked examples](#worked-examples)
-17. [Cheat sheet](#cheat-sheet)
-18. [Quiz](#quiz)
-19. [Scenario-based problems](#scenario-based-problems)
-20. [References](#references)
+**How to use this module:** sections 1-5 build the mental model (what a DataFrame, Column and schema really are), sections 6-8 cover I/O, and sections 9-14 cover the relational and nested operations where most production bugs live. Each section ends with traps; the worked examples, scenarios and review questions at the end are interview-shaped. Related modules: [Spark SQL](03-spark-sql.md), [transformations and actions](04-transformations-and-actions.md), [performance tuning](05-performance-tuning.md), [Delta Lake](06-delta-lake.md).
 
 ---
-
-# Core concepts
 
 ## 1. DataFrame API
 
 A `DataFrame` is a `Dataset[Row]`: an immutable, distributed, **schema-carrying** collection whose operations build a Catalyst logical plan. Unlike an RDD, Spark knows column names and types, so it can optimise (pushdown, pruning, codegen) and store data in compact binary `UnsafeRow`/columnar form (Tungsten).
 
+The key idea: **a DataFrame is a query, not a container of data.** `df.filter(...).select(...)` does not move a single byte; it appends nodes to a logical plan. Only an action (`count`, `write`, `collect`, `show`) hands that plan to Catalyst, which analyses it (resolves names and types against the catalog), optimises it (pushes filters into the scan, prunes columns, folds constants, reorders joins), picks physical operators and generates JVM bytecode for whole stages. That is why the same logic written in Python, Scala or SQL runs at the same speed: Python only *describes* the computation.
+
+```mermaid
+flowchart LR
+  A["PySpark / Scala / SQL code"] --> B["Unresolved logical plan"]
+  B -->|"Analyzer + catalog"| C["Resolved logical plan"]
+  C -->|"Optimizer rules"| D["Optimized logical plan"]
+  D -->|"Planner + cost"| E["Physical plan"]
+  E -->|"Whole-stage codegen"| F["Tasks on executors"]
 ```
-Python DataFrame  --(py4j / Spark Connect gRPC)-->  JVM Dataset[Row]  -->  LogicalPlan
-Operations are expression trees evaluated in the JVM (or Photon); no Python per-row cost
-unless you use Python UDFs / RDD lambdas.
+
+Python reaches the JVM through py4j (classic) or a gRPC plan protocol (Spark Connect). Operations are expression trees evaluated in the JVM (or Photon on Databricks); there is no per-row Python cost unless you use Python UDFs, `mapInPandas`/`applyInPandas`, or RDD lambdas.
+
+### Seeing the plan
+
+```python
+df = spark.range(1_000_000).withColumn("bucket", F.col("id") % 10)
+q = df.filter("bucket = 3").select("id")
+q.explain()          # physical plan only; "extended" / "formatted" show more
 ```
+
+```text
+== Physical Plan ==
+*(1) Project [id#0L]
++- *(1) Filter ((id#0L % 10) = 3)
+   +- *(1) Range (0, 1000000, step=1, splits=...)
+```
+
+Notice that `bucket` was never materialised: the optimizer inlined the expression into the filter and pruned the column. The `*(1)` prefix marks operators fused into whole-stage codegen stage 1. Exact formatting differs across versions; read plans for structure, not exact text.
 
 ### Creating DataFrames
 
@@ -101,21 +102,46 @@ df.limit(5).toPandas()                # never toPandas an unbounded frame
 
 ### Immutability and transformations
 
-Every method returns a **new** DataFrame; the original is unchanged. Methods are lazy except those that need analysis (schema errors surface immediately). `df.alias`, `df.withColumnRenamed`, `df.select` are all projections in the plan.
+Every method returns a **new** DataFrame; the original is unchanged. Methods are lazy except those that need analysis (in classic mode schema errors surface immediately). `df.alias`, `df.withColumnRenamed`, `df.select` are all projections in the plan.
+
+Two consequences people trip over:
+
+- **Re-execution.** Because a DataFrame is a plan, using `df` in two actions runs the plan twice (re-reading the source each time). If an expensive intermediate result feeds several outputs, `cache()`/`persist()` it, or write it to a table, and release it afterwards.
+- **Non-determinism compounds.** If the plan contains `rand()`, `uuid()`, `current_timestamp()` or reads a source that changes between actions, two actions over "the same" `df` can see different data. Materialise first when consistency matters.
+
+```python
+df = spark.range(5).withColumn("r", F.rand())
+df.agg(F.sum("r")).show()      # job 1
+df.agg(F.sum("r")).show()      # job 2: rand() may give different values unless seeded
+df = spark.range(5).withColumn("r", F.rand(seed=42))   # seeded: reproducible for the same partitioning
+```
 
 ### DataFrame vs Spark SQL vs RDD: same engine
 
-All three DataFrame/SQL paths compile to identical optimised plans; a SQL string and the DataFrame API produce the same `explain()`. Choose by readability and testability. RDD code bypasses Catalyst.
+All DataFrame and SQL paths compile to the same optimised plans; a SQL string and the equivalent DataFrame code produce the same `explain()`. Choose by readability and testability: the DataFrame API composes well into functions and unit tests, SQL is easier for analysts to review. RDD code bypasses Catalyst entirely (no pushdown, no codegen, Python lambdas pay serialisation per row), so reserve it for the rare case with no relational equivalent.
 
-### DataFrame in Spark Connect (3.4+, default on serverless/shared compute)
+```python
+a = spark.table("main.sales.orders").filter("amount > 100").groupBy("customer_id").count()
+b = spark.sql("SELECT customer_id, count(*) AS count FROM main.sales.orders WHERE amount > 100 GROUP BY customer_id")
+# a.explain() and b.explain() show the same physical plan
+```
 
-The Python client builds an *unresolved* plan proto; analysis happens lazily on the server on the first action or schema request (`df.columns`/`df.schema` RPCs). Consequences: errors for bad column names can appear later than in classic mode; `df.rdd`, `sparkContext`, `_jvm`, and some `Row`-level serialisation tricks are unavailable; each `df.columns` call may round trip. Cache schema locally when looping.
+### DataFrames under Spark Connect
+
+Spark Connect (3.4+, the default on Databricks serverless and standard/shared access mode compute) separates the client from the driver. The Python client builds an *unresolved* plan proto; analysis happens lazily on the server on the first action or schema request (`df.columns`/`df.schema` RPCs). Consequences: errors for bad column names can appear later than in classic mode; `df.rdd`, `sparkContext`, `_jvm`, and some `Row`-level serialisation tricks are unavailable; each `df.columns` call may round trip. Cache the schema in a local variable when looping over columns.
+
+```python
+cols = df.columns                     # one round trip under Connect
+renamed = df.select([F.col(c).alias(c.lower()) for c in cols])   # not df.columns inside the loop
+```
 
 ---
 
 ## 2. Dataset API
 
 `Dataset[T]` is the **typed** API (Scala/Java only). PySpark has no Dataset; `DataFrame = Dataset[Row]`.
+
+The trade-off in one sentence: typed lambdas give you compile-time safety at the cost of hiding logic from the optimizer. Catalyst can reason about `$"amount" > 100` (an expression tree) but not about `o => o.amount > 100` (compiled JVM bytecode), so it must materialise objects and call your function per row.
 
 ```scala
 case class Order(id: Long, customer: String, amount: Double)
@@ -139,7 +165,7 @@ val total = ds.groupByKey(_.customer).mapGroups((k, it) => (k, it.map(_.amount).
 | Catalyst visibility | Full expression tree | Lambdas are black boxes; `DeserializeToObject`/`SerializeFromObject` nodes inserted |
 | Predicate pushdown / pruning | Yes | `filter(_ => ...)` lambda defeats pushdown; column pruning also weakened |
 | Codegen | Whole-stage | Breaks fusion around object boundaries |
-| Speed | Fastest | 1.2-several x slower for lambda-heavy pipelines |
+| Speed | Fastest | Noticeably slower for lambda-heavy pipelines (object (de)serialisation, no pushdown) |
 | Languages | All | Scala/Java |
 
 ### Encoders
@@ -209,7 +235,31 @@ spark.read.schema(schema).json(...)
 
 ### Nullability
 
-`nullable` in `StructField` is an *optimiser hint*, not an enforcement. For file sources Spark forces `nullable=true` when reading (`spark.sql.sources.fileCompressionFactor` unrelated); a `nullable=False` schema passed to a file reader is relaxed to nullable. For `createDataFrame` from local data it **is** validated (`[FIELD_NOT_NULLABLE]`). Delta enforces `NOT NULL` constraints on write.
+`nullable` in `StructField` is an *optimiser hint*, not an enforcement mechanism. The optimizer uses it to skip null checks (for example, it may drop an `IsNotNull` filter on a non-nullable column), which is exactly why Spark cannot trust it for external files: a lying `nullable=False` would produce wrong results. So for file sources Spark relaxes a user-supplied schema to `nullable=true` on read. For `createDataFrame` from local data it **is** validated (an error such as `FIELD_NOT_NULLABLE` / "field ... is not nullable"). Delta enforces `NOT NULL` constraints on write, which is where you should enforce it.
+
+```python
+s = StructType([StructField("id", LongType(), nullable=False)])
+spark.read.schema(s).parquet("/data/ids").schema   # id is nullable = true after read
+```
+
+### Schema as a contract
+
+In production, treat the schema as versioned code, not as something discovered at runtime. A common pattern is to keep DDL strings next to the pipeline and fail fast on drift:
+
+```python
+EXPECTED = "order_id BIGINT, customer STRING, amount DECIMAL(18,2), ts TIMESTAMP"
+
+def assert_schema(df, ddl: str) -> None:
+    expected = spark.createDataFrame([], ddl).schema   # parse DDL into a StructType
+    got = {f.name: f.dataType for f in df.schema.fields}
+    missing = [f.name for f in expected.fields if f.name not in got]
+    wrong = [(f.name, str(got[f.name]), str(f.dataType))
+             for f in expected.fields if f.name in got and got[f.name] != f.dataType]
+    if missing or wrong:
+        raise ValueError(f"schema drift: missing={missing} wrong_types={wrong}")
+```
+
+Comparing only names and types (not nullability or metadata) avoids false alarms from the file-reader nullability relaxation described above.
 
 ### Schema evolution of the *DataFrame* (not tables)
 
@@ -280,7 +330,14 @@ df.select("*", F.lit(1).alias("one"))
 - `filter` and `where` are aliases.
 - Use `&`, `|`, `~` with parentheses: `(a > 1) & (b < 2)`. Python `and/or/not` raise `ValueError: Cannot convert column into bool`.
 - `df.col == None` yields NULL (filters everything). Use `isNull()` / `eqNullSafe`.
-- `isin(*values)`: with a Python list pass the list directly (`isin([1,2])` works) ; a huge list becomes a giant `In` expression (thousands is okay; hundreds of thousands blows plan size) -> use a join.
+- `isin(*values)`: with a Python list pass the list directly (`isin([1,2])` works). A huge list becomes a giant `In`/`InSet` expression serialised into the plan and shipped with every task; thousands of values is fine, hundreds of thousands bloats the plan and slows analysis. Put the values in a DataFrame and use a `left_semi` join (broadcast if small) instead.
+
+Why `and`/`or` fail: Python evaluates `a and b` by calling `bool(a)`, and a `Column` has no truth value until Spark evaluates it per row, so PySpark raises rather than guess. `&` and `|` are overloaded operators that build `And`/`Or` expression nodes. Their Python precedence is higher than comparisons, hence the mandatory parentheses:
+
+```python
+df.filter(F.col("id") > 0 & F.col("amount").isNotNull())     # wrong: parsed as id > (0 & ...)
+df.filter((F.col("id") > 0) & F.col("amount").isNotNull())   # right
+```
 
 ### Column resolution and ambiguity
 
@@ -294,7 +351,24 @@ j2 = a.alias("a").join(b.alias("b"), F.col("a.k") == F.col("b.k")).select("a.k",
 a.join(b, "k")                     # USING join merges the key: single column k
 ```
 
-Self-join pitfall: `df.join(df, df.k == df.k)` yields a trivially-true condition in older versions (Spark resolves both sides to the same attribute id). Alias both sides or use `df.alias("l")`/`df.alias("r")`. Spark 3.x raises a warning/handles via dedup rule for some cases but alias is always safe.
+Why this happens: every column in a plan is an *attribute* with a unique expression id (`k#12`). `a.k` captures that id, so it stays unambiguous even after a join; the string `"k"` is resolved by name and matches two attributes.
+
+Self-join pitfall: `df.join(df, df.k == df.k)` compares an attribute with itself, which is trivially true (a cartesian-like result) in older versions, because both sides share the same attribute ids. Spark 3.x de-duplicates the right side's ids and detects some ambiguous self-join references (`spark.sql.analyzer.failAmbiguousSelfJoin`), but the robust fix is always to alias both sides:
+
+```python
+emp = spark.createDataFrame([(1, "ann", None), (2, "bo", 1)], "id INT, name STRING, mgr INT")
+pairs = (emp.alias("e").join(emp.alias("m"), F.col("e.mgr") == F.col("m.id"), "left")
+            .select(F.col("e.name").alias("employee"), F.col("m.name").alias("manager")))
+```
+
+```text
++--------+-------+
+|employee|manager|
++--------+-------+
+|     ann|   null|
+|      bo|    ann|
++--------+-------+
+```
 
 ### Dropping, renaming nested
 
@@ -408,6 +482,35 @@ df = (spark.read
 - Compression: gzip CSV is **not splittable** -> one task per file. Prefer many moderate files or convert to Parquet/Delta early. `bzip2` is splittable but slow.
 - Header handling with multiple files: Spark treats each file's first line as header only when `header=true` (applied per file).
 
+How parse modes behave on a concrete file (`/tmp/o.csv`):
+
+```text
+id,name,amt
+1,alice,10.5
+2,bob,abc
+3,carol
+```
+
+```python
+df = (spark.read.option("header", True)
+      .option("columnNameOfCorruptRecord", "_corrupt")
+      .schema("id INT, name STRING, amt DOUBLE, _corrupt STRING")
+      .csv("/tmp/o.csv"))
+df.show(truncate=False)
+```
+
+```text
++---+-----+----+---------+
+|id |name |amt |_corrupt |
++---+-----+----+---------+
+|1  |alice|10.5|null     |
+|2  |bob  |null|2,bob,abc|
+|3  |carol|null|null     |
++---+-----+----+---------+
+```
+
+Row 2 has a value that cannot be converted, so it is flagged. Row 3 is *not* flagged: in PERMISSIVE mode a CSV record with fewer tokens than the schema gets nulls for the missing fields (and extra tokens are dropped). If short rows matter, validate them explicitly, e.g. require non-null mandatory columns. With `DROPMALFORMED` row 2 disappears silently; with `FAILFAST` the read fails on row 2.
+
 ### JSON
 
 ```python
@@ -437,7 +540,7 @@ Pushdown: filters on columns with min/max stats (row-group level) via `spark.sql
 
 ```python
 spark.read.orc("/data/orc/")                                  # built-in; vectorised, stripe stats pushdown (spark.sql.orc.filterPushdown=true)
-spark.read.format("avro").load("/data/avro/")                 # built-in module spark-avro (external package "org.apache.spark:spark-avro_2.12:<ver>" for OSS spark-submit; bundled on Databricks)
+spark.read.format("avro").load("/data/avro/")                 # spark-avro module: add "org.apache.spark:spark-avro_<scala>:<spark-ver>" for OSS spark-submit; bundled on Databricks
 spark.read.format("avro").option("avroSchema", avsc_json).load(...)   # reader schema evolution
 # Avro bytes in a column (Kafka): from pyspark.sql.avro.functions import from_avro, to_avro
 ```
@@ -453,7 +556,19 @@ df = spark.read.format("delta").option("versionAsOf", 12).load(path) # time trav
 df = spark.read.format("delta").option("timestampAsOf", "2025-01-01").load(path)
 ```
 
-Delta needs no partition-listing or `inferSchema`: schema and file stats come from the `_delta_log`. Details in Module 06.
+Delta needs no directory listing or `inferSchema`: schema, partition values and per-file min/max stats come from the `_delta_log`, so file skipping happens before any data file is opened. Details in [Module 06](06-delta-lake.md).
+
+### Choosing a file format
+
+| Format | Layout | Schema | Best for | Watch out for |
+|--------|--------|--------|----------|---------------|
+| CSV | Row, text | None (all strings unless given) | Hand-off with external systems | Quoting, embedded newlines, type loss, gzip not splittable |
+| JSON Lines | Row, text | Self-describing per record | Event payloads, APIs | Inference cost, type drift, verbose size |
+| Avro | Row, binary | Embedded writer schema | Kafka, landing zones, schema evolution | No column pruning at I/O |
+| Parquet / ORC | Columnar, binary | In footer | Analytics on immutable files | Small files, no ACID, schema merge cost |
+| Delta | Parquet + transaction log | In log, enforced | Lakehouse tables (default on Databricks) | Needs `OPTIMIZE`/`VACUUM` hygiene |
+
+The usual pipeline shape is: land raw CSV/JSON/Avro as-is (bronze), parse with an explicit schema once, and store everything downstream as Delta. See [data-engineering patterns](10-data-engineering-patterns.md).
 
 ### Other readers worth knowing
 
@@ -464,7 +579,7 @@ spark.read.jdbc(url, "schema.table", column="id", lowerBound=1, upperBound=10_00
                 numPartitions=16, properties={"user": u, "password": p, "fetchsize": "10000"})
 ```
 
-JDBC without `partitionColumn/numPartitions` reads through a **single connection/task**. Predicate pushdown applies, and `query` or `dbtable` subquery pushes joins to the DB. Databricks supports Lakehouse Federation as a UC-governed alternative.
+JDBC without `partitionColumn/numPartitions` reads through a **single connection/task**. With them, Spark issues `numPartitions` parallel queries with `WHERE id >= x AND id < y` ranges. `lowerBound`/`upperBound` only set the stride; they do **not** filter: rows outside the range still land in the first and last partitions, so a badly chosen range creates two giant partitions. Pick a roughly uniformly distributed numeric/date column, and keep `numPartitions` within what the source database can serve concurrently. Predicate pushdown applies, and `query` or `dbtable` subquery pushes joins to the DB. Databricks supports Lakehouse Federation as a UC-governed alternative.
 
 ### File-discovery and path options
 
@@ -491,7 +606,7 @@ df = spark.read.parquet("/data/p").select("*", "_metadata.file_path", "_metadata
    .format("parquet")                    # delta / parquet / orc / csv / json / avro
    .mode("overwrite")                    # append | overwrite | ignore | errorifexists (default; alias "error")
    .partitionBy("dt")
-   .option("compression", "snappy")      # parquet default snappy (3.x); zstd in newer defaults for some versions: check
+   .option("compression", "snappy")      # snappy is the Spark default for Parquet; zstd compresses better at similar speed
    .option("maxRecordsPerFile", 5_000_000)
    .save("/data/out/orders"))
 
@@ -520,7 +635,7 @@ df.write.bucketBy(16, "customer_id").sortBy("ts").saveAsTable("t_bucketed")   # 
 ```
 
 - Overwriting a path you are also reading in the same query (`spark.read.parquet(p)...write.mode("overwrite").parquet(p)`) can destroy the source before it is read: `FileNotFoundException`/data loss for plain Parquet. Delta is safe because it is snapshot-isolated.
-- `saveAsTable` with `append` into an existing table matches columns **by name** for Delta/most V1 sources? Behaviour differs: `saveAsTable` (append) is documented to resolve columns by name for most sources (verify for your source/version), whereas `insertInto` is by **position**. SQL `INSERT INTO t SELECT ...` is positional unless `BY NAME` (Spark 3.5+/DBR). Always select columns in table order or use `INSERT ... BY NAME`.
+- `saveAsTable` with `append` into an existing table uses the table's format and options and resolves columns **by name** (the DataFrame's column order does not need to match), whereas `insertInto` is by **position**. SQL `INSERT INTO t SELECT ...` is positional unless you write `INSERT INTO t BY NAME SELECT ...` (Spark 3.5+/recent DBR). Always select columns in table order before positional writes, or use a by-name API.
 - `format("csv")/json` with `overwrite` drops directory contents including `_SUCCESS`/other files in that path.
 
 ### Atomicity and commit protocol
@@ -553,7 +668,16 @@ df.writeTo("main.sales.orders").overwritePartitions()                 # dynamic 
 df.writeTo("main.sales.orders").overwrite(F.col("dt") == "2025-01-01")  # conditional
 ```
 
-`DataFrameWriterV2` (`writeTo`) is the modern API: explicit `create`, `replace`, `createOrReplace`, `append`, `overwrite(condition)`, `overwritePartitions`; matches columns by name. Prefer it for catalog tables.
+`DataFrameWriterV2` (`writeTo`) is the modern API: explicit `create`, `replace`, `createOrReplace`, `append`, `overwrite(condition)`, `overwritePartitions`; matches columns by name. Prefer it for catalog tables. Its advantage is that intent is in the method name rather than in a mode string plus a session config: `overwritePartitions()` always means dynamic overwrite, regardless of `partitionOverwriteMode`.
+
+| Need | Use | Column matching |
+|------|-----|-----------------|
+| Create or rebuild a table | `writeTo(t).createOrReplace()` | n/a (defines schema) |
+| Append to a table | `writeTo(t).append()` or `saveAsTable` append | By name |
+| Replace a slice atomically (Delta) | `replaceWhere` option or `writeTo(t).overwrite(cond)` | By name |
+| Replace only touched partitions | `writeTo(t).overwritePartitions()` | By name |
+| Insert into Hive-style table by order | `insertInto(t)` | **By position** |
+| Upsert / merge | `MERGE INTO` / `DeltaTable.merge` ([Module 06](06-delta-lake.md)) | By name or explicit |
 
 ### Write options by format (selected)
 
@@ -592,7 +716,7 @@ Key facts:
 - A view stores the **logical plan, not data**. Each query re-executes the underlying plan (unless the DataFrame was cached; `df.cache()` then `createOrReplaceTempView` uses the cached relation on lookup because cache keys on the analyzed plan).
 - Views defined from DataFrames capture the plan at registration: later `df` changes (new variable) do not alter the view.
 - On Databricks, each notebook has its own session, so temp views do not leak between notebooks attached to the same cluster; global temp views do (use sparingly; not supported on UC shared/serverless compute: use persistent views or tables instead; temp views are supported).
-- Persistent views can't reference temp views (`CREATE VIEW ... AS SELECT FROM temp` -> error) because the temp object would not exist elsewhere. Databricks UC supports `CREATE TEMPORARY VIEW` in SQL as well as dynamic views for column/row security (Module 11/14).
+- Persistent views can't reference temp views (`CREATE VIEW ... AS SELECT FROM temp` -> error) because the temp object would not exist elsewhere. Databricks UC supports `CREATE TEMPORARY VIEW` in SQL as well as dynamic views for column/row security ([Module 11](11-databricks-sql-and-analytics.md), [Module 14](14-security-and-compliance.md)).
 - Temp-view name resolution precedence: a temp view shadows a table of the same name in the current database. A frequent source of "wrong data" bugs.
 - Spark 3.x+ stores the view's captured SQL configs for persistent views (`spark.sql.legacy.useCurrentConfsForView` false) so ANSI/timezone settings at creation apply.
 
@@ -623,6 +747,27 @@ a.crossJoin(b)                     # cartesian; explicit in 3.x
 | left_anti | left only | no | null key row is **kept** (NOT EXISTS) |
 | cross | both | m x n rows | n/a |
 
+Expected results for the `a`/`b` frames above (row order not guaranteed):
+
+```text
+inner (USING k)          left (USING k)          full (USING k)
+k  va  vb                k     va    vb          k     va    vb
+1  x   p                 1     x     p           1     x     p
+2  y   q                 2     y     q           2     y     q
+                         3     null  null        3     null  null
+                         null  z     null        4     null  r
+                                                 null  z     null
+                                                 null  null  s
+
+left_semi                left_anti               inner on a.k <=> b.k
+k  va                    k     va                a.k   va  b.k   vb
+1  x                     3     null              1     x   1     p
+2  y                     null  z                 2     y   2     q
+                                                 null  z   null  s
+```
+
+Read the null rows carefully: in the full outer join the two `null` keys stay on **separate** rows (they do not match each other), and `left_anti` keeps the left row whose key is null because nothing can equal null. Only `eqNullSafe` (`<=>`) pairs `z` with `s`.
+
 Join-on-expression vs `using`:
 
 ```python
@@ -636,11 +781,14 @@ Equi-joins can use hash/sort-merge/broadcast strategies; **non-equi joins** fall
 
 ### Strategy selection (Catalyst `JoinSelection`)
 
-Order of preference for equi-joins (no hints): 
-1. **Broadcast hash join** if one side's estimated size <= `spark.sql.autoBroadcastJoinThreshold` (10 MB).
-2. **Shuffle hash join** if `spark.sql.join.preferSortMergeJoin=false`, or the build side is much smaller (3x) than the other and fits per-partition memory (preferred rarely by default).
-3. **Sort-merge join** (default for large-large).
+Order of preference for equi-joins (no hints):
+
+1. **Broadcast hash join** if one side's estimated size <= `spark.sql.autoBroadcastJoinThreshold` (10 MB) and the join type allows that side to be the build side (for a left outer join only the right side can be broadcast).
+2. **Shuffle hash join** only when `spark.sql.join.preferSortMergeJoin=false` and the build side is much smaller (about 3x) than the other and small enough per partition to hash in memory. With the default `true` it is rarely chosen statically, though AQE can pick it after a shuffle.
+3. **Sort-merge join** (default for large-large): both sides are shuffled by key and sorted, then merged. Scales to any size because it can spill, but pays two shuffles and two sorts.
 4. Non-equi: broadcast nested loop, then cartesian product.
+
+The intuition: broadcast avoids shuffling the big side entirely (cheapest when one side is small), shuffle hash avoids the sort, and sort-merge is the safe default that never needs a whole side in memory.
 
 AQE can switch SMJ to BHJ at runtime when the post-shuffle stats show a side below `spark.sql.adaptive.autoBroadcastJoinThreshold` (falls back to the static threshold if unset), convert to local shuffle reads, and split skewed partitions (`spark.sql.adaptive.skewJoin.enabled` true; partition considered skewed if > `skewedPartitionFactor` (5) x median and > `skewedPartitionThresholdInBytes` (256 MB)).
 
@@ -653,7 +801,7 @@ a.hint("merge").join(b, "k")
 a.join(b.hint("skew"), "k")      # Databricks skew hint (also AQE auto)
 ```
 
-Joins are expanded in Module 05; here focus on correctness.
+Joins are expanded in [Module 05](05-performance-tuning.md); here focus on correctness.
 
 ### Correctness traps
 
@@ -678,12 +826,22 @@ orders.join(blocked, "cid", "left_anti")        # NOT EXISTS semantics
 orders.filter(~F.col("cid").isin([1, 2, None])) # NOT IN with a NULL in list -> all rows NULL -> no rows!
 ```
 
-### Join with a condition referencing both sides and de-dup of key columns
+### Aliased joins and explicit projection
 
 ```python
 j = (orders.alias("o")
      .join(cust.alias("c"), F.col("o.cid") == F.col("c.cid"), "left")
      .select("o.*", F.col("c.segment")))
+```
+
+A defensive join helper used in many production codebases checks the two invariants that silently break reports: the dimension key is unique, and the row count does not change for a left join.
+
+```python
+def safe_left_join(fact, dim, key: str):
+    dup = dim.groupBy(key).count().filter("count > 1").limit(1)
+    if not dup.isEmpty():
+        raise ValueError(f"dimension not unique on {key}")
+    return fact.join(dim, key, "left")   # many-to-one: output rows == fact rows
 ```
 
 ---
@@ -696,7 +854,8 @@ b = spark.createDataFrame([(2, "y"), (3, "z")], "id INT, v STRING")
 
 a.union(b)                  # UNION ALL semantics, POSITIONAL (alias unionAll)
 a.unionByName(b)            # match columns by name
-a.unionByName(b2, allowMissingColumns=True)   # 3.1+: fill missing columns with null
+b2 = spark.createDataFrame([(4,)], "id INT")
+a.unionByName(b2, allowMissingColumns=True)   # 3.1+: fill missing columns (v) with null
 a.union(b).distinct()       # SQL UNION
 
 a.intersect(b)              # distinct rows in both (INTERSECT DISTINCT)
@@ -715,6 +874,23 @@ a.exceptAll(b)              # EXCEPT ALL: multiset difference, preserves duplica
 Gotchas:
 
 - `union` is positional: swapped column order silently corrupts data (types may coerce to string). Default to `unionByName`.
+
+```python
+x = spark.createDataFrame([("alice", "NYC")], "name STRING, city STRING")
+y = spark.createDataFrame([("LDN", "bob")],   "city STRING, name STRING")
+x.union(y).show()          # no error: both columns are strings
+x.unionByName(y).show()    # correct
+```
+
+```text
+union                 unionByName
++-----+----+          +-----+----+
+| name|city|          | name|city|
++-----+----+          +-----+----+
+|alice| NYC|          |alice| NYC|
+|  LDN| bob|          |  bob| LDN|
++-----+----+          +-----+----+
+```
 - Nested struct fields: `allowMissingColumns` fills missing top-level columns only; differing nested struct fields generally have to be aligned manually (for example with `withField`/`dropFields`). Support for nested-field evolution in unions varies by version, so verify on yours.
 - Type widening: `int UNION double` -> double; `string UNION int` -> string (non-ANSI) or error in ANSI mode.
 - `intersect`/`except` are implemented as left-semi/anti joins with null-safe equality and aggregation for distinct (`ReplaceIntersectWithSemiJoin`, `ReplaceExceptWithAntiJoin`) so they shuffle.
@@ -725,7 +901,7 @@ Gotchas:
 
 ## 11. Handling null values
 
-Spark uses SQL **three-valued logic** (true / false / unknown(null)).
+Spark uses SQL **three-valued logic** (true / false / unknown(null)). NULL means "value unknown", so any comparison with it is also unknown: is an unknown value equal to `'a'`? Unknown. `WHERE` and join conditions keep a row only when the predicate is definitely TRUE, which is why rows with NULL quietly disappear from `!=` filters and never match in joins. Grouping and `DISTINCT` take the opposite, pragmatic view and treat all NULLs as one group. Keeping these two rules separate explains almost every null bug.
 
 ```
 NULL = NULL          -> NULL (not true)         NULL <=> NULL -> true
@@ -742,8 +918,8 @@ df = spark.createDataFrame([(1, "a", 10.0), (2, None, None), (3, "c", 30.0)], "i
 
 df.filter(F.col("s").isNull())
 df.filter(F.col("s").isNotNull())
-df.filter(F.col("s") != "a")                 # null row excluded! add | F.col("s").isNull()
-df.filter(~F.col("s").eqNullSafe("a"))       # includes null rows
+df.filter(F.col("s") != "a")                 # ids [3]: null row excluded! add | F.col("s").isNull()
+df.filter(~F.col("s").eqNullSafe("a"))       # ids [2, 3]: includes null rows
 
 df.na.fill(0, subset=["x"])                  # DataFrame.fillna alias; type must match column type
 df.na.fill({"s": "unknown", "x": 0.0})       # per-column
@@ -810,6 +986,26 @@ df.select(
 
 `try_cast(col AS type)` exists in SQL (`F.expr("try_cast(x AS INT)")`) and `Column.try_cast` in 4.0 PySpark (verify in your version; use `F.expr` otherwise). Migration advice: when moving to 4.0 or serverless, grep for casts on dirty strings and convert to `try_cast`, then handle nulls explicitly. Silent-NULL pipelines become loud failures: treat that as a feature.
 
+```python
+spark.conf.set("spark.sql.ansi.enabled", "true")
+raw = spark.createDataFrame([("10",), ("N/A",), (None,)], "qty STRING")
+
+raw.select(F.expr("try_cast(qty AS INT)").alias("qty_i")).show()
+raw.select(F.col("qty").cast("int")).collect()     # raises CAST_INVALID_INPUT on "N/A"
+```
+
+```text
++-----+
+|qty_i|
++-----+
+|   10|
+| null|
+| null|
++-----+
+```
+
+Note that `try_cast` turns *both* the genuinely missing value and the invalid `"N/A"` into NULL. To tell them apart for quarantine, test `qty IS NOT NULL AND try_cast(qty AS INT) IS NULL` (see Scenario 3).
+
 ### Implicit casts and coercion
 
 - Arithmetic between int and double -> double; int and decimal -> decimal; string + int under ANSI is an error but legacy mode coerces to double.
@@ -851,7 +1047,7 @@ F.col("x").cast(BinaryType()); F.hex("b"); F.unhex("h"); F.base64("b")
 
 ### Pitfalls
 
-- `cast("int")` on `"3.7"` string -> NULL in non-ANSI (not 3); cast to double first then int (truncates toward zero).
+- `cast("int")` on a decimal-looking string such as `"3.7"`: Spark's string-to-integral cast truncates the fractional part rather than rounding, and behaviour for such inputs has differed across versions and engines. Do not rely on it: cast to `decimal`/`double` first, then `round`/`floor` explicitly, then cast to int.
 - Casting double to int truncates; `round()` first if needed. `F.round` uses HALF_UP; `F.bround` HALF_EVEN.
 - Casting timestamp to long/double gives epoch seconds (with fractional micros for double).
 - Booleans from strings accept `t, true, y, yes, 1` / `f, false, n, no, 0` (case-insensitive).
@@ -894,13 +1090,24 @@ df.select(
 spark.sql("SELECT transform(nums, x -> x + 1), aggregate(nums, 0, (acc, x) -> acc + x) FROM t")
 ```
 
+```text
++---------+------+-----+------+---+
+|      dbl|   gt1| has3|allpos|sum|
++---------+------+-----+------+---+
+|[6, 2, 4]|[3, 2]| true|  true|  6|
+|       []|    []|false|  true|  0|
++---------+------+-----+------+---+
+```
+
+Why higher-order functions matter: the Python lambda is called **once at plan-build time** to construct an expression tree (`x * 2` becomes a `LambdaFunction` node); it is never shipped to executors. The work runs per row inside the JVM, without a shuffle. The alternative, `explode` + `groupBy` + `collect_list`, multiplies rows, shuffles them and loses element order unless you carry positions. Prefer HOFs whenever the computation stays within one row's array. Note `forall` on an empty array is `true` (vacuous truth), and `aggregate`'s accumulator type is fixed by the initial value, so use `F.lit(0).cast("bigint")` or a decimal literal when the sum can exceed the int range or needs decimals.
+
 ### Maps
 
 ```python
 m = spark.createDataFrame([(1, {"a": 1, "b": 2})], "id INT, m MAP<STRING,INT>")
 m.select(
     F.map_keys("m"), F.map_values("m"), F.size("m"),
-    F.col("m")["a"],                     # missing key -> NULL (non-ANSI); ANSI: error for [] -> use try_element_at / element_at
+    F.col("m")["a"],                     # missing key -> NULL; some older ANSI versions raised an error, so try_element_at is the portable choice
     F.element_at("m", "a"),
     F.map_filter("m", lambda k, v: v > 1),
     F.transform_values("m", lambda k, v: v * 10),
@@ -930,7 +1137,7 @@ s.select(F.to_json("addr"))
 |------|--------|-------|
 | Struct | `col.field`, `col["field"]`, `getField` | `s.*` expands |
 | Array | `col[i]` (0-based), `element_at(col, n)` (1-based), `getItem` | out of range: NULL (non-ANSI) vs error (ANSI) |
-| Map | `col["key"]`, `element_at(col, key)` | missing key NULL/ANSI error |
+| Map | `col["key"]`, `element_at(col, key)` | missing key NULL (older ANSI versions errored; `try_element_at` is safe everywhere) |
 | Array of struct | `col.field` returns **array of field values** (automatic `GetArrayStructFields`) | `df.select("items.sku")` -> array<string> |
 
 Nested column pruning (`spark.sql.optimizer.nestedSchemaPruning.enabled`) pushes `select("addr.city")` into Parquet/Delta so only that leaf column chunk is read; ORC nested pruning is on in newer versions (`spark.sql.optimizer.nestedPredicatePushdown.supportedFileSources` for filters).
@@ -967,6 +1174,20 @@ spark.sql("SELECT id, e FROM d LATERAL VIEW OUTER explode(arr) t AS e")
 spark.sql("SELECT d.id, e FROM d, LATERAL explode(d.arr) AS t(e)")
 ```
 
+```text
+explode          explode_outer     posexplode
++---+---+        +---+----+        +---+---+---+
+| id|  e|        | id|   e|        | id|pos|  e|
++---+---+        +---+----+        +---+---+---+
+|  1|  a|        |  1|   a|        |  1|  0|  a|
+|  1|  b|        |  1|   b|        |  1|  1|  b|
++---+---+        |  2|null|        +---+---+---+
+                 |  3|null|
+                 +---+----+
+```
+
+Under the hood, generators become a `Generate` node in the plan. It is a narrow operation (no shuffle), but the output can be orders of magnitude larger than the input, which is why it often shows up as the stage where memory and spill explode.
+
 Gotchas:
 
 - Only **one generator per select** in older syntax (multiple `explode` in a single select is an error in DataFrame API: `Only one generator allowed per select clause`). Chain selects or use `arrays_zip` + one explode, or `inline`.
@@ -975,8 +1196,11 @@ Gotchas:
 - `explode` on NULL/empty drops the parent row: use `*_outer` when the parent must survive.
 
 ```python
-# explode two parallel arrays together
-z = d.withColumn("z", F.explode(F.arrays_zip("arr", "arr")))   # fields named after columns (arr, arr -> use distinct names)
+# explode two parallel arrays together, keeping element i of each on the same row
+p = spark.createDataFrame([(1, ["a", "b"], [10, 20])], "id INT, skus ARRAY<STRING>, qtys ARRAY<INT>")
+z = (p.select("id", F.explode(F.arrays_zip("skus", "qtys")).alias("z"))
+      .select("id", "z.skus", "z.qtys"))          # struct fields are named after the input columns
+# rows: (1, a, 10), (1, b, 20). Two separate explodes would produce a 2 x 2 cross product instead.
 ```
 
 ### Flatten
@@ -1015,13 +1239,16 @@ sales.groupBy("region").pivot("q").sum("amt")                       # without va
 sales.groupBy("region").pivot("q", ["Q1", "Q2", "Q3", "Q4"]).agg(F.sum("amt"))    # explicit values: no extra job, stable schema
 ```
 
-```
+```text
 +------+----+----+----+----+
 |region|  Q1|  Q2|  Q3|  Q4|
 +------+----+----+----+----+
 |    US|  10|  20|null|null|
 |    EU|   5|null|   7|null|
++------+----+----+----+----+
 ```
+
+Note `Q4` exists with all NULLs only because it was listed explicitly; that stable schema is exactly what downstream tables need.
 
 - Without explicit values Spark runs a distinct query to collect values, limited by `spark.sql.pivotMaxValues` (10000; exceeding raises an error). The result schema then depends on data (bad for pipelines): always pass values.
 - Implementation: a single aggregation with `first/sum(CASE WHEN q = 'Q1' THEN amt END)` per value; cost grows linearly with pivot values (wide plans with thousands of values get slow; consider the long format).
@@ -1031,6 +1258,7 @@ sales.groupBy("region").pivot("q", ["Q1", "Q2", "Q3", "Q4"]).agg(F.sum("amt"))  
 ### Unpivot / melt
 
 ```python
+sales_wide = sales.groupBy("region").pivot("q", ["Q1", "Q2", "Q3"]).sum("amt")
 sales_wide.unpivot(["region"], ["Q1", "Q2", "Q3"], "q", "amt")        # 3.4+ (alias melt)
 # older: stack
 sales_wide.selectExpr("region", "stack(3, 'Q1', Q1, 'Q2', Q2, 'Q3', Q3) AS (q, amt)")
@@ -1040,87 +1268,9 @@ SQL `UNPIVOT` (3.4+) drops NULL values by default (`EXCLUDE NULLS`); use `INCLUD
 
 ---
 
-# Deep-dive Q&A
+## Worked examples
 
-**Q1 (Intermediate). What is the real difference between a DataFrame and a Dataset in Scala, and why is `ds.filter(_.amount > 100)` slower than `ds.filter($"amount" > 100)`?**
-
-`DataFrame = Dataset[Row]`. With a typed lambda Catalyst cannot see inside the function. The plan gets `DeserializeToObject` (decode UnsafeRow into JVM `Order` objects), the user function, and `SerializeFromObject`. This blocks predicate pushdown into Parquet, can force reading all columns, and breaks whole-stage codegen continuity. With a Column expression the predicate is an `GreaterThan(amount, 100)` node that is pushed to the scan as `PushedFilters: [GreaterThan(amount,100.0)]` and evaluated on binary data.
-
-**Q2 (Intermediate). `spark.read.csv(path, inferSchema=True)` vs explicit schema: list all the costs and risks of inference.**
-
-An additional pass over the data (extra job before the real one; `samplingRatio` can reduce on JSON); non-deterministic schemas between runs as data varies (all-null column becomes string, `007` becomes int 7); inferred `double` vs `decimal` precision issues; schema drift undetected; no control over nullability; errors surface late. An explicit DDL schema skips the extra job, keeps types stable, and with `mode=FAILFAST` or a corrupt column gives data-quality feedback.
-
-**Q3 (Intermediate). Why does `df.write.mode("overwrite").partitionBy("dt").parquet(path)` delete partitions not in `df`, and how do you avoid it?**
-
-Default `spark.sql.sources.partitionOverwriteMode=static`: overwrite deletes everything under the path (or all partitions matching the static partition spec) before writing. Use `dynamic` mode to overwrite only the partitions present in the output, or Delta's `replaceWhere` for an explicit, validated predicate. With `insertInto` + dynamic mode, also overwrites only touched partitions. Dynamic mode on plain files is not atomic; Delta commit is.
-
-**Q4 (Advanced). Explain why `a.join(b, a.k == b.k)` followed by `select("k")` fails but `a.join(b, "k")` doesn't. What does the optimizer do with the duplicate attribute?**
-
-With an expression join, the output has two attributes both named `k` with distinct expression ids (`k#10`, `k#25`); resolving the string `"k"` is ambiguous. `USING`/list join produces a *merged* output: for inner joins a single `k` (coalesced or taken from the left), for full outer a `coalesce(a.k, b.k)`. This also changes semantics for `select("*")` and for outer joins (left key is null where only right matched unless using USING).
-
-**Q5 (Advanced). `df.filter(~F.col("cid").isin(blocked_list))` returns zero rows even though many cids are not blocked. Why?**
-
-`blocked_list` contains `None`. `x NOT IN (1, 2, NULL)` evaluates to `NOT (x=1 OR x=2 OR x=NULL)` = NOT(NULL) = NULL for non-matching x, so the filter rejects everything. Remove nulls from the list or use `left_anti`/`NOT EXISTS` which have set-membership semantics ignoring null on the build side.
-
-**Q6 (Intermediate). Difference between `union`, `unionByName`, `unionAll`; when does `union` silently corrupt data?**
-
-`unionAll` is an alias of `union` (both UNION ALL, positional). When column orders differ but types are compatible (e.g. both strings), values land under the wrong names with no error. `unionByName` resolves by name; with `allowMissingColumns=True` missing columns are null-filled. Use `unionByName` as the default and check types after.
-
-**Q7 (Advanced). A left join with a WHERE on the right table's column loses left rows. Explain at the plan level.**
-
-`WHERE right.col = 2025` is a null-rejecting predicate over the right side. Catalyst's `EliminateOuterJoin` rule sees that rows with null right columns cannot satisfy the predicate and rewrites `LeftOuter` to `Inner`, so unmatched left rows are dropped (and enables more pushdown). To keep outer semantics put the condition into the ON clause or pre-filter the right DataFrame. The plan shows `Join Inner` instead of `LeftOuter`.
-
-**Q8 (Intermediate). What are the output differences between `explode`, `explode_outer`, `posexplode`, and `inline`?**
-
-`explode` produces one row per element and drops rows whose array/map is NULL or empty. `explode_outer` keeps those as a single row with NULL. `posexplode` adds the 0-based position column `pos`. For maps, explode yields `key`, `value` columns. `inline` explodes an array of structs into one column per field (and `inline_outer`).
-
-**Q9 (Advanced). `groupBy().pivot("status").count()` is suddenly slow and its output columns changed overnight. Why, and what is the fix?**
-
-Without explicit values Spark first runs a job to collect distinct `status` values, so a new status adds a column (schema drift) and a high-cardinality pivot column (e.g. a bad record with free text) makes thousands of columns and an enormous plan (each pivot value = a conditional aggregate), hitting `spark.sql.pivotMaxValues`. Fix: pass the expected values list explicitly (and handle unknowns by grouping them as "other" before pivoting), or keep data in long format.
-
-**Q10 (Intermediate). What does `df.cache()` followed by `df.createOrReplaceTempView("v")` and a SQL query on `v` do?**
-
-The cache is keyed by the analyzed logical plan, so `spark.sql("select * from v")` that expands to the same plan matches the `InMemoryRelation` and reads from memory (`InMemoryTableScan`). Subtle: if the SQL adds a different projection/filter prior to matching, Spark's `CacheManager` can still reuse cached data for matching sub-plans (plan fragment match) but not for semantically different upstream plans. Dropping the view does not unpersist the data.
-
-**Q11 (Advanced). A Parquet read fails with `SparkUpgradeException: ... reading dates before 1582-10-15 or timestamps before 1900-01-01 ... from Parquet files can be ambiguous`. What is happening and what are the options?**
-
-Spark 3.0 switched from the hybrid Julian/Gregorian calendar to Proleptic Gregorian. Files written by Spark 2.x/Hive with ancient dates are ambiguous. Config `spark.sql.parquet.datetimeRebaseModeInRead` is `EXCEPTION` by default. Choose `CORRECTED` (read as written, Proleptic) if the files were written by Spark 3+ or the values are "correct", or `LEGACY` (rebase from hybrid calendar) if files came from Spark 2.x/Hive. Per-read: `.option("datetimeRebaseMode", "CORRECTED")`. The write-side equivalent is `datetimeRebaseModeInWrite`.
-
-**Q12 (Advanced). Why can `df.write.mode("overwrite").parquet(p)` where `df` reads from `p` lose data, and why is Delta immune?**
-
-Overwrite deletes the target during job setup (before tasks finish reading input lazily from the same location); files disappear mid-read or the listing used for the plan points to deleted files (`FileNotFoundException`). Plain file sources have no snapshot isolation. Delta reads a specific snapshot version from the log and writes new files; the old files stay until `VACUUM`, and the commit atomically switches the log. Workaround for plain files: write to a temp location then swap, or `.cache()`/`checkpoint()` and trigger an action first (brittle).
-
-**Q13 (Advanced). How do `insertInto` and `saveAsTable(append)` differ in column matching and why does that matter?**
-
-`insertInto` resolves **by position** ignoring names (types are cast or errored depending on ANSI/store assignment policy `spark.sql.storeAssignmentPolicy` = ANSI default); a reordered DataFrame silently writes values to the wrong columns. `saveAsTable` into an existing table with `append` resolves by name for modern table sources, and `DataFrameWriterV2.append()` is by name as well. SQL `INSERT INTO ... BY NAME` exists in newer runtimes. Defensive coding: `df.select(*table_columns)` before write or use `writeTo(...).append()`.
-
-**Q14 (Intermediate). `df.na.fill(0)` did not fill a column. Why?**
-
-`fill` with a numeric value only affects numeric columns; a string column containing nulls or a numeric stored as string is ignored. Use the dict form with correctly typed values, or `coalesce(col, lit(...))`.
-
-**Q15 (Advanced). Explain how a left-anti join differs from `NOT IN` and `NOT EXISTS` when the right side contains NULL keys.**
-
-`left_anti` and `NOT EXISTS` ignore null right keys (a null key can never equal anything, so no match found; left row kept). `NOT IN (subquery)` is null-aware: if the subquery returns any NULL, comparison becomes unknown for all non-matching rows -> no rows returned. Spark implements `NOT IN` with a null-aware anti join (supports only single-column case efficiently; multi-column falls back to nested loop and can be catastrophic at scale). Prefer `NOT EXISTS` unless you truly want SQL null semantics.
-
-**Q16 (Intermediate). When are CSV and JSON reads splittable, and why does it matter?**
-
-Uncompressed CSV and JSON Lines are splittable (task per ~128 MB split, record boundaries resolved by scanning to next newline). gzip is not splittable, so a single 20 GB `.csv.gz` is read by one task (hours). `multiLine=true` disables splitting too (the parser needs the whole document). bzip2 and (with Hadoop codecs) lzo+index are splittable. Fix: re-ingest into Parquet/Delta once, or split upstream into multiple files of ~128 MB-1 GB compressed.
-
-**Q17 (Advanced). You have a DataFrame with 100 columns and need to apply the same transformation to 60 of them. Compare a `for` loop of `withColumn` to a single `select`. Which one is better and why does it matter for plan size?**
-
-Each `withColumn` adds a `Project` node over the previous one; Catalyst collapses adjacent projects (`CollapseProject`), but analysis cost is roughly quadratic in the number of projections (re-resolving expression trees) and the driver can spend minutes or hit `StackOverflowError` with hundreds. A single `select` (or `withColumns` in 3.3+) builds one projection. Both produce equivalent optimised plans in the end; the difference is driver-side analysis time and memory.
-
-**Q18 (Intermediate). What does `df.dropDuplicates(["k"])` keep, and is it deterministic?**
-
-It keeps an arbitrary row per key (implemented as `first()` aggregate over each key), not deterministic across runs after shuffles. For deterministic dedup use a window: `row_number() over (partition by k order by updated_at desc)` and filter `rn = 1` (Module 03), or `max_by`/`min_by` aggregates.
-
-**Q19 (Advanced). `select` on an array-of-struct column `items.sku` returns `array<string>`. How do you get one row per sku with the order id?**
-
-`df.select("order_id", F.explode("items").alias("it")).select("order_id", "it.sku", "it.qty")`. Or `F.inline("items")` to explode and expand struct fields in one step. Remember `explode` drops orders with empty `items`; use `explode_outer`/`inline_outer` to keep them.
-
-# Worked examples
-
-## Example 1: Robust ingestion of dirty CSV into Delta with quarantine
+### Example 1: Dirty CSV into Delta with quarantine
 
 ```python
 from pyspark.sql import functions as F
@@ -1160,9 +1310,9 @@ bad.write.mode("append").saveAsTable("main.quarantine.orders_rejects")
 raw.unpersist()
 ```
 
-Under the hood: the explicit schema avoids an inference job; PERMISSIVE keeps malformed rows and fills `_corrupt`; `try_cast` returns NULL rather than aborting under ANSI; the cache prevents scanning the CSV twice for good and bad branches (and satisfies the corrupt-column restriction); `writeTo.append` resolves columns by name. Two writes mean two jobs; the cached relation is read by both. In production prefer Auto Loader with `rescuedDataColumn` for incremental ingestion (Module 10).
+Under the hood: the explicit schema avoids an inference job; PERMISSIVE keeps malformed rows and fills `_corrupt`; `try_cast` returns NULL rather than aborting under ANSI; the cache prevents scanning the CSV twice for good and bad branches (and satisfies the corrupt-column restriction); `writeTo.append` resolves columns by name. Two writes mean two jobs; the cached relation is read by both. In production prefer Auto Loader with `rescuedDataColumn` for incremental ingestion ([Module 10](10-data-engineering-patterns.md)).
 
-## Example 2: Correct, null-safe incremental dimension join and anti-join validation
+### Example 2: Safe dimension join and orphan check
 
 ```python
 orders = spark.table("main.silver.orders")                  # 500M rows
@@ -1187,7 +1337,7 @@ enriched.explain("formatted")
 
 Under the hood: the left join `Exchange`s both sides on `customer_id` (SMJ) or AQE promotes `cust_slim` to a broadcast if the runtime size is below the threshold (20M rows x 3 narrow columns is likely > 10 MB, so SMJ). Pruning to three columns cuts shuffle volume dramatically (Parquet column pruning + `Project` pushdown). The anti join is an `LeftAnti` SMJ/BHJ. The count assertions are separate jobs: in production compute them as metrics inside a single action (e.g. `agg(count(*), ...)`) or on cached data to avoid repeated scans.
 
-## Example 3: Parsing nested JSON events into relational tables
+### Example 3: Nested JSON events to relational tables
 
 ```python
 events_schema = """
@@ -1198,7 +1348,8 @@ events_schema = """
 ev = spark.read.schema(events_schema).json("/data/events/")
 
 # header table: flatten struct, keep map as is
-hdr = ev.select("event_id", "user.id", "user.email", "ts", "attrs")
+hdr = ev.select("event_id", F.col("user.id").alias("user_id"),
+                F.col("user.email").alias("email"), "ts", "attrs")
 
 # line items: explode array of structs; keep orders with no items using inline_outer
 items = ev.select("event_id", F.inline_outer("items"))              # columns: sku, qty, price
@@ -1211,12 +1362,14 @@ attrs = ev.select("event_id", F.explode_outer("attrs").alias("k", "v")) \
 # total per event with higher-order function, no explode needed
 tot = ev.select("event_id",
     F.aggregate("items", F.lit(0).cast("decimal(18,2)"),
-                lambda acc, x: acc + x.qty * x.price).alias("total"))
+                lambda acc, x: (acc + x.qty * x.price).cast("decimal(18,2)")).alias("total"))
+# the cast matters: aggregate requires the merge result type to equal the initial value's type,
+# and decimal arithmetic widens precision, so without it analysis fails with a data type mismatch
 ```
 
-Under the hood: the schema-driven JSON reader skips inference; `inline_outer` generates rows via a `Generate` node (outer=true preserves childless parents); pivoting with explicit values compiles into one aggregation with conditional `first`; the `aggregate` lambda is a `ArrayAggregate` expression evaluated in codegen, avoiding a shuffle (compared with explode + groupBy). The `ev` DataFrame is scanned three times: cache it (`MEMORY_AND_DISK`) or write it to Delta once if reused.
+Under the hood: the schema-driven JSON reader skips inference; `inline_outer` generates rows via a `Generate` node (outer=true preserves childless parents); pivoting with explicit values compiles into one aggregation with conditional `first`; the `aggregate` lambda is an `ArrayAggregate` expression evaluated in codegen, avoiding a shuffle (compared with explode + groupBy). The `ev` DataFrame is scanned once per output (four times here): cache it (`MEMORY_AND_DISK`) or write it to Delta once if reused.
 
-# Cheat sheet
+## Cheat sheet
 
 | Task | API / Config | Notes |
 |------|--------------|-------|
@@ -1247,7 +1400,7 @@ Under the hood: the schema-driven JSON reader skips inference; `inline_outer` ge
 | File splitting | `spark.sql.files.maxPartitionBytes` | 128 MiB |
 | Ignore bad files | `spark.sql.files.ignoreCorruptFiles` | false |
 
-# Quiz
+## Quiz
 
 **1.** Which statement is true about `df.write.mode("overwrite").partitionBy("dt").parquet(p)` with default settings?
 A. Only partitions in `df` are replaced  B. The whole target path is replaced  C. It appends  D. It fails if the path exists
@@ -1279,7 +1432,7 @@ A. One session  B. All sessions in the same application, under `global_temp`  C.
 **10.** Which Dataset operation prevents predicate pushdown?
 A. `filter($"amount" > 100)`  B. `filter(o => o.amount > 100)`  C. `where("amount > 100")`  D. `select("amount")`
 
-## Answers
+### Quiz answers
 
 <details>
 <summary>Show answers</summary>
@@ -1297,9 +1450,9 @@ A. `filter($"amount" > 100)`  B. `filter(o => o.amount > 100)`  C. `where("amoun
 
 </details>
 
-# Scenario-based problems
+## Scenario-based problems
 
-## Scenario 1 (coding): Overwriting a daily partition destroys history
+### Scenario 1: Daily overwrite destroys history
 
 **Situation.** A nightly job recomputes yesterday's data and writes `df.write.mode("overwrite").partitionBy("dt").parquet("s3://lake/gold/daily_sales")`. After a re-run for one day, 3 years of history disappeared. The table is plain Parquet (not Delta) consumed by external readers. Volume: ~2 GB/day, 3 years of data.
 
@@ -1342,7 +1495,7 @@ With dynamic mode only partitions that appear in the DataFrame are replaced; ide
 
 </details>
 
-## Scenario 2 (coding): Revenue doubled after adding a customer attribute
+### Scenario 2: Revenue doubled after a join
 
 **Situation.** An analyst joined `orders` (120M rows) to `customer_contacts` to add `email`, and daily revenue doubled. `customer_contacts` has one row per (customer, contact_type).
 
@@ -1381,7 +1534,7 @@ Alternative without window: `contacts.groupBy("customer_id").agg(F.max_by("email
 
 </details>
 
-## Scenario 3: Pipeline silently produced NULLs after a Spark 4 / ANSI upgrade
+### Scenario 3: Failures after an ANSI upgrade
 
 **Situation.** After moving a pipeline to a runtime where ANSI mode is on, a job that loaded vendor files fails with `CAST_INVALID_INPUT` at 02:00; previously it ran for two years. Some vendor rows carry `"N/A"` in a numeric column; the downstream dashboards had been ignoring those rows through NULL.
 
@@ -1408,7 +1561,7 @@ Avoid `spark.sql.ansi.enabled=false` as a blanket fix: it re-enables overflow wr
 
 </details>
 
-## Scenario 4: Pivot job produces 8,000 columns and runs out of memory
+### Scenario 4: Pivot with 8,000 columns runs out of memory
 
 **Situation.** A report pivots `event_name` (free-text names from client SDKs, about 8,000 distinct values over a month) by user: `df.groupBy("user_id").pivot("event_name").count()`, 600M rows. The driver runs a distinct query first, the plan is huge, and the job fails with driver OOM / stage never starts.
 
@@ -1434,7 +1587,7 @@ Operationally: pass explicit values to eliminate the discovery job, aggregate fi
 
 </details>
 
-## Scenario 5: Cross-engine date shifts in Parquet
+### Scenario 5: Date shifts in legacy Parquet
 
 **Situation.** Historical Parquet files produced years ago by Spark 2.4/Hive contain birth dates before 1582 and 1900-era timestamps. Reading them in Spark 3.5 raises `SparkUpgradeException`; a quick fix (`CORRECTED`) makes the job pass but analysts report 10-day shifts for some old dates compared with the source system.
 
@@ -1449,7 +1602,109 @@ Procedure: identify the writer from the Parquet footer metadata (the `org.apache
 
 </details>
 
-# References
+## Review questions
+
+**1. What is the real difference between a DataFrame and a Dataset in Scala, and why is `ds.filter(_.amount > 100)` slower than `ds.filter($"amount" > 100)`?**
+
+`DataFrame = Dataset[Row]`. With a typed lambda Catalyst cannot see inside the function. The plan gets `DeserializeToObject` (decode UnsafeRow into JVM `Order` objects), the user function, and `SerializeFromObject`. This blocks predicate pushdown into Parquet, can force reading all columns, and breaks whole-stage codegen continuity. With a Column expression the predicate is an `GreaterThan(amount, 100)` node that is pushed to the scan as `PushedFilters: [GreaterThan(amount,100.0)]` and evaluated on binary data.
+
+**2. `spark.read.csv(path, inferSchema=True)` vs explicit schema: list all the costs and risks of inference.**
+
+An additional pass over the data (extra job before the real one; `samplingRatio` can reduce on JSON); non-deterministic schemas between runs as data varies (all-null column becomes string, `007` becomes int 7); inferred `double` vs `decimal` precision issues; schema drift undetected; no control over nullability; errors surface late. An explicit DDL schema skips the extra job, keeps types stable, and with `mode=FAILFAST` or a corrupt column gives data-quality feedback.
+
+**3. Why does `df.write.mode("overwrite").partitionBy("dt").parquet(path)` delete partitions not in `df`, and how do you avoid it?**
+
+Default `spark.sql.sources.partitionOverwriteMode=static`: overwrite deletes everything under the path (or all partitions matching the static partition spec) before writing. Use `dynamic` mode to overwrite only the partitions present in the output, or Delta's `replaceWhere` for an explicit, validated predicate. With `insertInto` + dynamic mode, also overwrites only touched partitions. Dynamic mode on plain files is not atomic; Delta commit is.
+
+**4. Explain why `a.join(b, a.k == b.k)` followed by `select("k")` fails but `a.join(b, "k")` doesn't. What does the optimizer do with the duplicate attribute?**
+
+With an expression join, the output has two attributes both named `k` with distinct expression ids (`k#10`, `k#25`); resolving the string `"k"` is ambiguous. `USING`/list join produces a *merged* output: for inner joins a single `k` (coalesced or taken from the left), for full outer a `coalesce(a.k, b.k)`. This also changes semantics for `select("*")` and for outer joins (left key is null where only right matched unless using USING).
+
+**5. `df.filter(~F.col("cid").isin(blocked_list))` returns zero rows even though many cids are not blocked. Why?**
+
+`blocked_list` contains `None`. `x NOT IN (1, 2, NULL)` evaluates to `NOT (x=1 OR x=2 OR x=NULL)` = NOT(NULL) = NULL for non-matching x, so the filter rejects everything. Remove nulls from the list or use `left_anti`/`NOT EXISTS` which have set-membership semantics ignoring null on the build side.
+
+**6. Difference between `union`, `unionByName`, `unionAll`; when does `union` silently corrupt data?**
+
+`unionAll` is an alias of `union` (both UNION ALL, positional). When column orders differ but types are compatible (e.g. both strings), values land under the wrong names with no error. `unionByName` resolves by name; with `allowMissingColumns=True` missing columns are null-filled. Use `unionByName` as the default and check types after.
+
+**7. A left join with a WHERE on the right table's column loses left rows. Explain at the plan level.**
+
+`WHERE right.col = 2025` is a null-rejecting predicate over the right side. Catalyst's `EliminateOuterJoin` rule sees that rows with null right columns cannot satisfy the predicate and rewrites `LeftOuter` to `Inner`, so unmatched left rows are dropped (and enables more pushdown). To keep outer semantics put the condition into the ON clause or pre-filter the right DataFrame. The plan shows `Join Inner` instead of `LeftOuter`.
+
+**8. What are the output differences between `explode`, `explode_outer`, `posexplode`, and `inline`?**
+
+`explode` produces one row per element and drops rows whose array/map is NULL or empty. `explode_outer` keeps those as a single row with NULL. `posexplode` adds the 0-based position column `pos`. For maps, explode yields `key`, `value` columns. `inline` explodes an array of structs into one column per field (and `inline_outer`).
+
+**9. `groupBy().pivot("status").count()` is suddenly slow and its output columns changed overnight. Why, and what is the fix?**
+
+Without explicit values Spark first runs a job to collect distinct `status` values, so a new status adds a column (schema drift) and a high-cardinality pivot column (e.g. a bad record with free text) makes thousands of columns and an enormous plan (each pivot value = a conditional aggregate), hitting `spark.sql.pivotMaxValues`. Fix: pass the expected values list explicitly (and handle unknowns by grouping them as "other" before pivoting), or keep data in long format.
+
+**10. What does `df.cache()` followed by `df.createOrReplaceTempView("v")` and a SQL query on `v` do?**
+
+The cache is keyed by the analyzed logical plan, so `spark.sql("select * from v")` that expands to the same plan matches the `InMemoryRelation` and reads from memory (`InMemoryTableScan`). Subtle: if the SQL adds a different projection/filter prior to matching, Spark's `CacheManager` can still reuse cached data for matching sub-plans (plan fragment match) but not for semantically different upstream plans. Dropping the view does not unpersist the data.
+
+**11. A Parquet read fails with `SparkUpgradeException: ... reading dates before 1582-10-15 or timestamps before 1900-01-01 ... from Parquet files can be ambiguous`. What is happening and what are the options?**
+
+Spark 3.0 switched from the hybrid Julian/Gregorian calendar to Proleptic Gregorian. Files written by Spark 2.x/Hive with ancient dates are ambiguous. Config `spark.sql.parquet.datetimeRebaseModeInRead` is `EXCEPTION` by default. Choose `CORRECTED` (read as written, Proleptic) if the files were written by Spark 3+ or the values are "correct", or `LEGACY` (rebase from hybrid calendar) if files came from Spark 2.x/Hive. Per-read: `.option("datetimeRebaseMode", "CORRECTED")`. The write-side equivalent is `datetimeRebaseModeInWrite`.
+
+**12. Why can `df.write.mode("overwrite").parquet(p)` where `df` reads from `p` lose data, and why is Delta immune?**
+
+Overwrite deletes the target during job setup (before tasks finish reading input lazily from the same location); files disappear mid-read or the listing used for the plan points to deleted files (`FileNotFoundException`). Plain file sources have no snapshot isolation. Delta reads a specific snapshot version from the log and writes new files; the old files stay until `VACUUM`, and the commit atomically switches the log. Workaround for plain files: write to a temp location then swap, or `.cache()`/`checkpoint()` and trigger an action first (brittle).
+
+**13. How do `insertInto` and `saveAsTable(append)` differ in column matching and why does that matter?**
+
+`insertInto` resolves **by position** ignoring names (types are cast or errored depending on ANSI/store assignment policy `spark.sql.storeAssignmentPolicy` = ANSI default); a reordered DataFrame silently writes values to the wrong columns. `saveAsTable` into an existing table with `append` resolves by name for modern table sources, and `DataFrameWriterV2.append()` is by name as well. SQL `INSERT INTO ... BY NAME` exists in newer runtimes. Defensive coding: `df.select(*table_columns)` before write or use `writeTo(...).append()`.
+
+**14. `df.na.fill(0)` did not fill a column. Why?**
+
+`fill` with a numeric value only affects numeric columns; a string column containing nulls or a numeric stored as string is ignored. Use the dict form with correctly typed values, or `coalesce(col, lit(...))`.
+
+**15. Explain how a left-anti join differs from `NOT IN` and `NOT EXISTS` when the right side contains NULL keys.**
+
+`left_anti` and `NOT EXISTS` ignore null right keys (a null key can never equal anything, so no match found; left row kept). `NOT IN (subquery)` is null-aware: if the subquery returns any NULL, comparison becomes unknown for all non-matching rows -> no rows returned. Spark implements `NOT IN` with a null-aware anti join (supports only single-column case efficiently; multi-column falls back to nested loop and can be catastrophic at scale). Prefer `NOT EXISTS` unless you truly want SQL null semantics.
+
+**16. When are CSV and JSON reads splittable, and why does it matter?**
+
+Uncompressed CSV and JSON Lines are splittable (task per ~128 MB split, record boundaries resolved by scanning to next newline). gzip is not splittable, so a single 20 GB `.csv.gz` is read by one task (hours). `multiLine=true` disables splitting too (the parser needs the whole document). bzip2 and (with Hadoop codecs) lzo+index are splittable. Fix: re-ingest into Parquet/Delta once, or split upstream into multiple files of ~128 MB-1 GB compressed.
+
+**17. You have a DataFrame with 100 columns and need to apply the same transformation to 60 of them. Compare a `for` loop of `withColumn` to a single `select`. Which one is better and why does it matter for plan size?**
+
+Each `withColumn` adds a `Project` node over the previous one; Catalyst collapses adjacent projects (`CollapseProject`), but analysis cost is roughly quadratic in the number of projections (re-resolving expression trees) and the driver can spend minutes or hit `StackOverflowError` with hundreds. A single `select` (or `withColumns` in 3.3+) builds one projection. Both produce equivalent optimised plans in the end; the difference is driver-side analysis time and memory.
+
+**18. What does `df.dropDuplicates(["k"])` keep, and is it deterministic?**
+
+It keeps an arbitrary row per key (implemented as `first()` aggregate over each key), not deterministic across runs after shuffles. For deterministic dedup use a window: `row_number() over (partition by k order by updated_at desc)` and filter `rn = 1` ([Module 03](03-spark-sql.md)), or `max_by`/`min_by` aggregates.
+
+**19. `select` on an array-of-struct column `items.sku` returns `array<string>`. How do you get one row per sku with the order id?**
+
+`df.select("order_id", F.explode("items").alias("it")).select("order_id", "it.sku", "it.qty")`. Or `F.inline("items")` to explode and expand struct fields in one step. Remember `explode` drops orders with empty `items`; use `explode_outer`/`inline_outer` to keep them.
+
+**20. Why does Spark relax `nullable=False` to nullable when reading files, and where should NOT NULL be enforced?**
+
+The optimizer trusts nullability: it may remove null checks or `IsNotNull` filters for non-nullable columns. Files are external and can contain nulls regardless of what the reader claims, so trusting a user-declared `nullable=False` could produce wrong results. Spark therefore marks file-sourced columns nullable. Enforce the rule at write time with Delta `NOT NULL` or `CHECK` constraints, or with an explicit validation step that quarantines offending rows.
+
+**21. What changes for DataFrame code when it runs on Spark Connect (serverless or shared compute)?**
+
+The client builds an unresolved plan and sends it over gRPC, so analysis happens on the server. Bad column names may only error at the first action or schema request, `df.rdd`, `sparkContext` and `_jvm` are not available, and every `df.columns`/`df.schema` call can be a network round trip. The engine, optimizer and DataFrame semantics are unchanged; code that stays within the DataFrame and SQL APIs ports cleanly.
+
+**22. A JDBC read with `numPartitions=16, lowerBound=1, upperBound=1000` on a table whose ids go to 50 million is slow, with one huge task. Why?**
+
+The bounds only define the partition stride, not a filter. Spark creates 16 ranges across 1-1000, and everything above 1000 falls into the last partition (everything below 1 into the first). Nearly all rows land in one task over one connection. Set the bounds to the real min/max of the column (query them first), choose a column with an even distribution, and size `numPartitions` to what the database can serve.
+
+**23. When would you choose `writeTo(...).overwritePartitions()`, `replaceWhere`, and `partitionOverwriteMode=dynamic`?**
+
+All three avoid wiping a whole table. `partitionOverwriteMode=dynamic` is a session or per-write config for the V1 writer that replaces only partitions present in the output; it is easy to forget and non-atomic on plain files. `overwritePartitions()` expresses the same intent in the V2 API without depending on configs. `replaceWhere` (Delta) replaces exactly the rows matching a predicate, works with non-partition columns, is atomic, and fails if the new data violates the predicate, which makes it the safest choice for reprocessing a date range.
+
+**24. Why should you prefer higher-order functions such as `transform` and `aggregate` over `explode` + `groupBy` + `collect_list` for per-row array work?**
+
+HOFs evaluate within a single row as JVM expressions (the Python lambda only builds the expression tree), so there is no row multiplication, no shuffle and no loss of element order. The explode/regroup approach multiplies rows, shuffles them by key and makes `collect_list` ordering non-deterministic. Use explode only when you genuinely need one row per element, for example to join elements to another table.
+
+**25. You compare two DataFrames in a unit test with `assert df1.collect() == df2.collect()` and it fails intermittently. Why, and what is better?**
+
+Row order is not guaranteed after shuffles, so the lists may differ only in order. Either sort both on a full key before collecting, or compare as multisets with `df1.exceptAll(df2).isEmpty() and df2.exceptAll(df1).isEmpty()`. In PySpark 3.5+ `pyspark.testing.assertDataFrameEqual` handles ordering and approximate float comparison and gives readable diffs; compare schemas separately with `assertSchemaEqual` if types matter.
+
+## References
 
 - Spark SQL, DataFrames and Datasets Guide: https://spark.apache.org/docs/latest/sql-programming-guide.html
 - Data Sources (generic load/save, CSV, JSON, Parquet, ORC, Avro, JDBC): https://spark.apache.org/docs/latest/sql-data-sources.html

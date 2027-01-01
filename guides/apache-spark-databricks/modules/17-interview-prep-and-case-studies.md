@@ -1,44 +1,39 @@
 # Module 17 — Interview Preparation and Case Studies
 
+> **TLDR:** Senior Spark and Databricks interview prep: internals-level answers, four whiteboard-ready system designs with capacity maths, and repeatable playbooks for slow jobs, skew, Delta layout and DBU cost.
+
 ## What you'll be able to do
 
-- Answer senior-level Spark and Databricks interview questions with internals-level precision (not slogans), and know the follow-up each answer invites.
+- Answer senior-level Spark and Databricks interview questions with internals-level precision (not slogans), and anticipate the follow-up each answer invites.
 - Run a structured system-design interview for streaming, batch, CDC and feature-store platforms: requirements, capacity maths, architecture, trade-offs, failure modes, and operations.
 - Apply a repeatable methodology to debug a slow Spark job, diagnose and fix data skew, tune a Delta table, and cut DBU spend with evidence.
 - Quantify designs (partition counts, shard counts, cluster sizes, file counts, cost) instead of hand-waving.
 
 ## Prerequisites
 
-- Modules 01-10 at minimum; Module 05 (performance), 06 (Delta), 07 (streaming), 08-09 (Databricks), 10 (patterns). Module 12 for the feature-store design.
+This module is a capstone: it assumes the material below and links back to it where a deeper treatment exists.
 
-## Table of contents
-
-1. [Common Spark interview questions — internals, performance, APIs](#1-common-spark-interview-questions--internals-performance-apis)
-2. [Common Databricks interview questions — platform, Unity Catalog, workflows](#2-common-databricks-interview-questions--platform-unity-catalog-workflows)
-3. [System design: real-time clickstream pipeline](#3-system-design-real-time-clickstream-pipeline-kafka--spark-streaming--delta)
-4. [System design: daily batch ETL at scale](#4-system-design-daily-batch-etl-at-scale-s3--bronzesilvergold)
-5. [System design: CDC pipeline](#5-system-design-cdc-pipeline-debezium--kafka--delta-merge)
-6. [System design: feature store for ML](#6-system-design-feature-store-for-ml-batch--streaming-features)
-7. [Debugging a slow Spark job — methodology](#7-debugging-a-slow-spark-job--step-by-step-methodology)
-8. [Handling data skew — diagnosis and remediation](#8-handling-data-skew--diagnosis-and-remediation-patterns)
-9. [Optimizing a Delta table for query performance](#9-optimizing-a-delta-table-for-query-performance)
-10. [Cost optimization case study — reducing DBU spend 50%](#10-cost-optimization-case-study--reducing-dbu-spend-50)
-11. [Deep-dive Q&A (question bank)](#deep-dive-qa-question-bank)
-12. [Worked examples](#worked-examples)
-13. [Cheat sheet](#cheat-sheet)
-14. [Quiz](#quiz)
-15. [Scenario-based problems](#scenario-based-problems)
-16. [References](#references)
-
----
+| Topic | Module |
+|---|---|
+| Execution model, stages, tasks | [01 — Spark fundamentals](01-spark-fundamentals.md) |
+| DataFrame API, Catalyst | [02 — DataFrames](02-dataframes-and-datasets.md), [03 — Spark SQL](03-spark-sql.md) |
+| Shuffles, joins, AQE, memory | [04 — Transformations](04-transformations-and-actions.md), [05 — Performance tuning](05-performance-tuning.md) |
+| Delta protocol, MERGE, layout | [06 — Delta Lake](06-delta-lake.md) |
+| Watermarks, state, exactly-once | [07 — Structured Streaming](07-structured-streaming.md) |
+| Compute, Unity Catalog, jobs | [08 — Platform](08-databricks-platform.md), [09 — Workflows](09-workflows-and-jobs.md), [14 — Security](14-security-and-compliance.md) |
+| Medallion, CDC, SCD patterns | [10 — Data engineering patterns](10-data-engineering-patterns.md) |
+| Feature store design | [12 — Machine learning](12-machine-learning.md) |
+| Spark UI, system tables | [13 — Monitoring](13-monitoring-and-observability.md), [15 — Advanced internals](15-advanced-spark-internals.md) |
 
 ## How to use this module
 
-Topics 1-2 are *topic maps*: the themes interviewers probe, the one-paragraph "senior" answer, and the trap. The full question bank with detailed answers is in [Deep-dive Q&A](#deep-dive-qa-question-bank). Topics 3-10 are walkthroughs you should be able to whiteboard in 35-45 minutes.
+Sections 1-2 are *topic maps*: the themes interviewers probe, the senior-level answer, and the trap behind each. Sections 3-6 are system designs and sections 7-10 are operational playbooks; you should be able to whiteboard each in 35-45 minutes. The Deep-dive Q&A holds full answers; the worked examples, quiz and scenarios let you rehearse; Review questions at the end are a final self-test.
 
-A reusable system-design frame (say it out loud, it scores points):
+### A reusable system-design frame
 
-```
+Say the frame out loud at the start. It signals structure, and it stops you from drawing boxes before you know the scale.
+
+```text
 1. Clarify      : functional reqs, SLAs (freshness, availability), scale (events/s, GB/day, growth), consumers, retention, compliance
 2. Capacity     : throughput -> partitions/shards, storage/day -> cost, file counts, cluster size
 3. Architecture : sources -> ingest -> storage layers -> compute -> serving; draw it
@@ -49,11 +44,32 @@ A reusable system-design frame (say it out loud, it scores points):
 8. Trade-offs   : name 2 alternatives and why you rejected them
 ```
 
+### What a senior answer sounds like
+
+Interviewers grade the shape of an answer as much as its facts. A junior answer names a feature ("use AQE"). A senior answer has four parts:
+
+1. **Mechanism**: what the engine actually does ("AQE re-plans after each shuffle stage using real map-output sizes").
+2. **Limit**: where the mechanism stops working ("it can split a skewed join partition, but not a skewed window partition").
+3. **Evidence**: how you would prove it in a real system ("Stage summary max vs median, `AQEShuffleRead` node in the SQL tab").
+4. **Trade-off or story**: what it costs, or when you used it ("salting multiplies the small side by N, so I only salt the top keys").
+
+If you are unsure of an exact default or a product name that changes often (Databricks renames features regularly), say so and describe the behaviour. Precision about what you know beats confident invention.
+
+```mermaid
+flowchart LR
+    A["Clarify scale and SLAs"] --> B["Capacity maths"]
+    B --> C["Architecture sketch"]
+    C --> D["Semantics: ordering, dedup, late data"]
+    D --> E["Failure modes and recovery"]
+    E --> F["Ops, cost, governance"]
+    F --> G["Trade-offs vs 2 alternatives"]
+```
+
 ---
 
-# Core concepts
+## 1. Spark interview topics: internals and APIs
 
-## 1. Common Spark interview questions — internals, performance, APIs
+Almost every Spark question reduces to one of three costs: **data movement** (shuffles, broadcasts, `collect`), **memory pressure** (spill, GC, container kills), and **lost optimisation** (UDFs, opaque lambdas, missing statistics). When you get an unfamiliar question, ask yourself which of the three it is really about; the answer usually follows from the mechanism.
 
 ### 1.1 Topic map
 
@@ -81,9 +97,9 @@ A reusable system-design frame (say it out loud, it scores points):
 - "Is `df.count()` after `cache()` free?" The first count materialises the cache; later actions benefit. `count` on a Parquet file without cache uses column pruning to read almost nothing.
 - "Where does the time go in a `show()`?" `show()` pulls enough partitions to get 20 rows (incremental scan - `limit` strategy) - cheap unless an earlier wide op forces full evaluation.
 
-### 1.3 Quick reference answers (full versions in the Q&A bank)
+### 1.3 Quick reference answers
 
-```
+```text
 Stage vs task vs job   : job = action; stage = pipelined narrow ops between shuffles; task = stage x partition
 Wide vs narrow         : wide = output partition depends on many input partitions (shuffle)
 Driver OOM causes      : collect, large broadcast build, too many partitions/task metadata, huge listing
@@ -92,9 +108,45 @@ Speculation            : spark.speculation (default false); relaunches slow task
 Dynamic allocation     : spark.dynamicAllocation.enabled; needs shuffle tracking or external shuffle service
 ```
 
+### 1.4 Prove it live: plans that answer questions
+
+Strong candidates back claims with `explain()`. This self-contained snippet (local PySpark 3.5+ or any Databricks notebook) shows three facts interviewers like to probe: a small side is broadcast, `coalesce(1)` collapses upstream parallelism, and `repartition(1)` keeps it.
+
+```python
+from pyspark.sql import SparkSession, functions as F
+
+spark = SparkSession.builder.appName("plans").getOrCreate()
+facts = spark.range(10_000_000).withColumn("k", F.col("id") % 1000)
+dims = spark.range(1000).withColumnRenamed("id", "k").withColumn("name", F.concat(F.lit("n"), "k"))
+
+# 1. Small side under autoBroadcastJoinThreshold -> BroadcastHashJoin, no Exchange on the big side
+facts.join(dims, "k").explain()
+
+# 2. coalesce(1) is narrow: it is pipelined into the upstream stage, so the filter runs in ONE task
+print(facts.where("k > 10").coalesce(1).rdd.getNumPartitions())     # 1
+
+# 3. repartition(1) adds a shuffle: upstream stays parallel, only the final stage has one task
+facts.where("k > 10").repartition(1).explain()                       # shows Exchange SinglePartition
+```
+
+Expected plan fragment for (1):
+
+```text
+== Physical Plan ==
+AdaptiveSparkPlan isFinalPlan=false
++- Project [k#2L, id#0L, name#9]
+   +- BroadcastHashJoin [k#2L], [k#6L], Inner, BuildRight, false
+      :- Project [id#0L, (id#0L % 1000) AS k#2L]
+      :  +- Range (0, 10000000, step=1, splits=8)
+      +- BroadcastExchange HashedRelationBroadcastMode(List(input[0, bigint, false]),false)
+         +- ...
+```
+
+(Attribute ids such as `#2L` and the split count vary by machine; the operators are what matter.)
+
 ---
 
-## 2. Common Databricks interview questions — platform, Unity Catalog, workflows
+## 2. Databricks interview topics: platform and UC
 
 ### 2.1 Topic map
 
@@ -119,7 +171,7 @@ Dynamic allocation     : spark.dynamicAllocation.enabled; needs shuffle tracking
 - "Photon helps what?" Vectorised C++ engine for SQL/DataFrame scans, joins, aggregations, writes (Delta/Parquet); no help for Python UDFs, RDD code, or non-supported operators (falls back).
 - "Serverless vs classic jobs compute" Serverless: no cluster config, fast startup, auto-optimised, different network model (NCC), limited init-script/library/Spark-conf freedom.
 
-### 2.3 Identity of each "compute access mode" (frequently asked)
+### 2.3 Compute access modes
 
 | Mode | UC | Languages | Isolation | Typical use |
 |---|---|---|---|---|
@@ -129,9 +181,24 @@ Dynamic allocation     : spark.dynamicAllocation.enabled; needs shuffle tracking
 
 (Names and capabilities have been shifting; verify with current docs before quoting in an interview.)
 
+### 2.4 Minimum grants, in SQL
+
+A favourite practical question: "Give the `analysts` group read access to one table and nothing else." The answer needs the parent `USE` privileges, which are the most common omission.
+
+```sql
+GRANT USE CATALOG ON CATALOG main             TO `analysts`;
+GRANT USE SCHEMA  ON SCHEMA  main.sales       TO `analysts`;
+GRANT SELECT      ON TABLE   main.sales.orders TO `analysts`;
+
+-- Verify what a principal effectively has
+SHOW GRANTS `analysts` ON TABLE main.sales.orders;
+```
+
+Why the parents matter: Unity Catalog evaluates access top-down. `SELECT` on a table is useless without `USE CATALOG` and `USE SCHEMA` on its ancestors, and granting `SELECT` at schema level instead would also cover every *future* table in that schema, which is often more than intended. See [Module 14](14-security-and-compliance.md) for row filters, column masks and ABAC.
+
 ---
 
-## 3. System design: real-time clickstream pipeline (Kafka -> Spark Streaming -> Delta)
+## 3. Design: real-time clickstream pipeline
 
 ### 3.1 Requirements (state them)
 
@@ -143,7 +210,7 @@ Dynamic allocation     : spark.dynamicAllocation.enabled; needs shuffle tracking
 
 ### 3.2 Capacity maths
 
-```
+```text
 Kafka partitions:
   producer throughput per partition ~ 10 MB/s comfortable (varies); 150 MB/s peak -> >= 15; choose 48 for headroom and Spark parallelism
   replication factor 3 -> disk = 50MB/s * 86400 * 3 days * 3 replicas ~ 38.9 TB cluster-wide (plus overhead) - size brokers accordingly
@@ -165,30 +232,25 @@ State (dedup with watermark):
 
 ### 3.3 Architecture
 
+```mermaid
+flowchart TD
+    SDK["Web and app SDK"] --> EDGE["Edge collector: batching, retries, event_id"]
+    EDGE --> K["Kafka: 48 partitions, RF=3, key = user_id"]
+    K --> BR["Stream 1: bronze append (raw string + Kafka metadata)"]
+    K -.-> FR["Optional low-latency fraud path (Flink or Kafka Streams)"]
+    BR --> SI["Stream 2: silver (parse, dedup, sessionise, watermark 15 min)"]
+    SI --> Q["Quarantine table for bad records"]
+    SI --> GO["Gold: 1-minute aggregates, MVs or streaming tables"]
+    GO --> BI["SQL warehouse dashboards"]
+    GO --> FT["Feature tables, Delta Sharing, reverse ETL"]
 ```
- Web/App SDK --> Edge collector (HTTP, batching, retries, event_id UUID)
-                    |
-                    v
-               Kafka (48 partitions, RF=3, key = user_id or session_id)
-                    |
-        +-----------+-------------------------------+
-        |                                           |
-        v                                           v
- Spark Structured Streaming (bronze)         Flink/KStreams low-latency fraud path (optional)
-  - parse, add _ingest_ts, kafka metadata
-  - append-only Delta bronze (raw JSON as string + parsed)
-        |
-        v
- Spark Structured Streaming (silver)
-  - schema enforce, dropDuplicatesWithinWatermark(event_id)
-  - sessionisation (flatMapGroupsWithState / transformWithState), watermark 15 min
-  - bad records -> quarantine table
-        |
-        v
- Gold (streaming aggregates 1-min windows, MV/streaming tables) --> SQL warehouse dashboards
-        |
-        +--> Feature tables (Module 12) / Delta Sharing / reverse ETL
-```
+
+What each hop is for, and why it is a separate query:
+
+- **Bronze** stores the raw payload as a string plus `topic/partition/offset`. Parsing logic will change; a raw copy lets you replay history through new logic without depending on Kafka's short retention. The offsets also make gap detection and targeted backfills possible (see Scenario 2).
+- **Silver** enforces schema, deduplicates client retries on `event_id`, and sessionises (`flatMapGroupsWithState`, or `transformWithState` on newer runtimes). Bad records go to a quarantine table instead of failing the stream.
+- **Gold** holds small, query-shaped aggregates so dashboards never scan the event table.
+- Separate queries per hop isolate failures (a silver bug does not stop ingestion) and let each tier have its own trigger, cluster size and checkpoint.
 
 ### 3.4 Code skeleton
 
@@ -234,7 +296,7 @@ silver = (spark.readStream.table("main.bronze.clicks_raw")
     .toTable("main.silver.clicks"))
 ```
 
-`dropDuplicatesWithinWatermark` (Spark 3.5) differs from `dropDuplicates(["event_id", "event_ts"])` + watermark: the former tolerates the same event_id arriving with different event times (client clock changes), expiring state after the watermark delay relative to first-seen time. On older versions use `dropDuplicates` including the event-time column.
+Why `dropDuplicatesWithinWatermark` (Spark 3.5+) rather than `dropDuplicates`: with a plain streaming `dropDuplicates(["event_id"])` Spark cannot ever evict a key, so state grows forever. The classic workaround, `dropDuplicates(["event_id", "event_ts"])` with a watermark, lets state expire but treats a retry with a slightly different `event_ts` (client clock drift, re-stamped retries) as a *new* event. `dropDuplicatesWithinWatermark` dedups on `event_id` alone and keeps each key only until the watermark passes the first-seen row's event time plus the delay. The guarantee is bounded: a duplicate that arrives later than the delay is not caught, so choose the delay from the observed retry horizon. On older runtimes use the `dropDuplicates` form that includes the event-time column.
 
 ### 3.5 Delivery semantics
 
@@ -272,7 +334,7 @@ Monitoring signals (`StreamingQueryListener` / progress JSON): `inputRowsPerSeco
 
 ---
 
-## 4. System design: daily batch ETL at scale (S3 -> Bronze/Silver/Gold)
+## 4. Design: daily batch ETL at scale
 
 ### 4.1 Requirements
 
@@ -281,7 +343,7 @@ Monitoring signals (`StreamingQueryListener` / progress JSON): `inputRowsPerSeco
 
 ### 4.2 Architecture
 
-```
+```text
  landing/ (S3, per source/date)  -- Auto Loader (availableNow) -->  BRONZE  (append, raw typed-as-string + metadata)
                                                                       |
                                            (dedup, type cast, DQ expectations, SCD2 merges)
@@ -297,7 +359,7 @@ Monitoring signals (`StreamingQueryListener` / progress JSON): `inputRowsPerSeco
 
 ### 4.3 Capacity maths
 
-```
+```text
 Daily volume 30 TB uncompressed.
 Read throughput: Parquet scan ~ 100-200 MB/s/core effective for simple transforms (CSV/JSON 20-50 MB/s/core).
   Bronze CSV/JSON portion say 20 TB: 20e6 MB / (30 MB/s/core) = ~667k core-seconds = 185 core-hours.
@@ -316,26 +378,32 @@ from pyspark.sql import functions as F
 
 def process_partition(run_date: str):
     bronze = (spark.read.table("main.bronze.orders")
-              .where(F.col("_ingest_date") == run_date))
+              .where(F.col("_ingest_date") == F.lit(run_date).cast("date")))
 
     silver = (bronze
         .withColumn("order_id", F.col("order_id").cast("bigint"))
         .withColumn("amount", F.col("amount").cast("decimal(18,2)"))
+        .withColumn("order_date", F.to_date("order_ts"))
         .where("order_id IS NOT NULL")
         .dropDuplicates(["order_id", "order_version"]))
 
-    # Idempotent write: replaceWhere replaces exactly this date slice
+    # Idempotent write: replace exactly the slice this run READ (the ingest date).
+    # Using order_date here would be wrong: one ingest day can contain late orders
+    # from earlier order dates, and Delta rejects rows outside the replaceWhere predicate.
     (silver.write.format("delta").mode("overwrite")
-        .option("replaceWhere", f"order_date = '{run_date}'")
+        .option("replaceWhere", f"_ingest_date = DATE'{run_date}'")
         .saveAsTable("main.silver.orders"))
 ```
+
+The subtle bug this avoids: the slice you overwrite must be the same slice you recomputed. If the job reads by ingest date but overwrites by order date, a rerun either fails (Delta's `replaceWhere` constraint check rejects rows outside the predicate) or, with the check disabled, deletes orders that arrived on other days.
 
 Principles: partition (or cluster) output by the *processing date* so a rerun overwrites exactly that slice (`replaceWhere`/dynamic partition overwrite `spark.sql.sources.partitionOverwriteMode=dynamic`); for upserts, MERGE on a natural key with a deterministic source (dedup before merge: duplicate source keys cause "multiple source rows matched" errors); record run metadata (`run_id`, row counts) in an audit table; pass `run_date` as a job parameter.
 
 ### 4.5 Quality gates
 
 ```python
-# DLT expectation style (also expressible with simple assertions in plain Spark)
+# DLT / Lakeflow Declarative Pipelines expectation style
+# (newer docs also show `from pyspark import pipelines as dp`; the dlt module still works)
 import dlt
 
 @dlt.table
@@ -347,6 +415,30 @@ def silver_orders():
 ```
 
 Plain-Spark gate before publishing gold: compute counts/null rates/range checks into a metrics DataFrame; fail the task (raise) when thresholds break, so downstream tasks (`depends_on`) do not run; compare today's volume to the 7-day mean +/- 3 sigma.
+
+```python
+from pyspark.sql import functions as F
+
+def quality_gate(df, run_date: str, max_null_rate: float = 0.01):
+    m = df.agg(
+        F.count("*").alias("rows"),
+        F.avg(F.col("customer_id").isNull().cast("int")).alias("null_rate"),
+        F.sum((F.col("amount") < 0).cast("int")).alias("negative_amounts"),
+    ).first()
+    problems = []
+    if m.rows == 0:
+        problems.append("no rows")
+    if (m.null_rate or 0) > max_null_rate:
+        problems.append(f"customer_id null rate {m.null_rate:.2%}")
+    if m.negative_amounts:
+        problems.append(f"{m.negative_amounts} negative amounts")
+    if problems:
+        # Raising fails the task, so dependent gold tasks never publish bad data
+        raise ValueError(f"DQ gate failed for {run_date}: " + "; ".join(problems))
+    return m.asDict()
+```
+
+The design choice to articulate: *drop* (quarantine bad rows, keep the pipeline flowing) vs *fail* (stop publishing). Row-level problems usually warrant drop-and-quarantine; batch-level problems (volume collapse, a column suddenly 40% null) mean the source is broken, and publishing would silently corrupt every downstream report, so fail.
 
 ### 4.6 Failure modes
 
@@ -368,7 +460,7 @@ Plain-Spark gate before publishing gold: compute counts/null rates/range checks 
 
 ---
 
-## 5. System design: CDC pipeline (Debezium -> Kafka -> Delta MERGE)
+## 5. Design: CDC pipeline with Debezium and MERGE
 
 ### 5.1 Requirements
 
@@ -376,49 +468,53 @@ Plain-Spark gate before publishing gold: compute counts/null rates/range checks 
 
 ### 5.2 Architecture
 
+```mermaid
+flowchart LR
+    DB["OLTP database (WAL or binlog)"] --> DZ["Debezium on Kafka Connect"]
+    DZ --> KT["Kafka topic per table, key = primary key"]
+    SR["Schema Registry (Avro or Protobuf)"] -.-> KT
+    KT --> BZ["Bronze: append raw change events"]
+    BZ --> FB["foreachBatch: latest event per key by LSN"]
+    FB --> SV["Silver mirror via MERGE"]
+    FB --> H["Optional SCD2 history table"]
 ```
-OLTP DB (WAL/binlog) --> Debezium connector (Kafka Connect) --> Kafka topics (one per table, key = PK)
-                                                                   |
-                                                         Schema Registry (Avro/Protobuf)
-                                                                   v
-                         Spark Structured Streaming (one stream per table family or multiplexed)
-                         bronze_cdc_<table> : append raw change events (op, before, after, source.lsn/pos, ts_ms)
-                                                                   |
-                          foreachBatch: dedup by PK keeping latest by (lsn/pos), MERGE into silver_<table>
-                                                                   v
-                         silver mirror (current state)  +  optional SCD2 history
-```
+
+Two design decisions carry the whole pipeline. First, the Kafka message key is the table's primary key, so every change to one row lands in one partition, in commit order. Second, bronze is append-only and keeps the full envelope (`op`, `before`, `after`, `source.lsn` or binlog `file`/`pos`, `ts_ms`); silver is *derived*, so a bug in the MERGE logic is fixed by replaying bronze, not by re-snapshotting the source database.
 
 Debezium envelope fields you must know: `before`, `after`, `op` (`c` create, `u` update, `d` delete, `r` snapshot read, `t` truncate), `ts_ms`, `source` (`lsn` for Postgres, `file`+`pos` for MySQL binlog, `snapshot` flag), `transaction` metadata if enabled.
 
-### 5.3 The correct MERGE (ordering + deletes + idempotency)
+### 5.3 The correct CDC MERGE
 
 ```python
 from delta.tables import DeltaTable
 from pyspark.sql import functions as F, Window
 
+TARGET = "main.silver.customers"     # columns: id, name, email, ..., _lsn
+
 def upsert_batch(micro_df, batch_id):
-    # 1. Normalise envelope
-    ev = (micro_df
-        .select(
-            F.coalesce("after.id", "before.id").alias("id"),
-            "after.*",                                  # null for deletes
-            F.col("op"),
-            F.col("source.lsn").alias("lsn"),           # strictly increasing within a source
-            F.col("ts_ms"))
-        )
+    # 1. Normalise the envelope. Keep the key separately: for deletes `after` is null,
+    #    so the key must come from `before`.
+    ev = micro_df.select(
+        F.coalesce("after.id", "before.id").alias("_key"),
+        "after",
+        "op",
+        F.col("source.lsn").alias("_lsn"),          # log position: the source's true order
+        "ts_ms")
 
     # 2. Keep only the LAST event per key in this micro-batch (order by log position, not arrival)
-    w = Window.partitionBy("id").orderBy(F.col("lsn").desc(), F.col("ts_ms").desc())
-    latest = (ev.withColumn("rn", F.row_number().over(w)).where("rn = 1").drop("rn"))
+    w = Window.partitionBy("_key").orderBy(F.col("_lsn").desc())
+    latest = (ev.withColumn("rn", F.row_number().over(w)).where("rn = 1")
+                .select("_key", "op", "_lsn", "after.*"))    # after.* is all-null for deletes
 
-    # 3. MERGE
-    tgt = DeltaTable.forName(spark, "main.silver.customers")
+    # 3. MERGE with an explicit column map, so helper columns (_key, op) never leak into the target
+    tgt = DeltaTable.forName(spark, TARGET)
+    cols = {c: f"s.{c}" for c in tgt.toDF().columns}        # includes _lsn
+    cols["id"] = "s._key"
     (tgt.alias("t")
-        .merge(latest.alias("s"), "t.id = s.id")
-        .whenMatchedDelete(condition="s.op = 'd' AND s.lsn >= t._lsn")
-        .whenMatchedUpdateAll(condition="s.op <> 'd' AND s.lsn >= t._lsn")
-        .whenNotMatchedInsertAll(condition="s.op <> 'd'")
+        .merge(latest.alias("s"), "t.id = s._key")
+        .whenMatchedDelete(condition="s.op = 'd' AND s._lsn >= t._lsn")
+        .whenMatchedUpdate(condition="s.op <> 'd' AND s._lsn >= t._lsn", set=cols)
+        .whenNotMatchedInsert(condition="s.op <> 'd'", values=cols)
         .execute())
 
 (spark.readStream.table("main.bronze.cdc_customers")
@@ -431,14 +527,15 @@ def upsert_batch(micro_df, batch_id):
 
 Notes:
 
-- The `_lsn` guard makes MERGE idempotent and order-safe (replays or out-of-order batches cannot move a row backwards). Include `_lsn` as a column on the silver table (`updateAll` copies it if the source has it).
+- Why collapse to one event per key first: MERGE fails with "multiple source rows matched" if two source rows hit the same target row, and even if it did not, applying them in arbitrary order would be wrong. Ordering by `_lsn` (not Kafka timestamp or `ts_ms`, which can tie or drift) reproduces the database's own commit order.
+- The `_lsn` guard makes MERGE idempotent and order-safe (replays or out-of-order batches cannot move a row backwards). Store `_lsn` as a column on the silver table.
 - Delete handling: hard-delete in silver, or soft-delete (`_is_deleted`, `_deleted_at`) when downstream needs to know. With hard deletes you also lose the ability to replay a delete after a late-arriving earlier update unless you keep tombstones - the `lsn` guard on a *soft-delete* row solves this.
 - On Databricks the declarative option is `AUTO CDC` / `APPLY CHANGES INTO` in DLT with `sequence_by`, `apply_as_deletes`, and `stored_as_scd_type` (verify current syntax in docs). It handles out-of-order data and SCD2 for you.
 - `foreachBatch` is at-least-once per batch: a failure after MERGE but before checkpoint commit replays the batch; the `lsn` guard keeps it correct. For non-idempotent sinks, add `txnAppId`/`txnVersion`.
 
 ### 5.4 Snapshot + stream handoff
 
-```
+```text
 1. Start Debezium with snapshot.mode=initial: emits op='r' for existing rows then streams WAL.
 2. Land all in Kafka; bronze append captures everything in order per partition (key = PK keeps per-key ordering).
 3. Silver MERGE treats r like c/u. No separate bulk load needed.
@@ -479,7 +576,7 @@ Alternative for huge tables: bulk copy via JDBC/export to Delta (fast, parallel)
 
 ---
 
-## 6. System design: feature store for ML (batch + streaming features)
+## 6. Design: feature store for ML
 
 ### 6.1 Requirements
 
@@ -487,7 +584,7 @@ Alternative for huge tables: bulk copy via JDBC/export to Delta (fast, parallel)
 
 ### 6.2 Architecture
 
-```
+```text
             +--------------------- Feature definitions (code, versioned) ------------------+
             |                                                                              |
  Batch sources --> Spark batch job (daily/hourly) --> Offline feature tables (Delta, UC: PK + timestamp key)
@@ -535,7 +632,9 @@ j = (labels.alias("l").join(feats.alias("f"),
 w = Window.partitionBy("l.user_id", "l.txn_ts").orderBy(F.col("f.feature_ts").desc())
 pit = j.withColumn("rn", F.row_number().over(w)).where("rn = 1")
 ```
-(That formulation is O(n * m) per key; for large data bucket by time or use the native as-of lookup.)
+(That formulation joins every label to *all* earlier feature rows for the key before ranking, so cost grows with labels x feature history per key; for large data bound the join with a lookback window, e.g. `f.feature_ts >= l.txn_ts - INTERVAL 30 DAYS`, or use the native as-of lookup. It also assumes `(user_id, txn_ts)` identifies a label; add a label id to the window if not.)
+
+Why leakage is so damaging: the model trains on information that will never be available at prediction time, so offline metrics look excellent and production performance collapses. Interviewers often ask how you would *detect* it: a feature with suspiciously high importance, or a large gap between offline AUC and online performance, is the classic signal; a deliberate test is to shift all feature timestamps forward by the feature pipeline's real latency and check that metrics do not change much.
 
 ### 6.4 Streaming features
 
@@ -567,7 +666,7 @@ Latency trap: `append` mode with watermark emits a window only after it closes +
 
 ### 6.6 Capacity maths (online store)
 
-```
+```text
 5,000 QPS x ~40 features per request across 3 tables => 15,000 key lookups/s (batch get per entity reduces to ~5,000 requests/s)
 Value size: 40 features x 8 B = ~320 B; with overhead ~1 KB per entity row.
 Entities: 50M users x 1 KB = 50 GB (fits Redis/Dynamo easily); 3x for replicas.
@@ -586,11 +685,11 @@ Write path: streaming updates 2,000 entities/s changing -> trivially handled; da
 
 ---
 
-## 7. Debugging a slow Spark job — step-by-step methodology
+## 7. Debugging a slow Spark job
 
 ### 7.1 The ladder (always in this order)
 
-```
+```text
 0. Define "slow": vs what baseline? Regression (code/data/cluster changed) or never-fast? Get run history.
 1. Locate    : which job/stage/task dominates wall-clock (Spark UI Jobs -> Stages -> Tasks; SQL tab DAG)
 2. Classify  : the stage's bottleneck type (below)
@@ -617,7 +716,7 @@ Write path: streaming updates 2,000 entities/s changing -> trivially handled; da
 
 ### 7.3 Spark UI workflow
 
-```
+```text
 Jobs tab     : sort by duration; find the job; note stages
 Stages tab   : click slow stage -> Summary Metrics (Min/25/50/75/Max) for Duration, GC Time, Shuffle Read Size, Spill
                Executors aggregated metrics: uneven executor time suggests skew or bad node
@@ -652,7 +751,7 @@ for k in ["spark.sql.shuffle.partitions", "spark.sql.adaptive.enabled",
 
 ### 7.5 Reading a plan like a pro
 
-```
+```text
 == Physical Plan ==
 AdaptiveSparkPlan isFinalPlan=true
 +- == Final Plan ==
@@ -669,7 +768,7 @@ AdaptiveSparkPlan isFinalPlan=true
 
 Look for: `BroadcastHashJoin` vs `SortMergeJoin`; `Exchange` count (each = shuffle); `Scan parquet ... PushedFilters: [...]`, `PartitionFilters: [...]` (empty = full scan), `DataFilters`; `Generate`/`ArrowEvalPython` (Python UDFs); `CartesianProduct` / `BroadcastNestedLoopJoin` (usually a missing join condition or non-equi join); `Photon*` operators on Databricks and "Photon fallback" nodes.
 
-### 7.6 Fix order of operations (cheapest and safest first)
+### 7.6 Fix order: cheapest and safest first
 
 1. Remove unnecessary work: filter early, select needed columns, drop `distinct`/`orderBy` not needed, avoid repeated actions without cache, avoid `count()` debugging in prod.
 2. Fix the plan: broadcast hints for small dims; remove UDFs; pre-aggregate before join; replace `explode` + groupBy patterns.
@@ -679,7 +778,7 @@ Look for: `BroadcastHashJoin` vs `SortMergeJoin`; `Exchange` count (each = shuff
 
 ### 7.7 Regression-specific checklist
 
-```
+```text
 - Did input volume change? (Delta `DESCRIBE HISTORY`, row counts per day)
 - Did file count explode? (small files)
 - Did a table's stats/layout change? (OPTIMIZE not running, clustering keys changed)
@@ -691,7 +790,7 @@ Look for: `BroadcastHashJoin` vs `SortMergeJoin`; `Exchange` count (each = shuff
 
 ---
 
-## 8. Handling data skew — diagnosis and remediation patterns
+## 8. Handling data skew
 
 ### 8.1 Diagnosis
 
@@ -711,7 +810,7 @@ Common causes: NULL or default/sentinel keys (`-1`, `'unknown'`), bot/test accou
 
 ### 8.2 Remediation ladder
 
-```
+```text
 1. Remove the cause     : filter null/sentinel keys before join; handle them separately (they never join anyway for inner joins)
 2. Broadcast            : if one side fits (10 MB default; raise carefully, up to hundreds of MB; driver memory + executor memory impact)
 3. AQE skew join        : free in Spark 3+: splits skewed partitions of the SMJ stream side
@@ -733,7 +832,7 @@ Configs (Spark 3.x/4.x):
 | `spark.sql.adaptive.skewJoin.skewedPartitionThresholdInBytes` | 256MB | ... and > this absolute threshold |
 | `spark.sql.adaptive.advisoryPartitionSizeInBytes` | 64MB | Target size when splitting |
 
-Limitations: only for sort-merge joins (not aggregations), applies to the splittable side per join type (e.g. cannot split the preserved side in some outer joins), kicks in after a shuffle completes (so the skewed shuffle still gets written), and does nothing for skew in `groupBy` aggregations with huge per-key state, windows (`partitionBy` skewed key), `explode` skew, or skew in the final write.
+Limitations: only for shuffle-based joins (sort-merge, and shuffled hash join in recent Spark versions), not aggregations; applies to the splittable side per join type (e.g. cannot split the preserved side in some outer joins), kicks in after a shuffle completes (so the skewed shuffle still gets written), and does nothing for skew in `groupBy` aggregations with huge per-key state, windows (`partitionBy` skewed key), `explode` skew, or skew in the final write.
 
 ### 8.4 Salting join
 
@@ -752,12 +851,13 @@ dim_rep = dim.crossJoin(F.broadcast(salts))
 joined = big.join(dim_rep, ["customer_id", "salt"], "inner").drop("salt")
 ```
 
-Cost: dim data is multiplied by N. Selective salting only for hot keys is far cheaper:
+Why it works: the hot key's rows are scattered across N reducers by the random salt, and each reducer still finds its match because the dimension row exists once per salt value. Cost: dim data is multiplied by N. Selective salting only for hot keys is far cheaper:
 
 ```python
-hot = [r["customer_id"] for r in
-       fact.groupBy("customer_id").count().where("count > 50000000").select("customer_id").collect()]
-hot_df = spark.createDataFrame([(k,) for k in hot], "customer_id string")
+# Hot keys stay a (small) DataFrame: no collect to the driver, and the key type is preserved
+hot_df = (fact.groupBy("customer_id").count()
+              .where("count > 50000000")
+              .select("customer_id"))
 
 fact_hot  = fact.join(F.broadcast(hot_df), "customer_id", "left_semi")
 fact_cold = fact.join(F.broadcast(hot_df), "customer_id", "left_anti")
@@ -779,7 +879,7 @@ partial = (df.withColumn("salt", F.pmod(F.hash("event_id"), F.lit(N)))
              .groupBy("customer_id", "salt").agg(F.sum("amount").alias("s"), F.count("*").alias("c")))
 final = partial.groupBy("customer_id").agg(F.sum("s").alias("total"), F.sum("c").alias("cnt"))
 ```
-(Plain `groupBy().sum()` already does map-side partial aggregation; salting helps when the *distinct* count of keys per task is tiny but a single reducer receives the whole hot key's partial results - rarely needed for sum/count; vital for `collect_list`, `percentile`, `count distinct`, and window functions where there is no partial aggregation.)
+When is this worth it? For `sum`/`count`, plain `groupBy().agg()` already does map-side partial aggregation: each map task sends at most one partial row per key, so a hot key costs the reducer only (number of map tasks) rows. Two-phase salting is rarely needed there. It matters for aggregates whose partial state is large or that cannot be partially combined cheaply: `collect_list`/`collect_set`, exact percentiles, and `count(DISTINCT ...)` (whose partial state is the set of distinct values). Window functions have no partial aggregation at all, which is why they need a different fix (8.6).
 
 ### 8.6 Skew in window functions and writes
 
@@ -795,9 +895,9 @@ Spark UI: Stage Summary Max duration within ~3x of median; SQL tab shows `AQEShu
 
 ## 9. Optimizing a Delta table for query performance
 
-### 9.1 Mental model: reduce bytes read, then make remaining bytes cheap
+### 9.1 Mental model: read fewer bytes
 
-```
+```text
 Query latency ~ (files listed + files opened) x overhead  +  bytes scanned / throughput  +  compute (joins/aggs)
 Levers:
  1. Data skipping : per-file min/max (first 32 columns by default) lets the engine skip files -> need DATA CLUSTERED by filter columns
@@ -814,7 +914,12 @@ Levers:
 ```sql
 DESCRIBE DETAIL main.sales.orders;            -- numFiles, sizeInBytes, partitionColumns, clusteringColumns
 DESCRIBE HISTORY main.sales.orders;           -- OPTIMIZE cadence, write patterns, operationMetrics
-SELECT file_path, size FROM ... ;             -- (or) use `SELECT input_file_name(), count(*)` to inspect distribution (deprecated on UC compute; use _metadata.file_path)
+-- Rows per file: reveals small files and skewed files (use _metadata instead of input_file_name())
+SELECT _metadata.file_path AS file, count(*) AS row_count
+FROM main.sales.orders
+GROUP BY 1
+ORDER BY row_count DESC
+LIMIT 20;
 ```
 ```python
 detail = spark.sql("DESCRIBE DETAIL main.sales.orders").first()
@@ -883,9 +988,9 @@ ANALYZE TABLE main.sales.orders COMPUTE STATISTICS FOR COLUMNS order_ts, custome
 - Keep statistics fresh when CBO matters (`ANALYZE`); Databricks can collect stats automatically for UC managed tables with predictive optimization.
 - Use deletion vectors + scheduled `OPTIMIZE` for update-heavy tables; use `REORG TABLE ... APPLY (PURGE)` to physically remove deleted data (GDPR).
 
-### 9.6 Before/after example (numbers are illustrative of a typical outcome)
+### 9.6 Before and after example
 
-```
+```text
 Table: 3.2 TB, 180,000 files avg 18 MB, partitioned by (date, region, product) -> 41,000 partitions
 Query: WHERE customer_id = X AND order_ts >= now() - 30 days
 Before: reads 61,000 files, 1.1 TB, 94 s on Medium warehouse
@@ -895,13 +1000,13 @@ After : reads 85 files, 38 GB, 2.4 s
 
 ---
 
-## 10. Cost optimization case study — reducing DBU spend 50%
+## 10. Cost case study: cut DBU spend 50%
 
 ### 10.1 Situation
 
 A data platform spends $180k/month on Databricks (DBUs) + cloud infra. Breakdown from `system.billing.usage` joined with list prices: 45% all-purpose clusters (interactive + scheduled-on-all-purpose), 30% jobs compute, 15% SQL warehouses, 10% DLT/other. Goal: -50% without breaking SLAs.
 
-### 10.2 Method: measure -> attribute -> eliminate -> right-size -> commit
+### 10.2 Method: measure, attribute, eliminate
 
 ```sql
 -- Spend by SKU and tag (system tables; column names per current schema - verify)
@@ -943,7 +1048,7 @@ LIMIT 50;
 
 ### 10.4 The worked arithmetic
 
-```
+```text
 Baseline $180k/mo:
   all-purpose  $81k  (45%)   <- of which: scheduled notebooks $48k, idle burn $20k, genuinely interactive $13k
   jobs         $54k  (30%)
@@ -974,7 +1079,7 @@ Use this as a template: always show the baseline split, the action, the mechanis
 
 ### 10.6 Photon break-even
 
-```
+```text
 Photon DBU multiplier ~ 2x (classic jobs; check current rates; SQL warehouses always Photon).
 Cost_photon / Cost_standard = (rate_photon x time_photon) / (rate_std x time_std)
 If speedup S = time_std / time_photon, Photon is cheaper iff S > rate_photon / rate_std (~2). 
@@ -988,11 +1093,11 @@ Serverless jobs/notebooks/warehouses bundle infra into the DBU price and remove 
 
 ---
 
-# Deep-dive Q&A (question bank)
+## Deep-dive Q&A
 
 Part A covers Spark, Part B Databricks, Part C design/debugging. Difficulty is marked per question.
 
-## Part A — Spark
+### Part A — Spark
 
 **Q1 (Intermediate). Walk me through what happens from `df.groupBy("k").count().write.parquet(p)` to bytes on disk.**
 
@@ -1024,7 +1129,7 @@ Heap = 300 MB reserved + (heap - 300MB) x `spark.memory.fraction` (0.6) for unif
 
 **Q7 (Intermediate). Why are Python UDFs slow and what are the alternatives?**
 
-Rows are pickled to Python worker processes, evaluated row-by-row, pickled back; breaks whole-stage codegen and Photon, blocks optimisation, adds JVM<->Python serialisation. Alternatives in order: built-in functions/SQL expressions; `pandas_udf` (Arrow batches, vectorised); `mapInPandas`/`applyInPandas`; Scala/Java UDFs registered from JARs; in Spark 4.x Arrow-optimised Python UDFs (`spark.sql.execution.pythonUDF.arrow.enabled`) and Python UDTFs.
+Rows are pickled to Python worker processes, evaluated row-by-row, pickled back; breaks whole-stage codegen and Photon, blocks optimisation, adds JVM<->Python serialisation. Alternatives in order: built-in functions/SQL expressions; `pandas_udf` (Arrow batches, vectorised); `mapInPandas`/`applyInPandas`; Scala/Java UDFs registered from JARs; Arrow-optimised Python UDFs (`spark.sql.execution.pythonUDF.arrow.enabled`, Spark 3.5+) and Python UDTFs (3.5+).
 
 ```python
 import pandas as pd
@@ -1080,7 +1185,7 @@ Executors are requested when tasks are backlogged and released after idle (`spar
 
 `bucketBy(n, col)` + `sortBy` pre-partitions data at write so equi-joins/aggregations on that column on both tables with the same bucket count skip the shuffle. Costs: Hive-compatible bucket files, only for saveAsTable, tied to a fixed bucket count, hard to evolve, small-file risk, and unsupported by Delta tables (Delta doesn't support bucketing). With Delta, rely on AQE, broadcast, liquid clustering/Z-order and storage-partitioned joins in Iceberg (SPJ in Spark 3.3+ for V2 sources).
 
-## Part B — Databricks
+### Part B — Databricks
 
 **Q19 (Intermediate). Compare all-purpose, job, and serverless compute; when do you use each?**
 
@@ -1118,7 +1223,7 @@ Assess (UCX or manual inventory of tables, mounts, jobs, init scripts, libraries
 
 Python/Scala UDFs, RDD API, some complex-type operations, certain expressions not yet vectorised, streaming stateful operators (partial), writes to unsupported formats. In the plan/Query Profile, Photon operators appear as `Photon*`; a non-Photon node between Photon nodes introduces row<->columnar transitions (`ColumnarToRow`/`RowToColumnar`) and signals fallback; the Query Profile/Spark UI shows "Photon" percentage and fallback reasons.
 
-## Part C — Design and debugging
+### Part C — Design and debugging
 
 **Q28 (Advanced). Design question: how do you guarantee exactly-once for a Kafka -> Delta stream when the job is redeployed with changed logic?**
 
@@ -1142,9 +1247,9 @@ Check upstream landing (arrival time, file counts vs expected), job run state (q
 
 ---
 
-# Worked examples
+## Worked examples
 
-## Worked example 1 — Diagnose and fix a 3-hour daily job (end-to-end debugging)
+### Example 1: fix a 3-hour daily job
 
 Symptom: `orders_enriched` job grew from 40 min to 3 h 10 min over a month. Query:
 
@@ -1184,7 +1289,7 @@ Also: replace the Python UDF with SQL `CASE` / `pandas_udf`; compaction (`OPTIMI
 
 Step 4 - verify: join stage max/median ratio 3x; total runtime 38 min. Under the hood: by removing the NULL partition, the hash distribution is uniform; the UDF replacement lets Photon execute the pipeline end-to-end; compaction cuts task count from 310k to 20k, cutting scheduler overhead and S3 request cost.
 
-## Worked example 2 — CDC upsert with late/out-of-order events and replay safety
+### Example 2: replay-safe CDC upsert
 
 Goal: prove idempotence of the `_lsn`-guarded MERGE from section 5 with a unit-test-able sequence.
 
@@ -1220,11 +1325,11 @@ The last step exposes the classic hole: after a hard delete, an older late event
 
 Under the hood: MERGE runs two phases - an inner join of source and target to find touched files, then a rewrite of touched files with the changes applied (outer join); with deletion vectors enabled, matched rows are marked deleted rather than rewriting the Parquet files; with `_lsn` conditions the conditional clauses are evaluated per matched row, so a replayed batch matches rows but applies no actions, so replays tend to be cheap (verify with the MERGE operation metrics `numTargetRowsUpdated`, `numTargetFilesRemoved` in `DESCRIBE HISTORY`).
 
-## Worked example 3 — Capacity plan and cost model for the clickstream cluster
+### Example 3: clickstream capacity and cost
 
 Inputs: 150 MB/s peak, 50 MB/s average ingest; JSON parse + dedup + write.
 
-```
+```text
 Step 1 - throughput per core (measured by a 10-minute load test, not guessed):
    bronze (parse JSON string only, write):   ~35 MB/s per core
    silver (from_json, dedup state, write):   ~12 MB/s per core
@@ -1239,7 +1344,7 @@ Lesson: derive cores from *measured* MB/s per core per stage, and cap by source 
 
 ---
 
-# Cheat sheet
+## Cheat sheet
 
 | Area | Item | Default / Value |
 |---|---|---|
@@ -1272,7 +1377,7 @@ Methodology one-liners:
 
 ---
 
-# Quiz
+## Quiz
 
 **1.** A stage's Summary Metrics show Duration median 40 s, max 2 h; Shuffle Read max 38 GB vs median 140 MB. The most likely cause is:
 A. Insufficient executor memory overhead  B. Data skew  C. Slow network  D. Too few shuffle partitions only
@@ -1322,9 +1427,9 @@ A. Spark can't read more tasks  B. Each Kafka partition is read by one task per 
 
 ---
 
-# Scenario-based problems
+## Scenario-based problems
 
-## Scenario 1 — Nightly join takes 6 hours, then fails with OOM (coding: skew)
+### Scenario 1: skewed nightly join OOMs
 
 Context: Fact table `events` (4 TB, 18B rows), dim `accounts` (120 GB). Join on `account_id`; 30% of events have `account_id = 'UNKNOWN'` and 2% belong to one enterprise account. Cluster: 40 x 16-core workers, 128 GB each. Spark UI: stage 7: 20,000 tasks, 19,990 finish in 3 min; 10 tasks run 5+ hours and some die with `java.lang.OutOfMemoryError: Java heap space` after spilling 400 GB. AQE is on. Must finish < 90 min.
 
@@ -1367,7 +1472,7 @@ out = rest.unionByName(hot).unionByName(unknown)
 Make the hot-key list data-driven (top-N keys > 0.1% of rows from a nightly `groupBy().count()` stored in a config table). Also set `spark.sql.adaptive.skewJoin.enabled=true` (already) for the residual. Expected result: no task above ~3x median; total ~50-70 min. Avoid the temptation to scale the cluster: it would not fix the straggler tasks.
 </details>
 
-## Scenario 2 — Kafka -> Delta stream falls behind after a deploy (design/ops)
+### Scenario 2: stream loses data after a deploy
 
 Context: stream at 45k events/s; after a deploy the query restarted with a *new* checkpoint (someone changed the path) and `startingOffsets=latest`. Three hours of data are missing from silver. Kafka retention is 3 days. Constraints: no duplicates in silver, fix within the hour.
 
@@ -1379,6 +1484,9 @@ Context: stream at 45k events/s; after a deploy the query restarted with a *new*
 
 ```python
 import json
+from pyspark.sql import functions as F
+
+# First offset NOT yet in bronze, per partition
 last = {r.partition: r.mx + 1 for r in
         spark.table("main.bronze.clicks_raw").groupBy("partition")
              .agg(F.max("offset").alias("mx")).collect()}
@@ -1387,15 +1495,20 @@ start = json.dumps({"clicks": {str(p): o for p, o in last.items()}})
 gap = (spark.read.format("kafka")
        .option("kafka.bootstrap.servers", BOOTSTRAP).option("subscribe", "clicks")
        .option("startingOffsets", start)
-       .option("endingOffsets", end_json)      # offsets where the new stream started
-       .load())
-gap.select(...).write.mode("append").saveAsTable("main.bronze.clicks_raw")
+       .option("endingOffsets", end_json)      # JSON of the offsets where the new stream started
+       .load())                                 # (exclusive), read from its checkpoint offsets/0 file
+
+# Apply the SAME projection as the bronze stream so the schemas match
+(gap.select(F.col("key").cast("string").alias("k"), F.col("value").cast("string").alias("raw"),
+            "topic", "partition", "offset", F.col("timestamp").alias("kafka_ts"))
+    .withColumn("_ingest_ts", F.current_timestamp())
+    .write.mode("append").saveAsTable("main.bronze.clicks_raw"))
 ```
 3. Silver is downstream via stream from bronze: since bronze is append-only Delta, the silver stream picks the new rows up, but late rows may fall below the watermark -> they'd be dropped from stateful dedup/windows. Handle by running the backfill for silver as a *batch* job over the gap window with `dropDuplicates(["event_id"])` and MERGE into silver (insert if not matched), outside the stream's state.
 4. Prevent: checkpoint path owned by the bundle/job config (not a notebook parameter), `failOnDataLoss=true`, deployment checklist and an automatic check that fails if a new checkpoint is created for an existing target table (compare to `DESCRIBE HISTORY` of last streaming `txnAppId`).
 </details>
 
-## Scenario 3 — Dashboard query takes 90 s on a 3 TB table (Delta optimisation)
+### Scenario 3: 90-second dashboard query
 
 Context: `main.sales.orders`, 3.2 TB, 180k files (18 MB avg), partitioned by `date, region, product` (41k partitions). Top query: `WHERE customer_id = ? AND order_ts >= current_date() - 30`. Medium serverless warehouse. Target < 5 s.
 
@@ -1417,7 +1530,7 @@ ANALYZE TABLE main.sales.orders_v2 COMPUTE STATISTICS FOR ALL COLUMNS;
 Swap via view or rename (`ALTER TABLE ... RENAME TO` with a short maintenance window; or keep the name stable via a view during migration). Validate with Query Profile: files read from 61k -> < 100, bytes 1.1 TB -> < 50 GB. Update writers (streaming/MERGE jobs) to the new table; enable predictive optimization. If the table must stay partitioned (external consumers), instead drop `product` and `region` from partitioning, keep `date`, and `OPTIMIZE ... ZORDER BY (customer_id)`.
 </details>
 
-## Scenario 4 — Coding: idempotent daily load with replaceWhere and audit
+### Scenario 4: idempotent daily load
 
 Context: Daily job loads yesterday's data from bronze to silver; runs may be repeated (repair runs, backfills of arbitrary dates). Must be safe to run twice, must not touch other dates, must fail if the source day has fewer than 50% of the 7-day average rows. Starter:
 
@@ -1458,10 +1571,12 @@ def load(run_date: str):
     spark.sql(f"""INSERT INTO main.ops.load_audit
                   VALUES ('silver.orders', DATE'{run_date}', {n}, current_timestamp())""")
 ```
+One refinement: `cleaned` is computed twice (once for `count()`, once for the write). For large days, write first to a staging table or cache `cleaned`, or read the row count from the write's operation metrics in `DESCRIBE HISTORY`.
+
 Why correct: `replaceWhere` atomically deletes and inserts the slice in one Delta commit, so a rerun replaces identical data; other dates untouched (the predicate must cover all written rows or Delta raises a constraint error); the gate prevents publishing partial data; table needs `ingest_date` in cluster/partition columns so the replace touches only relevant files. For concurrent backfills of different dates, disjoint predicates avoid `ConcurrentAppendException` when `ingest_date` is the partition/cluster key.
 </details>
 
-## Scenario 5 — Cut a $200k/month Databricks bill by 40% (cost)
+### Scenario 5: cut a $200k/month bill by 40%
 
 Context: `system.billing.usage` shows 52% all-purpose, 30% jobs, 12% SQL, 6% other. 38% of all-purpose DBUs occur between 20:00 and 06:00 with near-zero CPU. Many jobs scheduled with `existing_cluster_id`. A single warehouse (4X-Large) runs 24x7 with auto-stop disabled; average concurrency 3 queries.
 
@@ -1480,7 +1595,7 @@ Prioritised plan with evidence:
 Sum: ~ -35% to -40% from items 1-4 alone; 5-6 take it past 40% and keep it there. Validate each step by the same query over 2 weeks, and monitor SLA regressions (job duration, query latency) so savings are not just moved cost.
 </details>
 
-## Scenario 6 — Streaming feature freshness SLA violated
+### Scenario 6: feature freshness SLA missed
 
 Context: Feature table `user_stats_5m` built with `append` mode, 5-minute windows, 2-minute watermark; fraud model requires features < 30 s old. Observed lag 7+ minutes.
 
@@ -1492,7 +1607,43 @@ Cause: `append` emits a window only after watermark passes its end: lag = window
 
 ---
 
-# References
+## Review questions
+
+A final self-test across the whole module. Answer out loud before reading the answer; aim for mechanism, limit, evidence and trade-off.
+
+**1. An interviewer asks "how would you make this job faster?" before giving you any metrics. What is your first move?**
+Ask for evidence, not guess: is this a regression or never fast, and which stage dominates wall-clock time? Then classify that stage from its task summary (skew, spill, shuffle fetch, scheduler overhead, Python time) before proposing a fix. Proposing "add nodes" first is the classic junior answer, because scaling does nothing for skewed or serial stages.
+
+**2. Why must a `replaceWhere` predicate match the slice the job actually read, and what goes wrong otherwise?**
+Idempotence comes from "recompute slice X, atomically replace slice X". If the job reads by ingest date but replaces by order date, one rerun either fails Delta's constraint check (rows outside the predicate) or, with the check disabled, deletes rows that arrived on other days. The read predicate and the overwrite predicate must describe the same set.
+
+**3. In the CDC MERGE, why order by `source.lsn` instead of Kafka timestamp or `ts_ms`?**
+The LSN (or binlog file and position) is the database's own commit order and is strictly increasing within a source. Kafka timestamps reflect when the connector produced the record, and `ts_ms` can tie or reflect connector time, so both can misorder two updates to the same row. Storing `_lsn` on the target and guarding every action with `s._lsn >= t._lsn` also makes replays and out-of-order batches harmless.
+
+**4. Why does a hard-deleted row get resurrected by a late update, and how do you prevent it?**
+After the delete the key is gone, so the late update finds no match and the `WHEN NOT MATCHED` insert branch fires. The LSN guard cannot help because there is no target row to compare against. Keep a soft-delete tombstone (row with `_is_deleted = true` and the delete's `_lsn`) for longer than the maximum out-of-order lag, or keep a separate tombstone table checked on insert.
+
+**5. AQE is on, yet one task of a window function runs for an hour. Why didn't AQE fix it, and what would you do?**
+AQE's skew handling splits skewed partitions of shuffle-based *joins*; a window function needs every row of a `partitionBy` key in one task to compute its ordering, so AQE cannot split it. Fixes: filter or separately handle the hot key, add a semantically safe secondary partition (for example per key and day, then combine), or replace the window with an aggregate that supports partial aggregation.
+
+**6. How do you size Spark cores for a streaming ingest, and why is catch-up time the number that matters?**
+Measure MB/s per core for each stage with a load test, divide peak throughput by it, add headroom, and cap read parallelism by the Kafka partition count (one task per partition per batch unless `minPartitions` splits them). Steady state is rarely where SLAs break; recovery after an outage is. Compute drain time as backlog / (capacity - ingest rate) and confirm it fits the freshness SLA.
+
+**7. When is Photon cheaper, and why is the "speedup above roughly 2x" rule conservative?**
+Photon is billed at a higher DBU rate, so on DBU cost alone it pays off only if the speedup exceeds the rate ratio. VM cost on classic compute is also time-proportional, and a shorter run cuts it too, so the true break-even speedup is lower than the DBU ratio. It still does not help Python UDF or RDD-heavy jobs, which fall back to the non-Photon engine.
+
+**8. Why can `append` output mode not meet a 30-second freshness SLA for 5-minute windowed features?**
+In `append` mode a window is emitted once, only after the watermark passes the window end, so latency is at least window length plus watermark delay plus trigger interval. To be fresh you either emit revising partial results (`update` mode into a keyed sink via `foreachBatch` MERGE) or compute short-horizon features at request time from a recent-events table.
+
+**9. A selective dashboard query on a Delta table reads more than half of its files. What does that tell you and what do you change?**
+Data skipping is not working: the filter columns are not clustered, so every file's min/max range covers the predicate value. Check `DESCRIBE DETAIL` for file count and layout, then cluster on the top queries' filter columns (liquid clustering, or Z-order on legacy layouts), compact small files, and make sure the predicates are on raw columns rather than functions of them.
+
+**10. Where does most avoidable Databricks spend usually come from, and what keeps the savings from eroding?**
+Scheduled work on all-purpose compute (higher rate plus idle time), clusters without auto-termination, and oversized always-on SQL warehouses usually dominate, followed by inefficient jobs. Savings stick only with guardrails: cluster policies that enforce auto-termination and job compute, mandatory cost tags, budget alerts, and a per-pipeline cost KPI tracked release over release from `system.billing.usage`.
+
+---
+
+## References
 
 - Apache Spark documentation: https://spark.apache.org/docs/latest/
 - Spark SQL performance tuning guide: https://spark.apache.org/docs/latest/sql-performance-tuning.html

@@ -1,0 +1,46 @@
+<nav class="guide-toc" aria-label="Table of contents">
+  <a class="guide-toc-back" href="{{ page.category_url | relative_url }}">‹ {{ page.category_title }}</a>
+  <!--guide-toc-->
+  <a class="guide-toc-top" href="#top">↑ Back to top</a>
+</nav>
+
+<script>
+  // Highlight the section currently in view and keep its link visible in the panel.
+  document.addEventListener('DOMContentLoaded', function () {
+    var links = Array.prototype.slice.call(document.querySelectorAll('.guide-toc [data-toc-id]'));
+    if (!links.length) return;
+    var byId = {};
+    links.forEach(function (a) { byId[a.dataset.tocId] = a; });
+    var heads = links.map(function (a) { return document.getElementById(a.dataset.tocId); }).filter(Boolean);
+    var panel = document.querySelector('.guide-toc');
+    var current = null;
+
+    function activate(id) {
+      if (current === id) return;
+      current = id;
+      links.forEach(function (a) { a.classList.toggle('is-active', a.dataset.tocId === id); });
+      var link = byId[id];
+      if (!link) return;
+      var sub = link.parentElement.parentElement.closest('.guide-toc-list > li');
+      if (sub && sub.firstElementChild !== link) sub.firstElementChild.classList.add('is-active');
+      var top = link.offsetTop, h = panel.clientHeight;
+      if (top < panel.scrollTop + 40 || top > panel.scrollTop + h - 40) panel.scrollTop = top - h / 3;
+    }
+
+    function update() {
+      var line = window.innerHeight * 0.25, id = heads[0] && heads[0].id;
+      for (var i = 0; i < heads.length; i++) {
+        if (heads[i].getBoundingClientRect().top <= line) id = heads[i].id; else break;
+      }
+      if (id) activate(id);
+    }
+
+    var ticking = false;
+    window.addEventListener('scroll', function () {
+      if (ticking) return;
+      ticking = true;
+      requestAnimationFrame(function () { ticking = false; update(); });
+    }, { passive: true });
+    update();
+  });
+</script>

@@ -1,8 +1,32 @@
 # Week 1 — Math, ML Foundations & Python Ecosystem
 
-> **Goal:** Build rock-solid mathematical intuition and production-grade Python ML skills that everything else rests on.
->
-> **Daily structure:** 8 hours split across reading, hands-on coding, building, and reflection.
+> **Goal:** Build the linear algebra, calculus, probability and Python/PyTorch skills that every later week (Transformers, fine-tuning, agents) quietly depends on.
+
+## How to use this week
+
+**Daily structure:** 8 hours split across reading (2h), hands-on coding (2h), a lab (1h), a build project (2h) and review (1h). The schedule tables are the plan; the **key concepts** under each day are the minimum you should be able to explain on a whiteboard; the **worked examples** are small, runnable starting points for the coding blocks.
+
+**Prerequisites:** comfortable Python, basic NumPy, high-school calculus. A GPU is helpful for Day 7 but everything else runs on a laptop CPU.
+
+**Outcomes by the end of the week:**
+- Explain SVD, eigen-decomposition and low-rank approximation, and connect them to PCA and LoRA.
+- Derive backprop for a small MLP by hand and implement SGD, momentum and Adam from scratch.
+- Reason fluently about cross-entropy, KL divergence, perplexity and calibration.
+- Build leakage-free scikit-learn pipelines and evaluate imbalanced classifiers properly.
+- Write a production-style PyTorch training loop (AMP, gradient accumulation, clipping, checkpointing).
+
+This week is part of the [6-week AI engineering plan](6-week-study%20plan.md); next up is [Week 2 — Transformers](week-2-deep-learning-architectures-transformers.md).
+
+```mermaid
+flowchart LR
+    A["Day 1: Linear algebra"] --> B["Day 2: Calculus and optimisers"]
+    B --> C["Day 3: Probability and information theory"]
+    C --> D["Day 4: Python ML ecosystem"]
+    D --> E["Day 5: Classical ML and evaluation"]
+    B --> F["Day 6: Neural nets and backprop"]
+    E --> F
+    F --> G["Day 7: PyTorch training loop"]
+```
 
 ---
 
@@ -20,6 +44,74 @@
 | **Hour 6** | 🔨 Build Project | Implement PCA from scratch using SVD; visualise 2D projections of MNIST digits; compare with `sklearn.decomposition.PCA` |
 | **Hour 7** | 🔨 Build Project | Implement a toy LoRA update with low-rank matrices: create W₀ (frozen), compute W₀ + BA where B∈ℝ^{d×r}, A∈ℝ^{r×k}; verify rank-r approximation |
 | **Hour 8** | 📝 Review & Notes | Create Anki cards for: SVD formula, eigenvalue definition, L1/L2/Frobenius norms, rank, null space; write summary notes |
+
+### Day 1 key concepts
+
+**A matrix is a linear map.** `y = Wx` sends every input vector to an output vector, and every linear map is a rotation, then an axis-aligned stretch, then another rotation. That sentence is the SVD: `W = U Σ Vᵀ`, where `Vᵀ` rotates the input into a convenient basis, `Σ` (non-negative singular values on the diagonal) scales each axis, and `U` rotates into the output space. Once you see matrices this way, rank, null space and conditioning become geometric rather than algebraic.
+
+- **Rank** is the number of non-zero singular values, i.e. the number of independent directions the map preserves. Everything in the **null space** gets squashed to zero, so that information can't be recovered.
+- **Eigenvectors** are directions that a *square* matrix only scales (`Av = λv`). For symmetric matrices such as covariance matrices they are orthogonal, and eigen-decomposition and SVD coincide. SVD is the general tool: it exists for any rectangular matrix, which is why ML code uses it.
+- **Condition number** (`σ_max / σ_min`) measures how much a small input error can be amplified. Ill-conditioned matrices are why you should call `np.linalg.solve` rather than computing an explicit inverse.
+
+**PCA is SVD of centred data.** If `X` (n × d) is mean-centred, the right singular vectors `V` are the principal directions and `σᵢ² / (n − 1)` are the variances along them. Forgetting to centre is the classic bug: the first component then mostly points at the mean.
+
+**Low-rank approximation is why LoRA works.** The Eckart–Young theorem says keeping the top-k singular triplets gives the best rank-k approximation in Frobenius (and spectral) norm. LoRA bets that the *update* a fine-tune needs, `ΔW`, is approximately low rank, so it trains `ΔW = BA` with `B ∈ ℝ^{d×r}`, `A ∈ ℝ^{r×k}` and `r ≪ min(d, k)`. Parameters drop from `d·k` to `r(d + k)`. LoRA initialises `B = 0` so the adapted model starts identical to the base model.
+
+**Norms and products you will meet everywhere:**
+
+| Concept | Definition | Where it shows up |
+|---------|-----------|-------------------|
+| L1 norm | `Σ abs(wᵢ)` | Lasso; encourages exact zeros (sparsity) |
+| L2 norm | `√Σwᵢ²` | Weight decay, gradient-norm clipping |
+| Frobenius norm | `√Σᵢⱼ Wᵢⱼ²` | Matrix reconstruction error, Eckart–Young |
+| Matrix multiply | `(AB)ᵢⱼ = Σₖ AᵢₖBₖⱼ` | Every linear layer, attention scores `QKᵀ` |
+| Hadamard product | `(A ⊙ B)ᵢⱼ = AᵢⱼBᵢⱼ` | Gates (LSTM, SwiGLU), dropout masks, ReLU backward |
+
+**Pitfalls:** confusing eigenvalues with singular values for non-symmetric matrices; reading PCA components as "features" (they are linear mixtures); assuming high variance means high importance for a downstream label (it often doesn't).
+
+### Day 1 worked example
+
+PCA via SVD, a rank-k reconstruction, and the parameter count of a LoRA update.
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+X = rng.normal(size=(200, 5)) @ rng.normal(size=(5, 50))   # rank-5 data living in 50-D
+X += 0.01 * rng.normal(size=X.shape)                       # a little noise
+
+# PCA via SVD: centre first, otherwise PC1 just points at the mean
+Xc = X - X.mean(axis=0)
+U, S, Vt = np.linalg.svd(Xc, full_matrices=False)
+explained = S**2 / np.sum(S**2)
+print(f"variance explained by top 5 PCs: {explained[:5].sum():.4f}")
+
+Z = Xc @ Vt[:2].T                  # 2-D projection (the PCA "scores")
+print("projection shape:", Z.shape)
+
+# Eckart-Young: the best rank-k approximation keeps the top-k singular triplets
+k = 5
+Xk = (U[:, :k] * S[:k]) @ Vt[:k]
+print(f"relative Frobenius error, rank 5: {np.linalg.norm(Xc - Xk) / np.linalg.norm(Xc):.1e}")
+
+# LoRA-style low-rank update: W = W0 + B @ A
+d, kdim, r = 512, 512, 8
+B = rng.normal(size=(d, r))        # (LoRA starts B at zero; pretend training moved it)
+A = rng.normal(scale=0.01, size=(r, kdim))
+dW = B @ A
+print("rank of update:", np.linalg.matrix_rank(dW))
+print("trainable params full vs LoRA:", d * kdim, d * r + r * kdim)
+```
+
+```text
+variance explained by top 5 PCs: 1.0000
+projection shape: (200, 2)
+relative Frobenius error, rank 5: 4.3e-03
+rank of update: 8
+trainable params full vs LoRA: 262144 8192
+```
+
+The remaining error is just the injected noise: five singular values carry the signal, which is exactly what a sharp "elbow" in a scree plot looks like.
 
 ### Topics Covered
 - Scalars, vectors, matrices, tensors — notation and core operations
@@ -61,6 +153,80 @@
 | **Hour 7** | 🔨 Build Project | Implement learning rate schedules (cosine annealing, warm-up + cosine decay); plot LR curves; train toy network with each schedule and compare |
 | **Hour 8** | 📝 Review & Notes | Create Anki cards for: chain rule on computational graphs, Adam update rule, gradient clipping formulas; summarise when to use each optimiser |
 
+### Day 2 key concepts
+
+**Gradients point uphill; training walks downhill.** For a scalar loss `L(w)`, the gradient `∇L` is the direction of steepest increase. The Jacobian generalises this to vector outputs, and the Hessian (second derivatives) describes curvature. Curvature is what makes optimisation hard: in a long narrow valley (high condition number) plain gradient descent zig-zags across the valley walls and crawls along the floor.
+
+**Backprop is reverse-mode automatic differentiation.** A network is a computational graph of simple ops. The chain rule says the gradient of the loss with respect to any node is the sum, over all paths to the loss, of the products of local derivatives. Reverse mode computes this for *all* parameters in one backward sweep, at roughly the cost of a couple of forward passes, which is why it wins when there is one scalar output and millions of inputs. Forward mode is the opposite: cheap when there are few inputs and many outputs (for example Jacobian-vector products). The price of reverse mode is memory, because the forward activations must be kept for the backward pass.
+
+**Optimisers, as a progression of fixes:**
+
+| Optimiser | Update idea | Problem it fixes | Cost |
+|-----------|-------------|------------------|------|
+| SGD | `w -= lr · g` | baseline | no extra state |
+| Momentum | velocity `v = μv − lr·g; w += v` | zig-zag in ravines; noisy gradients | 1 buffer per param |
+| RMSProp | divide by running RMS of `g` | parameters with very different gradient scales | 1 buffer |
+| Adam | momentum + RMS scaling + bias correction | both of the above | 2 buffers (`m`, `v`) |
+| AdamW | Adam with weight decay applied directly to `w` | L2 penalty in Adam gets distorted by the adaptive scale | 2 buffers |
+
+Adam's **bias correction** (`m̂ = m / (1 − β₁ᵗ)`) exists because `m` and `v` start at zero and would otherwise underestimate the moments for the first few hundred steps. Even with it, the second-moment estimate is noisy early on, which is one reason Transformers use **learning-rate warm-up**.
+
+**Schedules and clipping.** Warm-up (linear ramp over the first few hundred to few thousand steps) then cosine decay is the default for Transformers. **Gradient-norm clipping** rescales the whole gradient vector when `‖g‖₂ > max_norm` (direction preserved); value clipping clips each element independently (direction changes), so norm clipping is the usual choice. In LLM training, clipping turns rare loss spikes from fatal into survivable.
+
+**High-dimensional landscapes:** true local minima are less of a problem than saddle points and flat regions. Momentum and noise from mini-batches help escape them.
+
+### Day 2 worked example
+
+Momentum and Adam from scratch on the Rosenbrock function, plus a finite-difference gradient check (always verify hand-written gradients this way).
+
+```python
+import numpy as np
+
+def rosenbrock(p):
+    x, y = p
+    return (1 - x)**2 + 100 * (y - x**2)**2
+
+def grad(p):
+    x, y = p
+    return np.array([-2 * (1 - x) - 400 * x * (y - x**2), 200 * (y - x**2)])
+
+def sgd_momentum(p, lr=1e-3, mu=0.9, steps=5000):
+    v = np.zeros_like(p)
+    for _ in range(steps):
+        v = mu * v - lr * grad(p)
+        p = p + v
+    return p
+
+def adam(p, lr=1e-2, b1=0.9, b2=0.999, eps=1e-8, steps=5000):
+    m = np.zeros_like(p); v = np.zeros_like(p)
+    for t in range(1, steps + 1):
+        g = grad(p)
+        m = b1 * m + (1 - b1) * g          # first moment (momentum)
+        v = b2 * v + (1 - b2) * g * g      # second moment (per-parameter scale)
+        m_hat = m / (1 - b1**t)            # bias correction: m, v start at 0
+        v_hat = v / (1 - b2**t)
+        p = p - lr * m_hat / (np.sqrt(v_hat) + eps)
+    return p
+
+start = np.array([-1.5, 2.0])
+for name, fn in [("momentum", sgd_momentum), ("adam", adam)]:
+    p = fn(start.copy())
+    print(f"{name:8s} -> {p.round(3)}  loss={rosenbrock(p):.2e}")
+
+# Central finite differences: error should be tiny (around 1e-8 here)
+p = np.array([0.3, -0.7]); h = 1e-6
+num = np.array([(rosenbrock(p + h*e) - rosenbrock(p - h*e)) / (2*h) for e in np.eye(2)])
+print(f"max grad error: {np.abs(num - grad(p)).max():.1e}")
+```
+
+```text
+momentum -> [1. 1.]  loss=1.99e-19
+adam     -> [1. 1.]  loss=1.68e-17
+max grad error: 9.9e-09
+```
+
+Try plain SGD with the same `lr` and step count: it ends around `(0.92, 0.84)`, still crawling along the curved valley floor. That slow progress along a ravine is exactly what momentum was invented to fix.
+
 ### Topics Covered
 - Partial derivatives, gradients, Jacobians, Hessians
 - Chain rule — computational graph view, manual backprop on a toy network
@@ -101,6 +267,83 @@
 | **Hour 6** | 🔨 Build Project | Build calibration analysis toolkit: plot reliability diagrams, compute Expected Calibration Error (ECE) for a classification model |
 | **Hour 7** | 🔨 Build Project | Implement temperature scaling from scratch as post-hoc calibration; show before/after calibration curves; implement Platt scaling |
 | **Hour 8** | 📝 Review & Notes | Create Anki cards for: KL divergence formula, perplexity definition, Bayes theorem, MLE vs MAP; write comparison table |
+
+### Day 3 key concepts
+
+**Most loss functions are negative log-likelihoods.** If you model labels as Categorical with probabilities from a softmax, maximising likelihood is the same as minimising cross-entropy. If you model regression targets as Gaussian with fixed variance, maximising likelihood is minimising squared error. Knowing this lets you derive a sensible loss for any new output type.
+
+**MLE vs MAP.** MLE picks `argmax_θ p(data | θ)`. MAP adds a prior: `argmax_θ p(data | θ) p(θ)`. Taking logs, a Gaussian prior on weights adds `λ‖w‖²` (ridge / weight decay) and a Laplace prior adds `λ‖w‖₁` (lasso). Regularisation is a prior belief that weights are small.
+
+**Entropy, cross-entropy, KL.** For a true distribution `P` and model `Q`:
+
+- Entropy `H(P) = −Σ P log P`: irreducible uncertainty.
+- Cross-entropy `H(P, Q) = −Σ P log Q`: average code length if you encode `P`'s data with `Q`'s code.
+- KL divergence `KL(P‖Q) = H(P, Q) − H(P) ≥ 0`: the *extra* cost of using `Q`. Since `H(P)` is fixed by the data, minimising cross-entropy is minimising KL.
+
+KL is **asymmetric**. `KL(P‖Q)` (forward) heavily penalises `Q` putting near-zero mass where `P` has mass, so `Q` spreads out to cover all modes. `KL(Q‖P)` (reverse) penalises `Q` putting mass where `P` has none, so `Q` locks onto one mode. RLHF and DPO use a KL penalty to the reference model to stop the policy drifting into degenerate text.
+
+**Perplexity** is `exp(mean token cross-entropy)` with natural logs (or `2^` with bits). A perplexity of 20 means the model is, on average, as uncertain as a uniform choice among 20 tokens. It is only comparable between models that share a tokenizer and evaluation text; across tokenizers, compare bits-per-byte instead.
+
+**Calibration.** A model is calibrated if, among predictions made with 80% confidence, about 80% are correct. Modern deep nets trained to low NLL tend to be **overconfident**. **Expected Calibration Error** bins predictions by confidence and averages `|accuracy − confidence|` weighted by bin size. **Temperature scaling** divides logits by a single scalar `T > 1` fitted on a validation set: it softens probabilities without changing the argmax, so accuracy is unchanged. Platt scaling fits a logistic regression on the scores (binary case).
+
+**Monte Carlo estimation** approximates expectations by averaging samples; importance sampling reweights samples from an easy distribution `q` by `p/q` when you can't sample `p` directly. Both reappear in RL for LLMs (policy-gradient estimators, off-policy correction).
+
+### Day 3 worked example
+
+KL asymmetry, perplexity from token probabilities, and temperature scaling with ECE before and after.
+
+```python
+import numpy as np
+
+def kl(p, q):
+    p, q = np.asarray(p, float), np.asarray(q, float)
+    return float(np.sum(p * np.log(p / q)))
+
+P, Q = [0.7, 0.2, 0.1], [0.4, 0.4, 0.2]
+print(f"KL(P||Q)={kl(P, Q):.4f}  KL(Q||P)={kl(Q, P):.4f}")   # not symmetric
+
+probs_of_true_tokens = np.array([0.5, 0.25, 0.1, 0.8])
+ce = -np.mean(np.log(probs_of_true_tokens))                  # nats per token
+print(f"CE={ce:.4f} nats  perplexity={np.exp(ce):.3f}")
+
+def log_softmax(z):
+    z = z - z.max(axis=1, keepdims=True)                     # subtract max for stability
+    return z - np.log(np.exp(z).sum(axis=1, keepdims=True))
+
+def nll(logits, y, T):
+    return -log_softmax(logits / T)[np.arange(len(y)), y].mean()
+
+def ece(probs, y, n_bins=10):
+    conf, pred = probs.max(1), probs.argmax(1)
+    edges = np.linspace(0, 1, n_bins + 1)
+    total = 0.0
+    for lo, hi in zip(edges[:-1], edges[1:]):
+        m = (conf > lo) & (conf <= hi)
+        if m.any():
+            total += m.mean() * abs((pred[m] == y[m]).mean() - conf[m].mean())
+    return total
+
+rng = np.random.default_rng(0)
+n, k = 5000, 5
+y = rng.integers(0, k, n)
+logits = rng.normal(size=(n, k))
+logits[np.arange(n), y] += 1.5          # real signal
+logits *= 3.0                           # simulate an overconfident network
+
+# In practice: fit T on a validation split, report ECE on a separate test split
+Ts = np.linspace(0.5, 6, 111)
+T_best = Ts[np.argmin([nll(logits, y, T) for T in Ts])]
+before, after = np.exp(log_softmax(logits)), np.exp(log_softmax(logits / T_best))
+print(f"T*={T_best:.2f}  ECE before={ece(before, y):.3f}  after={ece(after, y):.3f}")
+print("argmax unchanged:", (before.argmax(1) == after.argmax(1)).all())
+```
+
+```text
+KL(P||Q)=0.1838  KL(Q||P)=0.1920
+CE=1.1513 nats  perplexity=3.162
+T*=1.95  ECE before=0.152  after=0.011
+argmax unchanged: True
+```
 
 ### Topics Covered
 - Probability distributions: Gaussian, Bernoulli, Categorical, Dirichlet, Beta

@@ -298,6 +298,65 @@ pre {
   h4 { font: 700 1rem var(--sans); margin: 1.5rem 0 0.25rem; }
 }
 
+// ---- Guide pages: sticky table of contents on the left ----
+.shell--guide {
+  max-width: 76rem;
+  grid-template-columns: 16rem minmax(0, 1fr);
+  gap: 3rem;
+}
+
+.sidebar--toc {
+  position: sticky;
+  top: 1.5rem;
+  align-self: start;
+}
+
+.guide-toc {
+  position: relative;
+  max-height: calc(100vh - 3rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 0.5rem;
+  font: 400 0.85rem/1.45 var(--sans);
+  scrollbar-width: thin;
+
+  a { display: block; color: var(--muted); text-decoration: none; }
+  a:hover { color: var(--accent); }
+
+  .guide-toc-back { margin-bottom: 1.25rem; font-weight: 600; color: var(--heading); }
+  .guide-toc-title {
+    margin: 0 0 0.5rem;
+    font: 700 0.72rem var(--sans);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--date);
+  }
+  .guide-toc-top { margin-top: 1.25rem; font-size: 0.8rem; color: var(--date); }
+}
+
+.guide-toc-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-left: 1px solid var(--border);
+
+  > li > a { padding: 0.3rem 0 0.3rem 0.85rem; }
+  ol { list-style: none; margin: 0 0 0.25rem; padding: 0; }
+  ol a { padding: 0.18rem 0 0.18rem 1.7rem; font-size: 0.8rem; }
+
+  a { margin-left: -1px; border-left: 2px solid transparent; }
+  a.is-active { color: var(--accent); border-left-color: var(--accent); }
+  ol a.is-active { font-weight: 600; }
+  > li > a.is-active { font-weight: 600; color: var(--heading); }
+}
+
+// The inline "On this page" box is only needed when the side panel is hidden.
+.toc--inline { display: none; }
+
+.guide-body {
+  h2, h3, h4 { scroll-margin-top: 1.5rem; }
+}
+
 // ---- About: experience ----
 .entry {
   margin-bottom: 2.25rem;
@@ -315,6 +374,9 @@ pre {
   .byline { margin: 0; }
   .side-nav, .side-footer { display: none; }
   .side-social { display: flex; gap: 1rem; width: 100%; li { margin: 0; } }
+  .shell--guide { grid-template-columns: minmax(0, 1fr); }
+  .sidebar--toc { display: none; }
+  .toc--inline { display: block; }
 }
 
 @media (max-width: 560px) {

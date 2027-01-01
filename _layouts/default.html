@@ -3,9 +3,9 @@
 {% include head.html %}
 <body>
   {% include navbar.html %}
-  <div class="shell">
-    <aside class="sidebar">
-      {% include sidebar.html %}
+  <div class="shell{% if page.guide_page %} shell--guide{% endif %}" id="top">
+    <aside class="sidebar{% if page.guide_page %} sidebar--toc{% endif %}">
+      {% if page.guide_page %}{% include guide-toc.html %}{% else %}{% include sidebar.html %}{% endif %}
     </aside>
     <main class="main">
       {{ content }}

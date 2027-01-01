@@ -1,5 +1,7 @@
 # Module 15 — Advanced Spark Internals
 
+> **TLDR:** How Spark really works below the DataFrame API (executor memory regions, the task scheduler, barrier mode, RDD lineage, partitioners, broadcasts and accumulators, DataSource V2, sinks, Catalyst extensions, profiling, Arrow and Photon) and how to use that knowledge to debug and extend production jobs.
+
 ## What you'll be able to do
 
 - Compute the exact memory regions of an executor (reserved, user, execution, storage, off-heap, overhead) and explain how execution and storage borrow from each other.
@@ -12,33 +14,9 @@
 - Profile JVM and Python executors with async-profiler, JFR, and py-spy and read flame graphs.
 - Explain Arrow-based exchange and how Photon (and open-source native engines) replace Spark's execution layer.
 
-**Prerequisites:** Modules 01, 04, 05 (Catalyst, Tungsten, AQE, memory management), 07 (streaming), 13 (observability). Scala reading ability helps for sections 4, 5, 7, 9.
+**Prerequisites:** [Module 01](01-spark-fundamentals.md), [Module 04](04-transformations-and-actions.md), [Module 05](05-performance-tuning.md) (Catalyst, Tungsten, AQE, memory management), [Module 07](07-structured-streaming.md) (streaming), [Module 13](13-monitoring-and-observability.md) (observability). Scala reading ability helps for sections 4, 5, 7, 9.
 
 ---
-
-## Table of contents
-
-1. [Spark Memory Model](#1-spark-memory-model)
-2. [Task Scheduling: FIFO vs FAIR](#2-task-scheduling-fifo-vs-fair-scheduler-pools)
-3. [Barrier Execution Mode](#3-barrier-execution-mode)
-4. [RDD Internals](#4-rdd-internals)
-5. [Custom Partitioners](#5-custom-partitioners)
-6. [Broadcast Variables and Accumulators](#6-broadcast-variables-and-accumulators)
-7. [Custom Data Sources (DataSource V2)](#7-custom-data-sources-datasource-v2)
-8. [Custom Sinks: ForeachWriter and Streaming Sinks](#8-custom-sink-foreachwriter-and-custom-streaming-sinks)
-9. [Spark Extensions](#9-spark-extensions)
-10. [JVM Profiling Spark Applications](#10-jvm-profiling-spark-applications)
-11. [Native Execution: Arrow and Photon](#11-native-execution-arrow-based-optimizations-photon-internals)
-12. [Deep-dive Q&A](#deep-dive-qa)
-13. [Worked examples](#worked-examples)
-14. [Cheat sheet](#cheat-sheet)
-15. [Quiz](#quiz)
-16. [Scenario-based problems](#scenario-based-problems)
-17. [References](#references)
-
----
-
-# Core concepts
 
 ## 1. Spark Memory Model
 
@@ -86,6 +64,8 @@
 | `spark.driver.maxResultSize` | `1g` | Max total serialized result size across partitions for an action |
 | `spark.memory.useLegacyMode` | removed | Static memory manager removed in Spark 3.0 |
 
+Why these regions exist: the **reserved** 300 MB protects Spark's own bookkeeping; **user memory** is deliberately left unmanaged so your code (UDF objects, broadcast values deserialized by your code, Scala collections) has headroom that Spark does not account for; the **unified region** is the only part Spark tracks precisely, which is why Spark can *spill* there instead of crashing. Everything outside the heap (overhead, Python workers, off-heap) is invisible to the JVM garbage collector but very visible to the container's memory limit, which is why "healthy GC, container killed" is such a common combination.
+
 Worked example: `spark.executor.memory=10g` (10240 MB).
 
 ```
@@ -95,6 +75,31 @@ storage  (protected) = 5964 * 0.5         = 2982 MB
 user     = 9940 * 0.4                     = 3976 MB
 overhead = max(384, 0.1 * 10240 = 1024)   = 1024 MB
 container request = 10240 + 1024          = 11264 MB   (+ offHeap.size + pyspark.memory if set)
+```
+
+The same arithmetic as a small, runnable helper (handy when sizing clusters or answering interview questions):
+
+```python
+def executor_budget(heap_mb: int, cores: int, fraction: float = 0.6,
+                    storage_fraction: float = 0.5, overhead_factor: float = 0.10,
+                    offheap_mb: int = 0, pyspark_mb: int = 0) -> dict:
+    usable = heap_mb - 300
+    unified = usable * fraction
+    overhead = max(384, overhead_factor * heap_mb)
+    return {
+        "unified_mb": round(unified),
+        "protected_storage_mb": round(unified * storage_fraction),
+        "user_mb": round(usable * (1 - fraction)),
+        "exec_per_task_min_mb": round(unified / (2 * cores)),   # 1/(2N) guarantee, pool fully free of cache
+        "exec_per_task_max_mb": round(unified / cores),         # 1/N cap
+        "container_mb": round(heap_mb + overhead + offheap_mb + pyspark_mb),
+    }
+
+print(executor_budget(10240, cores=5))
+```
+
+```text
+{'unified_mb': 5964, 'protected_storage_mb': 2982, 'user_mb': 3976, 'exec_per_task_min_mb': 596, 'exec_per_task_max_mb': 1193, 'container_mb': 11264}
 ```
 
 (Spark actually computes `usableMemory = systemMemory - reservedMemory` where `systemMemory` is `Runtime.maxMemory`, slightly less than `-Xmx` because of survivor space accounting. Observed values in the UI Executors tab "Storage Memory" will be a bit lower than the formula. Minimum heap is `1.5 * reserved = 450MB`, otherwise Spark refuses to start.)
@@ -119,7 +124,7 @@ spark = (SparkSession.builder
     .getOrCreate())
 ```
 
-Gotcha: the unified `spark.memory.fraction` applies to the **heap** pool; off-heap pool of size `offHeap.size` is separate and split by the same `storageFraction`. Total unified capacity = heap pool + off-heap pool. When off-heap is enabled, Spark prefers off-heap pages for Tungsten operations (`MemoryMode.OFF_HEAP` for `UnsafeRow` sort/hash when `tungsten` memory mode is off-heap), and columnar caching and Parquet vectorized reader can use `spark.sql.columnVector.offheap.enabled`.
+Gotcha: `spark.memory.fraction` applies to the **heap** pool only; the off-heap pool of size `offHeap.size` is separate and split by the same `storageFraction`. Total managed capacity = heap unified pool + off-heap pool. When off-heap is enabled, the `TaskMemoryManager` allocates Tungsten pages (sorters, hash maps) off-heap, so execution memory pressure moves away from the GC. Columnar vectors used by the vectorized Parquet reader and in-memory cache can separately be placed off-heap with `spark.sql.columnVector.offheap.enabled`.
 
 ### Storage side: what lives where
 
@@ -145,13 +150,13 @@ Gotcha: the unified `spark.memory.fraction` applies to the **heap** pool; off-he
 
 Per-task memory heuristic: `execution pool / concurrent tasks` ~ `(heap-300MB)*0.6*(1 - storageUsedFraction) / cores`. With 10 GB heap and 5 cores: about 1.2 GB per task before spill. Halving cores per executor doubles per-task memory without changing total memory (at the cost of fewer concurrent tasks and more broadcast copies).
 
-### Databricks specifics
+### Memory: Databricks specifics
 
 - Databricks sizes memory settings per instance type; custom `spark.executor.memory` on Databricks is generally not recommended (instance type determines it); `spark.executor.memoryOverhead` can be set in cluster Spark config.
 - **Photon** uses off-heap memory heavily; Photon-enabled clusters set off-heap size automatically; custom off-heap sizing may conflict. The Spark UI "Executors" tab may show lower on-heap memory on Photon runtimes for that reason.
 - Memory inspection: Spark UI Executors tab (peak JVM, off-heap, storage memory), compute Metrics tab (RSS by node), `system.compute.node_timeline`.
 
-### Pitfalls
+### Memory pitfalls
 
 - Setting `spark.memory.fraction` very high (0.9) starves user memory and metadata: more OOMs, not fewer.
 - `spark.executor.memory` too large (> ~64 GB heap) increases GC pauses; prefer more executors with G1GC.
@@ -160,7 +165,7 @@ Per-task memory heuristic: `execution pool / concurrent tasks` ~ `(heap-300MB)*0
 
 ---
 
-## 2. Task Scheduling: FIFO vs FAIR Scheduler, Pools
+## 2. Task Scheduling: FIFO, FAIR and Pools
 
 ### Two levels of scheduling
 
@@ -225,7 +230,7 @@ df.write.saveAsTable("t")
 sc.setLocalProperty("spark.scheduler.pool", None)           # reset to default pool
 ```
 
-Because the property is thread-local, Python needs care: PySpark threads share the JVM, but `setLocalProperty` from a Python `threading.Thread` is **not reliably propagated** unless `pyspark.InheritableThread` / `pyspark.util.InheritableThread` is used with pinned thread mode (`PYSPARK_PIN_THREAD=true`, default true since Spark 3.2... verify for your version). Use:
+Because the property is thread-local, Python needs care: PySpark threads share the JVM, but `setLocalProperty` from a Python `threading.Thread` is **not reliably propagated** unless each Python thread is pinned to its own JVM thread. Pinned thread mode (`PYSPARK_PIN_THREAD=true`) is the default since Spark 3.2, and `pyspark.InheritableThread` additionally copies the parent thread's local properties (job group, pool) into the child. Use:
 
 ```python
 from pyspark import InheritableThread
@@ -254,12 +259,12 @@ Other scheduler settings: `spark.task.cpus` (default 1), `spark.task.maxFailures
 
 With `spark.dynamicAllocation.enabled=true`, executors are requested based on pending tasks (`spark.dynamicAllocation.schedulerBacklogTimeout` 1s, `sustainedSchedulerBacklogTimeout` 1s) and released after `executorIdleTimeout` (60s; `cachedExecutorIdleTimeout` infinite). Pools inform pending-task counts only indirectly. Stage-level scheduling (3.1+, `ResourceProfile`) lets different stages request different executor resources (e.g. GPU for training stage).
 
-### Databricks specifics
+### Scheduling: Databricks specifics
 
 - Databricks clusters can enable FAIR via Spark config; SQL warehouses and shared clusters use per-query fair scheduling internally (query watchdog, `spark.databricks.queryWatchdog.*` to kill runaways) and **autoscaling** to resolve concurrency. Job clusters run a single job at a time typically.
-- In notebooks, concurrent cells from different notebooks attached to the same cluster compete under FAIR with per-notebook pools (Databricks assigns each notebook its own scheduler pool by default on interactive clusters, so they share resources fairly; verify).
+- On interactive clusters, notebooks attached to the same cluster compete for the same executors. Databricks runs these clusters with fair sharing between notebooks so one heavy notebook does not completely starve another, but the same "no preemption" caveat applies: a long task still holds its slot. Check the Jobs tab "Pool" column to see how your jobs were assigned.
 
-### Pitfalls
+### Scheduling pitfalls
 
 - Setting a pool name without defining it silently creates a FIFO weight-1 pool.
 - `setLocalProperty` before `spark.read` in another thread has no effect on the original thread.
@@ -307,15 +312,15 @@ rdd = sc.parallelize(range(1000), 4).barrier().mapPartitions(train)
 result = rdd.collect()
 ```
 
-- Entry point: `rdd.barrier()` returns `RDDBarrier` supporting `mapPartitions` (and `mapPartitionsWithIndex` in Scala; PySpark: `mapPartitions`). For DataFrames use `df.rdd.barrier().mapPartitions(...)`; Spark 3.5 and Databricks `TorchDistributor` wrap this. In Spark 4.0, `DataFrame.mapInPandas(..., barrier=True)` and `mapInArrow(..., barrier=True)` exist (SPARK-42896; verify for your build).
+- Entry point: `rdd.barrier()` returns `RDDBarrier` supporting `mapPartitions` (and `mapPartitionsWithIndex` in Scala; PySpark: `mapPartitions`). For DataFrames use `df.rdd.barrier().mapPartitions(...)`; `TorchDistributor` (Spark 3.4+) wraps this. Since Spark 3.5, `DataFrame.mapInPandas(..., barrier=True)` and `mapInArrow(..., barrier=True)` run the function as a barrier stage without dropping to RDDs.
 - `BarrierTaskContext` extends `TaskContext`: `barrier()`, `allGather(message: str)`, `getTaskInfos()`, `partitionId()`, `stageId()`, `attemptNumber()`.
 - A barrier call has a timeout `spark.barrier.sync.timeout` (default effectively 365 days). `barrier()` throws if tasks time out; each task must call `barrier()` the **same number of times** or you hang until timeout.
 
 ### Scheduling constraints
 
 - The stage's task count must be <= total cluster slots (`total executor cores / spark.task.cpus`) *at submission*, otherwise Spark throws `SparkException: [SPARK-24819]: Barrier execution mode does not allow run a barrier stage that requires more slots than the total number of slots in the cluster currently`. The check reruns with backoff while the cluster is still scaling up: `spark.scheduler.barrier.maxConcurrentTasksCheck.interval` (15s) and `...maxFailures` (40).
-- Dynamic allocation: the check counts currently registered slots, so scale-up must complete first. Prefer a static cluster size or pre-scale for barrier workloads.
-- Barrier stages cannot be preceded by operations that make partition counts unknowable (e.g. `coalesce` after `barrier()`, and shuffle dependencies that use `RDD.repartition` with unsafe re-ordering are disallowed as parents of a barrier stage in some cases). Specifically, `repartition`/`coalesce` producing a different partition count after the barrier stage are not allowed in the same stage; and **union** of barrier and non-barrier RDDs is disallowed.
+- Dynamic allocation: the slot check counts currently registered executors, so scale-up must complete first, and open-source Spark's `DAGScheduler` has historically rejected barrier stages outright when dynamic allocation is enabled (SPARK-24942). Use a fixed-size cluster (disable autoscaling) for barrier workloads.
+- The barrier RDD chain must keep a 1:1 mapping between barrier tasks and partitions within the stage. Spark rejects stage shapes where that is broken, for example a `coalesce` (narrow, changes partition count) applied to a barrier RDD in the same stage, `union`/`zip` that mixes barrier and non-barrier RDDs in one stage, or a `PartitionPruningRDD` ancestor. A shuffle (`repartition`) before `.barrier()` is fine because it creates a stage boundary.
 - Result stage failure semantics: tasks in a barrier stage retried together up to `spark.stage.maxConsecutiveAttempts`; ordering of retried data is nondeterministic unless upstream is deterministic. Barrier stage with a non-deterministic upstream (e.g. `repartition` of unordered data) triggers a **full re-run of the upstream stage** (SPARK-23243/indeterminate stage handling: barrier stages are treated as indeterminate when parents are).
 
 ### Practical gang scheduling for ML
@@ -335,7 +340,7 @@ result = TorchDistributor(num_processes=8, local_mode=False, use_gpu=True).run(t
 
 `local_mode=False` launches one barrier task per process across workers: each task starts the training script with `torchrun`-style environment (MASTER_ADDR from `allGather` of task addresses). `spark.task.resource.gpu.amount=1` and `spark.executor.resource.gpu.amount` handle GPU assignment (`ctx.resources()["gpu"].addresses`).
 
-### Pitfalls
+### Barrier mode pitfalls
 
 - A single straggler or OOM kills all N tasks, so the cost of failure is N times the usual. Checkpoint model state inside the training loop to your own storage.
 - Using fewer partitions than workers wastes GPUs; using more than slots fails scheduling check.
@@ -400,6 +405,22 @@ Key internals:
 - `MapOutputTracker` on the driver stores `MapStatus` per map task (location + compressed sizes of each reduce partition block; `HighlyCompressedMapStatus` when partitions > `spark.shuffle.minNumPartitionsToHighlyCompress` = 2000, which stores only average sizes plus a bitmap of empty blocks; hence skew detection and `maxSizeInFlight` heuristics are approximate for huge partition counts).
 - Shuffle write: `SortShuffleManager` chooses `BypassMergeSortShuffleWriter` (partitions <= `spark.shuffle.sort.bypassMergeThreshold` = 200 and no map-side combine), `UnsafeShuffleWriter` (serialized sorting; requires relocatable serializer, no aggregation, < 16M partitions), or `SortShuffleWriter` (otherwise). One data file + one index file per map task.
 
+The same flow as a diagram:
+
+```mermaid
+flowchart TD
+    A["Action: count / collect / save"] --> B["SparkContext.runJob"]
+    B --> C["DAGScheduler: split DAG at ShuffleDependency into stages"]
+    C --> D["Submit stages whose parents are complete"]
+    D --> E["TaskSet per stage: ShuffleMapTask or ResultTask"]
+    E --> F["TaskSchedulerImpl + pools: assign tasks to executor slots by locality"]
+    F --> G["Executor: Task.run calls rdd.iterator(partition)"]
+    G --> H{"Shuffle map stage?"}
+    H -- yes --> I["Write data + index file, report MapStatus to MapOutputTracker"]
+    H -- no --> J["Run action function, return result to driver"]
+    I --> D
+```
+
 ### Writing a custom RDD
 
 ```scala
@@ -462,7 +483,7 @@ Indentation with `+-(N)` marks shuffle boundaries (the number is the partition c
 
 Lost partition -> recompute from lineage via `DAGScheduler` resubmitting stages whose shuffle outputs are missing (`FetchFailed` triggers map stage re-run). Narrow-dependency loss recomputes only the needed parent partitions; wide dependency loss may recompute many map outputs. **Indeterminate** computations (random, `repartition` round-robin, non-deterministic UDFs) can produce inconsistent re-computation: Spark 3.x marks such stages indeterminate and re-runs all downstream tasks of a failed fetch to preserve correctness (the "rollback" of result stages is not possible for output already committed, so result stages with indeterminate parents may throw `Spark cannot rollback the ResultStage`).
 
-### Pitfalls
+### RDD pitfalls
 
 - RDD API bypasses Catalyst and Tungsten: no predicate pushdown, Java-object serialization overhead (use Kryo: `spark.serializer=org.apache.spark.serializer.KryoSerializer`, register classes with `spark.kryo.classesToRegister`; `spark.kryo.registrationRequired` default false), 2-5x memory overhead for deserialized objects.
 - `rdd.cache()` of a non-serializable class under `MEMORY_ONLY_SER` fails.
@@ -493,7 +514,7 @@ Used by `ShuffleDependency` to route each map output record to a reduce partitio
 
 Two RDDs with **equal partitioners** (`equals` is implemented: same class and same `numPartitions`) joined by key do **not shuffle** the already-partitioned side (narrow dependency on both): the classic optimization for repeatedly joining a large static table with updates: `big = big.partitionBy(P).persist()`. Operations that preserve the partitioner: `mapValues`, `filter`, `flatMapValues`, `sortByKey`-after-range; `map` and `flatMap` drop it (may change keys) unless `preservesPartitioning=true`.
 
-### Custom partitioner example: salted key, composite key, tenant routing
+### Example: hot-key and tenant routing
 
 ```scala
 import org.apache.spark.Partitioner
@@ -530,13 +551,21 @@ val partitioned = pairs.partitionBy(new HotKeyPartitioner(64, Set("tenant-A", "t
 PySpark equivalent: `partitionBy(numPartitions, partitionFunc)` where `partitionFunc` is any `key -> int` function (the function is hashed to detect equality, so use a module-level function, not a fresh lambda, if you want co-partitioning to be recognized):
 
 ```python
-def tenant_partition(key):
-    return hash(key) if key is None else (0 if key in HOT else 1 + (hash(key) % 63))   # result is taken mod numPartitions
+from pyspark.rdd import portable_hash
 
-rdd = pairs.partitionBy(64, tenant_partition)
+NUM_PARTS = 64
+HOT = ("tenant-A", "tenant-B")                      # fixed, sorted tuple: deterministic slot per hot key
+
+def tenant_partition(key):                          # module-level function, not a lambda
+    if key in HOT:
+        return HOT.index(key)                       # dedicated partitions 0..len(HOT)-1
+    return len(HOT) + portable_hash(key) % (NUM_PARTS - len(HOT))
+
+rdd = pairs.partitionBy(NUM_PARTS, tenant_partition)   # PySpark applies `% NUM_PARTS` to the result
+print(rdd.glom().map(len).collect()[:4])               # per-partition row counts: hot tenants isolated
 ```
 
-Python `hash()` of strings is randomized per process (`PYTHONHASHSEED`) unless fixed: PySpark sets it for workers (`portable_hash` uses a deterministic algorithm and requires `PYTHONHASHSEED=0` for tuple hashing in Python 3.3+ on workers; Spark sets it on workers). Never use plain `hash(str)` in a driver-side routing decision that must match workers.
+Python 3 randomizes `hash()` of `str` per process. PySpark's `portable_hash` refuses to run unless `PYTHONHASHSEED` is set, and Spark sets `PYTHONHASHSEED` for executor Python workers (defaulting to `0`) so all workers agree. Never use plain `hash(str)` for a routing decision that must be consistent between the driver and workers, or across application runs.
 
 ### Design rules
 
@@ -552,7 +581,7 @@ DataFrames do not accept a custom `Partitioner`. Equivalent controls: `repartiti
 
 Important detail: RDD `HashPartitioner` (Java `hashCode` mod n) and SQL `HashPartitioning` (Murmur3 over the UnsafeRow) produce **different** placements. Re-partitioning an RDD created from a DataFrame with `HashPartitioner` does not match `bucketBy` layout.
 
-### Pitfalls
+### Partitioner pitfalls
 
 - `getPartition` returning out-of-range values causes `ArrayIndexOutOfBoundsException` inside the shuffle writer.
 - A partitioner that depends on mutable driver state (a changing hot-key set) is non-deterministic across stage retries.
@@ -653,6 +682,32 @@ class MaxAcc extends AccumulatorV2[Long, Long] {
   def value = m
 }
 spark.sparkContext.register(new MaxAcc, "maxLatency")
+```
+
+A runnable demonstration of the over-counting (local mode is enough):
+
+```python
+acc = spark.sparkContext.accumulator(0)
+
+def tag(x):
+    acc.add(1)            # side effect inside a TRANSFORMATION
+    return x
+
+rdd = spark.sparkContext.parallelize(range(100), 4).map(tag)
+rdd.count()
+rdd.count()               # not cached: the map runs again
+print(acc.value)
+
+acc2 = spark.sparkContext.accumulator(0)
+rdd2 = spark.sparkContext.parallelize(range(100), 4).map(lambda x: x).cache()
+rdd2.foreach(lambda x: acc2.add(1))   # update inside an ACTION
+rdd2.count()
+print(acc2.value)
+```
+
+```text
+200
+100
 ```
 
 Pitfalls: `CollectionAccumulator` grows driver memory unbounded; accumulators in UDFs with AQE or `cache()` re-execution give surprising counts; accumulator updates are shipped with task results (large accumulator values slow scheduling); in Databricks standard access mode / Spark Connect (no RDD, no `SparkContext`) accumulators are unavailable.
@@ -800,9 +855,9 @@ spark.dataSource.register(RestDataSource)
 df = spark.read.format("rest_pages").option("url", "https://api.example.com/things").option("pages", "8").load()
 ```
 
-Notes: `DataSourceReader.read` may yield `pyarrow.RecordBatch` for zero-copy performance; pushdown is limited in 4.0 (`pushFilters` experimental in later versions, verify); the writer API (`DataSourceWriter.write(iterator)` returning `WriterCommitMessage`, `commit(messages)`, `abort(messages)`) mirrors DSv2's two-phase protocol; streaming via `DataSourceStreamReader` (`initialOffset`, `latestOffset`, `partitions(start, end)`, `read`, `commit`) and `SimpleDataSourceStreamReader` for sources without partitioned offsets. The class is pickled with cloudpickle: its dependencies must exist on workers. Python sources run in Python workers (pickle/Arrow cost, no JVM-level pushdown): good for REST/SaaS connectors, not for multi-GB file formats.
+Notes: `DataSourceReader.read` may yield `pyarrow.RecordBatch` for lower conversion cost; Spark 4.0 has no filter pushdown for Python sources (support was added in later releases, so check the docs for your version before relying on it); the writer API (`DataSourceWriter.write(iterator)` returning `WriterCommitMessage`, `commit(messages)`, `abort(messages)`) mirrors DSv2's two-phase protocol; streaming via `DataSourceStreamReader` (`initialOffset`, `latestOffset`, `partitions(start, end)`, `read`, `commit`) and `SimpleDataSourceStreamReader` for sources without partitioned offsets. The class is pickled with cloudpickle: its dependencies must exist on workers. Python sources run in Python workers (pickle/Arrow cost, no JVM-level pushdown): good for REST/SaaS connectors, not for multi-GB file formats.
 
-### Pitfalls
+### Data source pitfalls
 
 - Doing I/O in `planInputPartitions` for millions of files stalls the driver: do listing in parallel or lazily.
 - Not honoring `pruneColumns`/required schema leads to schema mismatch at runtime.
@@ -811,9 +866,9 @@ Notes: `DataSourceReader.read` may yield `pyarrow.RecordBatch` for zero-copy per
 
 ---
 
-## 8. Custom Sink: ForeachWriter and Custom Streaming Sinks
+## 8. Custom Sinks: ForeachWriter and foreachBatch
 
-### Options for writing a streaming query's output to a custom system
+### Options for custom streaming output
 
 | Mechanism | Granularity | Semantics | When to use |
 |---|---|---|---|
@@ -864,7 +919,7 @@ class RedisWriter:
 
 Caveat in the example: the token is set in the same pipeline as the data and `transaction=False` is not atomic, so a crash between commands leaves partial data without the token (re-run overwrites with same values: idempotent here because `SET` is naturally idempotent). Use `MULTI/EXEC` (`transaction=True`) where atomicity matters.
 
-Limitations: `foreach` writes are per row (no batching beyond what you implement in the writer); output mode `complete` is supported; continuous trigger supports `foreach`. The Python `foreach` accepts either a function `f(row)` or an object with `process` (and optional `open`, `close`). In Spark 3.x on Databricks standard access mode / Spark Connect, Python `foreach` is supported (3.5+ Connect via serialized function; verify) but not Scala `ForeachWriter` on shared clusters in older versions.
+Limitations: `foreach` writes are per row (no batching beyond what you implement in the writer); all output modes are supported; the continuous trigger supports `foreach` but not `foreachBatch`. The Python `foreach` accepts either a function `f(row)` or an object with `process` (and optional `open`, `close`). With Spark Connect (and therefore Databricks standard access mode and serverless), `foreach` and `foreachBatch` are supported from Spark 3.5: the function is serialized from the client and executed on the server, so everything it imports must be available there.
 
 ### foreachBatch for idempotent custom sinks
 
@@ -875,7 +930,7 @@ def upsert_batch(batch_df, batch_id):
         .option("txnAppId", "orders_stream_v1")           # Delta idempotent writes: (txnAppId, txnVersion) pair
         .option("txnVersion", batch_id)
         .save("/lake/orders"))
-    batch_df.write.format("jdbc").option(...).mode("append").save()   # a 2nd sink; NOT idempotent by itself
+    # A 2nd sink (e.g. JDBC append) is NOT idempotent by itself: dedupe on (batch_id, key) in the target
 
 query = (stream.writeStream.foreachBatch(upsert_batch)
          .option("checkpointLocation", "/chk/orders").start())
@@ -891,7 +946,7 @@ Implement `Table with SupportsWrite` declaring `TableCapability.STREAMING_WRITE`
 
 Exactly-once is achieved by making `commit(epochId, ...)` idempotent: store the last committed epochId transactionally with the data. The legacy V1 `Sink.addBatch(batchId, data)` interface (`StreamSinkProvider`) is the older route: Spark calls `addBatch` with an increasing `batchId`; sinks must skip batchIds `<= latestCommitted`. It is internal-ish and discouraged for new code; wrap in `foreachBatch` or build DSv2.
 
-### Pitfalls
+### Sink pitfalls
 
 - Creating a client in the `ForeachWriter` constructor or as a class field: it is serialized (fail) or duplicated per task attempt.
 - Sharing one connection across epochs via a static singleton: needs thread-safety and a lifecycle (use a connection pool per executor JVM, initialised lazily; PySpark workers are separate processes, so a "singleton" is per worker process).
@@ -939,7 +994,7 @@ Activate extensions by **config** (preferred; works for SQL, PySpark, Thrift ser
 val spark = SparkSession.builder().withExtensions(ext => ext.injectOptimizerRule(MyRule)).getOrCreate()
 ```
 
-`spark.sql.extensions` accepts a comma-separated list of classes implementing `SparkSessionExtensions => Unit` (`Function1`) with a no-arg constructor. Delta, Iceberg, Hudi, Spark RAPIDS, and the OpenLineage `OpenLineageSparkListener` (via `spark.extraListeners` instead) all use this mechanism. Note: PySpark with an extension jar needs it on the classpath (`--jars`/`spark.jars`) *before* the session is created because extensions load at `SparkSession` build time (changing `spark.sql.extensions` on a running session has no effect).
+`spark.sql.extensions` accepts a comma-separated list of classes implementing `SparkSessionExtensions => Unit` (`Function1`) with a no-arg constructor. Delta (`io.delta.sql.DeltaSparkSessionExtension`), Iceberg (`IcebergSparkSessionExtensions`) and Hudi use this mechanism; Spark RAPIDS is enabled through `spark.plugins` and injects its rules from the plugin, and OpenLineage hooks in as a listener (`spark.extraListeners`), not as an extension. Note: PySpark with an extension jar needs it on the classpath (`--jars`/`spark.jars`) *before* the session is created because extensions load at `SparkSession` build time (changing `spark.sql.extensions` on a running session has no effect).
 
 ### Example: a custom optimizer rule
 
@@ -1039,7 +1094,7 @@ This is the hook used by the NVIDIA RAPIDS Accelerator and Apache Gluten (Velox)
 | `SparkListener` | `spark.extraListeners` | React to job/stage/task/app events (metrics, lineage) |
 | `QueryExecutionListener` | `spark.sql.queryExecutionListeners` or `spark.listenerManager.register` | Per-query success/failure with `QueryExecution` (lineage, auditing) |
 | `StreamingQueryListener` | `spark.streams.addListener` | Streaming progress |
-| `ExecutorPlugin` / `SparkPlugin` (3.0+) | `spark.plugins` | Driver and executor plugin lifecycle (init, shutdown, custom metrics, plugin RPC); Spark's own `org.apache.spark.metrics.sink` / `JVMProfiler` plugin uses this |
+| `ExecutorPlugin` / `SparkPlugin` (3.0+) | `spark.plugins` | Driver and executor plugin lifecycle (init, shutdown, custom metrics, plugin RPC); Spark RAPIDS and Spark 4.0's executor profiler are delivered this way |
 | `ExternalCatalog` | `spark.sql.catalogImplementation` / V2 `CatalogPlugin` via `spark.sql.catalog.<name>` | Custom catalogs |
 | `ShuffleManager`/`ShuffleDataIO` | `spark.shuffle.manager`, `spark.shuffle.sort.io.plugin.class` | Remote/disaggregated shuffle (e.g. Celeborn, Uniffle, Cosco) |
 | `JdbcDialect` | `JdbcDialects.registerDialect` | Type mapping for JDBC sources |
@@ -1074,7 +1129,7 @@ spark.conf.set("spark.sql.optimizer.excludedRules", "org.apache.spark.sql.cataly
 
 `spark.sql.planChangeLog.level` (default `trace`) and `spark.sql.planChangeLog.rules` (filter by rule names) are the best tools for debugging a custom or built-in rule.
 
-### Pitfalls
+### Extension pitfalls
 
 - Extensions are loaded per `SparkSession`/classloader: on Databricks you need the jar as a cluster library (init script or UC volume jar on dedicated clusters); **standard access mode, serverless, and Spark Connect do not allow arbitrary extensions** or custom JVM code.
 - Catalyst internals are `@DeveloperApi`/`private[sql]`-ish and change between minor releases (3.3 -> 3.4 -> 3.5 -> 4.0: e.g. `Rule` tree-pattern pruning APIs, `AnalysisException` constructors, `LogicalRelation` changes). Pin and test per version.
@@ -1097,7 +1152,7 @@ Spark UI tells you **which stage/operator** is slow; it does not tell you **why*
 | **JFR (Java Flight Recorder)** | Low | CPU samples, allocations, GC, locks, I/O; `jfr` / JDK Mission Control | Built into JDK 11+ (and 8u262+): `-XX:+FlightRecorder` / `-XX:StartFlightRecording` |
 | `jstack` / Spark UI thread dump | None | Snapshot of thread stacks | Poor man's profiler: take 5-10 dumps, count frequent frames |
 | `jcmd GC.heap_info`, `jmap -histo`, heap dump + MAT | Heap dump pauses | Memory retention | For leaks and OOM |
-| **Spark's `JVMProfiler` plugin** (4.0: `spark.plugins=org.apache.spark.executor.profiler.ExecutorProfilerPlugin` with `spark.executor.profiling.enabled=true`; verify names for your version) | Low | async-profiler-driven JFR output per executor | Output written to `spark.executor.profiling.dfsDir` |
+| **Spark executor profiler plugin** (Spark 4.0, optional `jvm-profiler` module: `spark.plugins=org.apache.spark.executor.profiler.ExecutorProfilerPlugin`, `spark.executor.profiling.enabled=true`) | Low | async-profiler-driven JFR output per executor | Output written to `spark.executor.profiling.dfsDir`; the module must be on the classpath |
 | py-spy / Python `cProfile` / Spark's Python profilers (`spark.python.profile`, `spark.python.profile.memory`) | Low (py-spy), high (cProfile) | Python worker CPU | For UDF-heavy jobs; Spark 4.0 adds UDF profilers (`spark.sql.pyspark.udf.profiler=perf|memory`) |
 | `perf` / eBPF (bcc `profile`) | Low | System-wide CPU including kernel | Needs privileges |
 | Spark UI "SQL" metrics and `EXPLAIN FORMATTED` | None | Operator-level | First step |
@@ -1161,10 +1216,10 @@ py-spy record -o worker.svg -d 60 --pid <worker-pid> --subprocesses
 ```python
 spark.conf.set("spark.sql.pyspark.udf.profiler", "perf")      # Spark 4.0: profile Python UDFs (cProfile based)
 df.select(my_udf("x")).collect()
-spark.profile.show(type="perf")                               # per-UDF cProfile results (4.0 API; verify in your build)
+spark.profile.show(type="perf")                               # per-UDF cProfile results (Spark 4.0 API)
 ```
 
-For Spark 3.x: `spark.python.profile=true` then `sc.show_profiles()` (RDD-based/UDF in 3.3+ with `spark.python.profile` for Python UDFs).
+For Spark 3.x: start the application with `spark.python.profile=true`, run the job, then `sc.show_profiles()` (covers Python functions in RDD code and, in later 3.x releases, Python UDFs).
 
 ### A profiling methodology
 
@@ -1174,12 +1229,12 @@ For Spark 3.x: `spark.python.profile=true` then `sc.show_profiles()` (RDD-based/
 4. Form a hypothesis from the widest top frames; change one thing; re-measure with the same dataset.
 5. Confirm with a metric (task time p95, throughput) rather than only a prettier flame graph.
 
-### Databricks specifics
+### Profiling: Databricks specifics
 
 - Databricks classic compute: use the Spark UI (thread dumps via Executors tab "Thread Dump", heap histogram), the Query Profile, and an init script that installs async-profiler to `/databricks/...` plus `spark.executor.extraJavaOptions`; unprivileged containers often lack `perf_events`, so use `-e itimer` or `-e wall`. Databricks recommends/offers built-in tools (e.g. "Compute metrics", "Spark UI thread dumps") first; serverless offers none of this; use Query Profile.
 - Photon queries show native operators in Query Profile; JVM profilers will show Photon as a native library (`libphoton`) with no Java-level detail: profile with Photon's own operator metrics instead.
 
-### Pitfalls
+### Profiling pitfalls
 
 - Safepoint bias with `jstack`-style and older profilers: hot loops without safepoints appear missing. async-profiler avoids it.
 - Profiling the driver when the executors are the problem (and vice versa).
@@ -1188,7 +1243,7 @@ For Spark 3.x: `spark.python.profile=true` then `sc.show_profiles()` (RDD-based/
 
 ---
 
-## 11. Native Execution: Arrow-based Optimizations, Photon Internals
+## 11. Native Execution: Arrow and Photon
 
 ### Why the JVM row engine hits a ceiling
 
@@ -1201,8 +1256,8 @@ Arrow is a columnar in-memory format (language independent, zero-copy by design)
 | Use | Config / API | Effect |
 |---|---|---|
 | JVM <-> Python for UDFs | `pandas_udf`, `mapInPandas`, `mapInArrow`, `applyInPandas` | Batches of Arrow `RecordBatch` instead of pickled rows: 10-100x faster than row-wise Python UDFs |
-| `toPandas()` / `createDataFrame(pandas_df)` | `spark.sql.execution.arrow.pyspark.enabled` (default `false` in 3.x OSS; Databricks enables it; becomes true by default in 4.0? verify) | Arrow-based collection; `spark.sql.execution.arrow.pyspark.fallback.enabled` (true), `spark.sql.execution.arrow.maxRecordsPerBatch` (10000) |
-| Arrow-optimized Python UDFs | `spark.sql.execution.pythonUDF.arrow.enabled` (3.5; default false, true by default in 4.0 for `@udf(useArrow=True)` opt-in per UDF) | Row-at-a-time UDF API with Arrow transport |
+| `toPandas()` / `createDataFrame(pandas_df)` | `spark.sql.execution.arrow.pyspark.enabled` (default `false` in open-source Spark; Databricks enables it by default) | Arrow-based collection; `spark.sql.execution.arrow.pyspark.fallback.enabled` (true), `spark.sql.execution.arrow.maxRecordsPerBatch` (10000) |
+| Arrow-optimized Python UDFs | `spark.sql.execution.pythonUDF.arrow.enabled` (3.5+, default false) or per UDF with `@udf(..., useArrow=True)` | Row-at-a-time UDF API with Arrow transport |
 | `DataFrame.toArrow()` / `createDataFrame(pyarrow.Table)` | Spark 4.0 | Direct Arrow tables |
 | Spark Connect results | Arrow IPC streams over gRPC | Client receives Arrow batches |
 | Columnar reads | Parquet vectorized reader (`spark.sql.parquet.enableVectorizedReader`, true) -> `ColumnarBatch` (`OnHeapColumnVector`/`OffHeapColumnVector` or Arrow-backed `ArrowColumnVector`) | Operators with `supportsColumnar` consume batches |
@@ -1218,9 +1273,9 @@ def zscore(s: pd.Series) -> pd.Series:           # vectorized: whole batch at on
     return (s - s.mean()) / s.std()               # NB: mean/std are per Arrow batch, not per group or dataset
 
 def apply_model(batches):                         # mapInArrow: iterator of pyarrow.RecordBatch
-    import pyarrow.compute as pc
+    import pyarrow as pa, pyarrow.compute as pc
     for b in batches:
-        yield b.set_column(0, "x2", pc.multiply(b.column("x"), 2))
+        yield pa.RecordBatch.from_arrays([pc.multiply(b.column("x"), 2.0)], names=["x2"])
 
 df.mapInArrow(apply_model, schema="x2 double")
 ```
@@ -1259,7 +1314,7 @@ Photon is Databricks' vectorized query engine written in C++ (published in "Phot
 - **Memory management**: native memory is **off-heap**, accounted with Spark's `TaskMemoryManager`, so Photon participates in spilling and per-task fairness; this is why Photon clusters shift memory from the JVM heap to off-heap. Operators spill when memory is denied.
 - **Shuffle and exchange**: Photon writes shuffle data in a Photon-native format and reads it vectorized, avoiding row conversions when both sides are Photon; shuffle files still use Spark's shuffle service/protocols.
 - **Scans and Delta**: native Parquet reader with vectorized decoding, predicate evaluation on encoded data where possible, and integration with Delta features (deletion vectors, data skipping). I/O optimizations (adaptive prefetching/caching) are described as part of the Databricks runtime and disk cache ("Delta cache"/IO cache).
-- **Where Photon helps**: scan/filter/project/aggregate/join/sort-heavy SQL and DataFrame workloads, Delta MERGE/UPDATE (`MERGE` benefits), writes of Parquet/Delta files, wide tables, string/date functions; typical speedups reported range from modest to several x (verify with your workloads).
+- **Where Photon helps**: scan/filter/project/aggregate/join/sort-heavy SQL and DataFrame workloads, Delta MERGE/UPDATE (`MERGE` benefits), writes of Parquet/Delta files, wide tables, string/date functions. Speedups vary widely by workload, from negligible to several times faster, so benchmark your own pipelines.
 - **Where it does not**: Python/Scala UDFs, RDD code, `foreachBatch` custom logic, unsupported expressions (fallback), tiny data (startup overhead), and I/O-bound jobs dominated by cloud storage latency.
 - **Billing**: Photon-enabled compute consumes DBUs at a higher rate (multiplier by SKU) than non-Photon; it pays off if it shortens runtime enough. SQL warehouses always use Photon; jobs clusters opt in via `runtime_engine: PHOTON`.
 
@@ -1270,7 +1325,7 @@ EXPLAIN FORMATTED SELECT region, sum(amount) FROM sales GROUP BY region;
 -- Photon plans show operators like PhotonGroupingAgg, PhotonShuffleExchangeSink/Source, PhotonScan parquet, PhotonResultStage
 ```
 
-In Query Profile, the "Photon" share of task time and a list of non-Photon operators (and reasons) appear; Spark UI SQL tab labels nodes `Photon*`. Fallbacks commonly arise from: Python/Scala UDFs, `from_json` on complex schemas in some versions, certain window frames, `TRANSFORM`/higher-order functions on some types, some date/format patterns, and sources other than Parquet/Delta (verify against the current Photon limitations page).
+In Query Profile, the "Photon" share of task time and a list of non-Photon operators (and reasons) appear; Spark UI SQL tab labels nodes `Photon*`. Fallbacks commonly arise from: Python/Scala UDFs, `from_json` on complex schemas in some versions, certain window frames, `TRANSFORM`/higher-order functions on some types, some date/format patterns, and sources other than Parquet/Delta. The supported-operator list grows with each runtime, so check the Photon limitations page for your runtime version.
 
 ### Practical guidance
 
@@ -1288,11 +1343,11 @@ out = df.withColumn("n", parse_len("payload"))   # Arrow batches; still a JVM ->
 # Better, when possible: express as built-in:  F.length("payload")   (Photon- and codegen-eligible)
 ```
 
-Rule of thumb for engine choice: if >70% of runtime is in operators that natively accelerate and you are not UDF-bound, Photon/native engines pay off; otherwise optimize data layout (clustering, file sizes), skew, and UDFs first.
+Rule of thumb for engine choice: if most of the runtime is spent in operators the engine accelerates natively (scans, filters, joins, aggregations, writes) and you are not UDF-bound or I/O-latency-bound, Photon/native engines pay off; otherwise optimize data layout (clustering, file sizes), skew, and UDFs first. Compare cost (DBUs x time), not just wall-clock time.
 
-### Pitfalls
+### Native execution pitfalls
 
-- Assuming `spark.sql.execution.arrow.pyspark.enabled` is on everywhere: it is a default only on Databricks (and 4.0 behavior should be verified); `toPandas()` of a huge DataFrame OOMs the driver either way.
+- Assuming `spark.sql.execution.arrow.pyspark.enabled` is on everywhere: it is off by default in open-source Spark; `toPandas()` of a huge DataFrame OOMs the driver either way.
 - Arrow batch size too large: Python worker memory spikes (`OOMKilled` with healthy heap).
 - Pandas UDF statistics (mean/std) computed per batch rather than per group give wrong results; use `groupBy().applyInPandas` or window aggregates.
 - Mixed Photon/non-Photon plans with many transitions can be slower than pure JVM; check the Query Profile.
@@ -1300,85 +1355,9 @@ Rule of thumb for engine choice: if >70% of runtime is in operators that nativel
 
 ---
 
-# Deep-dive Q&A
+## Worked examples
 
-**Q1 (Intermediate). Given `spark.executor.memory=16g`, default fractions, 4 cores per executor, how much execution memory does one task get, roughly, and what happens when it needs more?**
-
-Usable = 16384 - 300 = 16084 MB; unified = 0.6 x 16084 = 9650 MB; storage-protected = 4825 MB; execution can take 9650 MB if nothing is cached, or as little as 4825 MB when the cache is full and protected. With 4 active tasks, each is guaranteed at least 1/(2N) = 1/8 of the pool (~1.2 GB) and can use up to 1/N (~2.4 GB, up to ~4.8 GB... of the *currently available* pool if others are idle). When a task needs more than it can get, `acquireExecutionMemory` first tries to evict cached blocks above the protected storage amount, then blocks until other tasks free memory, and memory consumers (sorters, hash aggregation maps, shuffle writers) **spill to disk**. OOM happens only if memory outside the managed pool is exhausted or a single unsplittable structure exceeds what is available.
-
-**Q2 (Intermediate). Why does `spark.memory.offHeap.size` not reduce heap usage and what must you do to the container request?**
-
-Off-heap memory is a separate pool allocated with `Unsafe` outside the JVM heap. The container must accommodate heap + `memoryOverhead` + `offHeap.size` (+ `pyspark.memory`); on YARN/K8s, Spark adds `offHeap.size` to the request automatically in recent versions (the executor container size is computed as `executorMemory + memoryOverhead + offHeapSize + pysparkMemory`), but if you manage limits externally (a fixed K8s limit) you must raise it yourself. It benefits GC (large Tungsten pages are not scanned) but does not shrink the heap.
-
-**Q3 (Advanced). A job with FAIR scheduling and two pools still lets a 30-minute task block interactive queries. Why, and what are the alternatives?**
-
-Spark has no task preemption: FAIR only decides who receives the next freed slot. If all slots are occupied by long tasks, interactive tasks wait until some finish. Options: smaller tasks (more partitions) so slots turn over quickly, `minShare` for the interactive pool (still only affects allocation of freed slots), reserving capacity via separate clusters/SQL warehouses, or Databricks-style autoscaling warehouses and per-query admission control. Speculation and task killing do not help (speculation duplicates, it does not preempt).
-
-**Q4 (Intermediate). `sc.setLocalProperty("spark.scheduler.pool", "etl")` in a PySpark thread did not change the pool. Why?**
-
-Local properties are thread-local in the JVM. PySpark's `threading.Thread` may not map to a dedicated JVM thread (before pinned thread mode) so the property set on one Python thread leaks or lands on another JVM thread. Use `pyspark.InheritableThread` (and `PYSPARK_PIN_THREAD=true`, default in recent versions) so each Python thread corresponds to a JVM thread and inherits properties properly; also verify the pool exists in `fairscheduler.xml` and `spark.scheduler.mode=FAIR`. Check the Spark UI Jobs tab "Pool" column.
-
-**Q5 (Advanced). Describe what happens when a barrier stage with 8 tasks is submitted to a cluster with 6 free slots but 16 total slots.**
-
-The pre-submit check compares the number of tasks with the **total** slots currently registered (16): 8 <= 16 so the check passes. The scheduler launches barrier tasks only when it can launch **all** 8 at once (it holds offers and reserves slots until 8 are available); the stage waits while other tasks finish. If the cluster only had 6 slots total, `SparkException` [SPARK-24819] is thrown (after retries governed by `spark.scheduler.barrier.maxConcurrentTasksCheck.*`, which accommodates dynamic-allocation scale-up). Once launched, all tasks run concurrently, and any failure kills and restarts the entire stage.
-
-**Q6 (Advanced). How can an accumulator in a `map` give a wrong count even in a successful job?**
-
-Transformations may execute more than once for the same partition: a retried task after fetch failure, a speculative copy completing, a recomputation of an evicted cached partition, or a second action that re-evaluates the lineage when the RDD is not persisted. Each execution applies its accumulator updates (only actions guarantee exactly-once for successful tasks). Also `df.count()` after `df.write` doubles updates. Solution: use accumulators only for approximate diagnostics; compute authoritative counts via aggregations, or update accumulators in `foreach` actions.
-
-**Q7 (Intermediate). When is a broadcast variable better than a broadcast join, and vice versa?**
-
-Broadcast join is a SQL optimizer feature for joining a DataFrame with a small DataFrame: it integrates with AQE, hints, and avoids shuffling the large side; it collects the small table to the driver then broadcasts it (hash relation). A broadcast variable is for arbitrary read-only objects (a model, a dictionary, config) used in UDF/RDD code. If your "lookup" is relational data, a broadcast join is almost always better (optimizer-aware, columnar, no UDF overhead, Photon-eligible); a Python dict UDF lookup forces Python execution and per-worker deserialization.
-
-**Q8 (Advanced). You pass a 1.5 GB dictionary to a PySpark UDF via `sc.broadcast`. Executors OOM although the dictionary fits in executor memory. Why?**
-
-Python workers unpickle the broadcast **per Python worker process**: with 8 cores per executor you hold 8 copies (each possibly 3-5x the pickled size as Python objects), all outside the JVM heap and so accounted in `memoryOverhead` / `pyspark.memory`, not in heap. Plus the JVM holds the serialized broadcast block and the driver has its own copy. Fixes: replace with a broadcast join, shrink the dictionary (numpy arrays/`array`/Arrow), reduce cores per executor, raise `memoryOverhead`/set `pyspark.memory`, or use `mapInPandas` with a per-task loaded lightweight structure (e.g. memory-mapped file via `--files`).
-
-**Q9 (Intermediate). What decides whether two RDD joins avoid a shuffle?**
-
-If both RDDs already have equal partitioners (same class, same `numPartitions`, `equals` true) and were co-partitioned by the join key, `join` uses a narrow `CoGroupedRDD` dependency (`OneToOneDependency` on each parent) so matching keys are already in matching partitions. If only one side has the partitioner, only the other is shuffled to match it. `map` drops the partitioner unless `preservesPartitioning=true`; `mapValues` keeps it. The DataFrame analog is matching `outputPartitioning` (`HashPartitioning` with same expressions/count, or bucketed tables with equal bucket counts) so `EnsureRequirements` does not add `Exchange`.
-
-**Q10 (Advanced). Why must a custom `Partitioner` implement `equals`?**
-
-`ShuffledRDD`/`CoGroupedRDD` compare partitioners with `==` to decide whether a parent already satisfies the required partitioning (`rdd.partitioner == Some(part)`). Without a structural `equals`, two identical instances are unequal, forcing a redundant shuffle and silently destroying the co-partitioning optimization. `hashCode` should be consistent since partitioners are used as keys in some internal maps and for `partitionBy` caching in PySpark.
-
-**Q11 (Advanced). In DSv2, what is the contract difference between `DataWriter.commit()` and `BatchWrite.commit()`? Why does it matter for exactly-once?**
-
-`DataWriter.commit()` runs on the executor at the end of one task **attempt** and returns a `WriterCommitMessage` describing staged output (e.g. temp file path). It may happen for multiple attempts of the same partition (retries, speculation). `BatchWrite.commit(messages)` runs once on the driver with the messages from **one successful attempt per partition** (Spark chooses) and publishes atomically (rename, metadata commit). Output of unused attempts is cleaned with `abort`. Exactly-once therefore requires: tasks write only to staging, publishing only in the driver's job commit, which must be atomic/idempotent. Publishing directly from `DataWriter.commit` duplicates data under speculation.
-
-**Q12 (Advanced). A `ForeachWriter` writes to a database; after a failure and restart you see duplicates. Explain and fix.**
-
-On restart Spark replays the last uncommitted micro-batch with the same offsets (the offset log is written before processing, commit log after). Partitions that had already written in the failed attempt are written again with the same `(partitionId, epochId)`. Duplicates occur unless the sink is idempotent. Fix: in `open(partitionId, epochId)` check/record the pair in the target (return `false` if already committed), or write rows with deterministic primary keys and `UPSERT`, or use `foreachBatch` with `batch_id` dedup/Delta `txnVersion`. Also ensure deterministic partitioning (the same data per partitionId on replay requires deterministic upstream plan; avoid `rand()`/non-deterministic repartitioning in the stream).
-
-**Q13 (Intermediate). Why can a flame graph from `jstack` samples mislead compared to async-profiler?**
-
-Thread dumps are taken at safepoints; code in tight loops without safepoint polls (counted loops, intrinsics) is attributed to the next safepoint, skewing results (safepoint bias). Also inlined frames and native frames are lost, and the sampling rate is low. async-profiler uses `AsyncGetCallTrace` and `perf_events` signals, sampling anywhere, includes native/kernel frames, and has far lower overhead.
-
-**Q14 (Advanced). Your Spark job on Photon is slower than on the standard runtime for a particular pipeline. List plausible causes.**
-
-(1) UDF-bound: Python/Scala UDFs cause fallback and repeated row/columnar transitions around them. (2) Unsupported expressions force the Photon pipeline to terminate early, leaving a JVM stage plus conversion costs. (3) Small data (startup and JNI overhead dominate; the job is latency-bound). (4) I/O-bound: object-store latency, small files; Photon cannot speed network. (5) Memory shifts: off-heap sizing leaves less for non-Photon operators, causing spill. (6) Shuffle partitions mis-tuned. Check the Query Profile for non-Photon operator list and "Photon time" share and compare DBU cost/time, not just time.
-
-**Q15 (Advanced). How does an `Injected ColumnarRule` guarantee correctness when only some operators have native implementations?**
-
-`preColumnarTransitions` replaces supported operators with columnar equivalents (`supportsColumnar = true`, implementing `doExecuteColumnar`). Spark's `ApplyColumnarRulesAndInsertTransitions` inserts `ColumnarToRowExec` or `RowToColumnarExec` at boundaries where a row-based operator consumes columnar output or vice versa, so the plan remains valid. `postColumnarTransitions` can clean up redundant transitions (for example a `ColumnarToRow` followed by `RowToColumnar`). Fallback is per-operator; correctness depends on the native operator matching Spark's semantics (null ordering, overflow/ANSI mode, floating-point NaN comparisons, timezone handling), the main source of bugs in third-party accelerators.
-
-**Q16 (Intermediate). `spark.sql.extensions` is set in `spark.conf.set` after the session started; your rule never applies. Why?**
-
-Extensions are instantiated when the `SparkSession`'s `SessionState` is built (`SparkSession.Builder.getOrCreate` applies `spark.sql.extensions` to `SparkSessionExtensions` before the session state is created). Setting it later is ignored: it is a static SQL conf. Provide it via `--conf`, `SparkSession.builder.config(...)` on first creation, `spark-defaults.conf`, or cluster Spark config on Databricks.
-
-**Q17 (Advanced). What is HighlyCompressedMapStatus and why can it hurt skew handling?**
-
-When a shuffle has more than `spark.shuffle.minNumPartitionsToHighlyCompress` (2000) reduce partitions, each map task reports block sizes as a single average of non-empty blocks plus a bitmap of empty blocks (instead of one byte-encoded size per block). The scheduler, fetch logic (`maxSizeInFlight`, deciding remote fetch to disk via `spark.reducer.maxReqSizeShuffleToMem`) and AQE statistics then see averages; large skewed blocks can be underestimated, causing OOM in fetch buffers. Mitigations: fewer shuffle partitions (AQE coalescing), `spark.shuffle.accurateBlockThreshold` (default 100MB; blocks above it are recorded accurately), and `spark.shuffle.accurateBlockSkewedFactor`.
-
-**Q18 (Advanced). Explain why `rdd.checkpoint()` without `cache()` doubles computation.**
-
-Checkpointing is executed as a **separate job** after the action that first materializes the RDD: it recomputes the RDD from lineage and writes it to reliable storage, because the data was not retained by the first job. Persisting first makes the checkpoint job read from cache blocks. For DataFrames, `df.checkpoint(eager=True)` runs an immediate job; `localCheckpoint` avoids reliable storage but loses fault tolerance (executor loss means failure of the job, not recompute).
-
----
-
-# Worked examples
-
-## Example 1: Diagnosing and fixing an executor kill using the memory model
+### Example 1: Fixing an executor OOM kill
 
 Setting: PySpark job, 10 g executors (`spark.executor.memory=10g`), 5 cores, default overhead, Pandas UDF scoring; 15% of executors OOMKilled on Kubernetes (exit 137) while heap GC looks fine.
 
@@ -1417,7 +1396,7 @@ def score(batches: Iterator[pd.DataFrame]) -> Iterator[pd.Series]:
 
 What happens under the hood: with `spark.executor.pyspark.memory` set, PySpark workers call `resource.setrlimit(RLIMIT_AS, ...)` so exceeding it raises `MemoryError` in Python (visible in the Spark UI task failure with a Python stack trace) rather than the kernel killing the container; the pod request becomes `8g + 3g + 3g = 14g`. Reducing cores from 5 to 4 reduces concurrent Python workers and raises per-task JVM execution memory from `(8192-300)*0.6/5 = 947 MB` to `1184 MB` (at 4 cores). Validate with `ProcessTreePythonRSSMemory` peaks from the executor metrics (Module 13) staying below ~80% of the cap.
 
-## Example 2: Priority scheduling of concurrent jobs with FAIR pools
+### Example 2: Priority scheduling with FAIR pools
 
 Requirement: one long-running Spark application serves a nightly rebuild (heavy) and ad-hoc dashboard queries (light); dashboards should keep sub-30s latency during the rebuild.
 
@@ -1455,7 +1434,7 @@ t.join()
 
 Behavior: the scheduler's comparator (`FairSchedulingAlgorithm`) orders pools: those below `minShare` first (by `runningTasks / minShare`), then by `runningTasks / weight`. With 64 total slots, the interactive pool is guaranteed up to 16 slots when it has demand, while the rebuild keeps the rest (and at least 8). Since there is no preemption, a freed slot is given to the interactive pool first, so latency depends on the rebuild's task duration: 400 shuffle partitions and `locality.wait=0` keep tasks short. If the rebuild contains a 10-minute skewed task, FAIR cannot help; then isolate the workloads on separate clusters.
 
-## Example 3: A Python data source with partitioned reads and idempotent streaming sink
+### Example 3: Python data source and idempotent sink
 
 Goal: read paginated REST data in parallel and write a stream to an HTTP API exactly-once-ish.
 
@@ -1510,7 +1489,7 @@ Under the hood: `partitions()` runs on the driver creating 40 `InputPartition`s 
 
 ---
 
-# Cheat sheet
+## Cheat sheet
 
 | Area | Config / API | Default / note |
 |---|---|---|
@@ -1547,13 +1526,13 @@ Under the hood: `partitions()` runs on the driver creating 40 `InputPartition`s 
 | Debug | `spark.sql.optimizer.excludedRules` | disable specific rules |
 | Profiling | async-profiler `-e cpu|wall|alloc|lock` | `-agentpath:libasyncProfiler.so=start,event=cpu,...` |
 | Arrow | `spark.sql.execution.arrow.maxRecordsPerBatch` | 10000 |
-| Arrow | `spark.sql.execution.arrow.pyspark.enabled` | false in OSS 3.x (verify 4.0) |
+| Arrow | `spark.sql.execution.arrow.pyspark.enabled` | false in open-source Spark; true on Databricks |
 | Native | `injectColumnar(ColumnarRule)` | Gluten/RAPIDS hook |
 | Photon | Query Profile / `EXPLAIN FORMATTED` | `Photon*` operators; fallback list |
 
 ---
 
-# Quiz
+## Quiz
 
 **1.** With defaults and `spark.executor.memory=4g`, which approximates the unified (execution+storage) region?
 A. 4096 MB  B. 2400 MB  C. (4096-300) x 0.6 ~ 2278 MB  D. 4096 x 0.4 ~ 1638 MB
@@ -1603,9 +1582,9 @@ A. It replaces Catalyst  B. It runs on the executors, converts supported plan su
 
 ---
 
-# Scenario-based problems
+## Scenario-based problems
 
-## Scenario 1 (coding): Skewed RDD join with a hot-key partitioner
+### Scenario 1 (coding): Skewed RDD join
 
 A legacy RDD job joins 2 TB of `clicks` keyed by `customer_id` with a 20 GB `accounts` RDD keyed identically. Three customers (bots) account for 38% of clicks; the stage has 1,200 tasks, 3 of which run for 50 minutes while the rest finish in 2 minutes. Executors have 16 GB each. Rewrite the join to remove the straggler without moving to DataFrames. Starter code:
 
@@ -1652,17 +1631,17 @@ result = norm_joined.union(hot_joined)
 Reasoning and caveats: the random salt is evaluated in a transformation; if a downstream stage recomputes after a failure, the salt can differ and that is acceptable here because the join is a pure function of the key set (each click still lands with exactly one replica of its account row). It would not be acceptable if the salt determined which output file a record lands in with at-least-once side effects. Replicating hot-account rows 40x is trivial for 3 keys. The alternative with a custom `Partitioner` is mapping `(key, salt)` pairs to dedicated partitions (`HotKeyPartitioner` from Section 5) so the hot slices spread across executors predictably. On DataFrames AQE skew join (`spark.sql.adaptive.skewJoin.enabled`) does the same automatically; this manual path is for RDD-only code. Verify with `glom().map(len)` or the Stages tab: the max task time should fall near the median.
 </details>
 
-## Scenario 2: Dashboards time out during a nightly ETL (scheduling)
+### Scenario 2: Dashboards time out during ETL
 
 A shared 64-core application runs a heavy ETL at 01:00-04:00 and serves dashboards through a Thrift server in the same Spark application. During ETL, dashboard queries take 10 minutes instead of 10 seconds. FAIR mode is already on with default pool. Fix without buying another cluster.
 
 <details>
 <summary>Solution</summary>
 
-Everything falls in the `default` pool (FIFO weight 1 inside; same pool), so ETL jobs submitted earlier have priority by job id and each dashboard query waits for slots. Steps: (1) define pools `etl` (weight 1, minShare 8) and `dashboards` (weight 3, minShare 24) in `fairscheduler.xml`; (2) route the ETL thread to `etl` via `setLocalProperty`, and the Thrift server to `dashboards` with `spark.sql.thriftserver.scheduler.pool=dashboards`; (3) reduce ETL task duration so freed slots appear quickly: raise `spark.sql.shuffle.partitions`/enable AQE coalescing with a smaller advisory size (`spark.sql.adaptive.advisoryPartitionSizeInBytes` 64MB), set `spark.locality.wait=0` if data is on object storage; (4) cap ETL parallelism if still insufficient, e.g. via `spark.dynamicAllocation.maxExecutors` is app-wide so that is not an option; instead split ETL into two bounded phases or reduce `spark.default.parallelism` for ETL jobs. (5) Because there is no preemption, check for long tasks (skew) in the ETL stages that hold slots for minutes: fix skew. (6) Long term: separate compute (job cluster for ETL, SQL warehouse for dashboards), which also stops the ETL's driver from being the single point of failure. Validate with the Jobs tab Pool column and dashboard p95 latency.
+Everything falls in the `default` pool (FIFO weight 1 inside; same pool), so ETL jobs submitted earlier have priority by job id and each dashboard query waits for slots. Steps: (1) define pools `etl` (weight 1, minShare 8) and `dashboards` (weight 3, minShare 24) in `fairscheduler.xml`; (2) route the ETL thread to `etl` via `setLocalProperty`, and the Thrift server to `dashboards` with `spark.sql.thriftserver.scheduler.pool=dashboards`; (3) reduce ETL task duration so freed slots appear quickly: raise `spark.sql.shuffle.partitions`/enable AQE coalescing with a smaller advisory size (`spark.sql.adaptive.advisoryPartitionSizeInBytes` 64MB), set `spark.locality.wait=0` if data is on object storage; (4) if that is still not enough, remember that executor caps such as `spark.dynamicAllocation.maxExecutors` are application-wide and would hurt dashboards too, so bound the ETL itself instead: split it into smaller jobs, run fewer ETL jobs concurrently from the ETL thread, and rely on the dashboards pool's higher weight and `minShare` to win freed slots. (5) Because there is no preemption, check for long tasks (skew) in the ETL stages that hold slots for minutes: fix skew. (6) Long term: separate compute (job cluster for ETL, SQL warehouse for dashboards), which also stops the ETL's driver from being the single point of failure. Validate with the Jobs tab Pool column and dashboard p95 latency.
 </details>
 
-## Scenario 3 (coding): Build a custom Catalyst-adjacent governance check using a QueryExecutionListener
+### Scenario 3 (coding): Audit listener for a table
 
 Compliance wants every Spark SQL query that scans table `prod.hr.employees` logged with user, duration and output rows to a Delta audit table on both success and failure. Using supported hooks only (no forking, no Catalyst internals), write the listener in PySpark/Scala outline and explain limitations. Starter code:
 
@@ -1707,7 +1686,7 @@ class EmployeesAuditListener extends QueryExecutionListener {
 Limitations and reasoning: the callbacks run on a listener thread after the action completes; keep them asynchronous/non-blocking (queue the record) because a slow `saveAsTable` inside the callback executes another Spark query that itself triggers the listener (infinite recursion risk: exclude the audit table and use a guard); the listener sees only Dataset-API/SQL executions (not pure RDD actions); it is not a security control (it cannot block queries; use UC privileges or an `injectCheckRule` to deny), and in Databricks standard access mode/serverless you cannot install it, so use `system.access.audit` and `system.query.history` instead. The identity from `sparkUser` is the cluster/process user on classic non-UC clusters; with UC the per-user identity must come from audit tables.
 </details>
 
-## Scenario 4: Long-running iterative job gets slower each iteration then dies with StackOverflowError
+### Scenario 4: Iterative job ends in StackOverflowError
 
 A GraphX-style PageRank written with RDDs iterates 200 times. Each iteration is 20% slower than the previous until the driver throws `StackOverflowError` during task serialization at iteration ~140. Executors are healthy; data is 80 GB.
 
@@ -1719,6 +1698,9 @@ Cause: lineage length grows linearly with iterations (each `join`/`map` adds RDD
 Fix: truncate lineage periodically, persisting before checkpointing to avoid recomputation:
 
 ```python
+from operator import add
+from pyspark import StorageLevel
+
 sc.setCheckpointDir("s3://bucket/chk/pagerank")
 ranks = initial_ranks.persist(StorageLevel.MEMORY_AND_DISK)
 for i in range(200):
@@ -1734,7 +1716,7 @@ for i in range(200):
 Also: partition `links` once with `partitionBy(P).persist()` so the per-iteration join is narrow on that side; use `localCheckpoint()` if you can tolerate losing fault tolerance; raise driver thread stack (`spark.driver.extraJavaOptions=-Xss16m`) only as a stopgap. With DataFrames use `df.checkpoint()` (eager) or write/read a Delta table each N iterations; in GraphX/GraphFrames the `checkpointInterval` parameter does the same. Verify by watching job submission time and `toDebugString()` depth staying flat.
 </details>
 
-## Scenario 5: Executors spend 40% of CPU in `Pattern.matcher` (profiling)
+### Scenario 5: 40% of CPU in Pattern.matcher
 
 A stage extracting fields with `regexp_extract` over 3 TB of logs runs at a quarter of expected throughput. The Spark UI shows low GC and no spill. You captured a 60 s async-profiler CPU flame graph of one executor: 45% of samples are under `java.util.regex.Pattern$...` called from `GeneratedClass$...regexp_extract`, with `Pattern.compile` visible at 12%. What is wrong and what do you do?
 
@@ -1746,7 +1728,101 @@ A stage extracting fields with `regexp_extract` over 3 TB of logs runs at a quar
 
 ---
 
-# References
+## Review questions
+
+Questions mix concept checks and interview-style prompts; difficulty is shown in brackets.
+
+**1. [Intermediate] Given `spark.executor.memory=16g`, default fractions, 4 cores per executor, how much execution memory does one task get, roughly, and what happens when it needs more?**
+
+Usable = 16384 - 300 = 16084 MB; unified = 0.6 x 16084 = 9650 MB; storage-protected = 4825 MB; execution can take 9650 MB if nothing is cached, or as little as 4825 MB when the cache is full and protected. With N = 4 active tasks, each task is guaranteed at least 1/(2N) = 1/8 of the execution pool (~1.2 GB when nothing is cached) and is capped at 1/N = 1/4 (~2.4 GB). N counts *active* tasks, so if fewer tasks are running the cap rises (a lone task could use the whole pool). When a task needs more than it can get, `acquireExecutionMemory` first tries to evict cached blocks above the protected storage amount, then blocks until other tasks free memory, and memory consumers (sorters, hash aggregation maps, shuffle writers) **spill to disk**. OOM happens only if memory outside the managed pool is exhausted or a single unsplittable structure exceeds what is available.
+
+**2. [Intermediate] Why does `spark.memory.offHeap.size` not reduce heap usage and what must you do to the container request?**
+
+Off-heap memory is a separate pool allocated with `Unsafe` outside the JVM heap. The container must accommodate heap + `memoryOverhead` + `offHeap.size` (+ `pyspark.memory`); on YARN/K8s, Spark adds `offHeap.size` to the request automatically in recent versions (the executor container size is computed as `executorMemory + memoryOverhead + offHeapSize + pysparkMemory`), but if you manage limits externally (a fixed K8s limit) you must raise it yourself. It benefits GC (large Tungsten pages are not scanned) but does not shrink the heap.
+
+**3. [Advanced] A job with FAIR scheduling and two pools still lets a 30-minute task block interactive queries. Why, and what are the alternatives?**
+
+Spark has no task preemption: FAIR only decides who receives the next freed slot. If all slots are occupied by long tasks, interactive tasks wait until some finish. Options: smaller tasks (more partitions) so slots turn over quickly, `minShare` for the interactive pool (still only affects allocation of freed slots), reserving capacity via separate clusters/SQL warehouses, or Databricks-style autoscaling warehouses and per-query admission control. Speculation and task killing do not help (speculation duplicates, it does not preempt).
+
+**4. [Intermediate] `sc.setLocalProperty("spark.scheduler.pool", "etl")` in a PySpark thread did not change the pool. Why?**
+
+Local properties are thread-local in the JVM. PySpark's `threading.Thread` may not map to a dedicated JVM thread (before pinned thread mode) so the property set on one Python thread leaks or lands on another JVM thread. Use `pyspark.InheritableThread` (pinned thread mode, `PYSPARK_PIN_THREAD=true`, is the default since Spark 3.2) so each Python thread corresponds to a JVM thread and inherits properties properly; also verify the pool exists in `fairscheduler.xml` and `spark.scheduler.mode=FAIR`. Check the Spark UI Jobs tab "Pool" column.
+
+**5. [Advanced] Describe what happens when a barrier stage with 8 tasks is submitted to a cluster with 6 free slots but 16 total slots.**
+
+The pre-submit check compares the number of tasks with the **total** slots currently registered (16): 8 <= 16 so the check passes. The scheduler launches barrier tasks only when it can launch **all** 8 at once (it holds offers and reserves slots until 8 are available); the stage waits while other tasks finish. If the cluster only had 6 slots total, `SparkException` [SPARK-24819] is thrown (after retries governed by `spark.scheduler.barrier.maxConcurrentTasksCheck.*`, which accommodates dynamic-allocation scale-up). Once launched, all tasks run concurrently, and any failure kills and restarts the entire stage.
+
+**6. [Advanced] How can an accumulator in a `map` give a wrong count even in a successful job?**
+
+Transformations may execute more than once for the same partition: a retried task after fetch failure, a speculative copy completing, a recomputation of an evicted cached partition, or a second action that re-evaluates the lineage when the RDD is not persisted. Each execution applies its accumulator updates (only actions guarantee exactly-once for successful tasks). Also `df.count()` after `df.write` doubles updates. Solution: use accumulators only for approximate diagnostics; compute authoritative counts via aggregations, or update accumulators in `foreach` actions.
+
+**7. [Intermediate] When is a broadcast variable better than a broadcast join, and vice versa?**
+
+Broadcast join is a SQL optimizer feature for joining a DataFrame with a small DataFrame: it integrates with AQE, hints, and avoids shuffling the large side; it collects the small table to the driver then broadcasts it (hash relation). A broadcast variable is for arbitrary read-only objects (a model, a dictionary, config) used in UDF/RDD code. If your "lookup" is relational data, a broadcast join is almost always better (optimizer-aware, columnar, no UDF overhead, Photon-eligible); a Python dict UDF lookup forces Python execution and per-worker deserialization.
+
+**8. [Advanced] You pass a 1.5 GB dictionary to a PySpark UDF via `sc.broadcast`. Executors OOM although the dictionary fits in executor memory. Why?**
+
+Python workers unpickle the broadcast **per Python worker process**: with 8 cores per executor you hold 8 copies (each possibly 3-5x the pickled size as Python objects), all outside the JVM heap and so accounted in `memoryOverhead` / `pyspark.memory`, not in heap. Plus the JVM holds the serialized broadcast block and the driver has its own copy. Fixes: replace with a broadcast join, shrink the dictionary (numpy arrays/`array`/Arrow), reduce cores per executor, raise `memoryOverhead`/set `pyspark.memory`, or use `mapInPandas` with a per-task loaded lightweight structure (e.g. memory-mapped file via `--files`).
+
+**9. [Intermediate] What decides whether two RDD joins avoid a shuffle?**
+
+If both RDDs already have equal partitioners (same class, same `numPartitions`, `equals` true) and were co-partitioned by the join key, `join` uses a narrow `CoGroupedRDD` dependency (`OneToOneDependency` on each parent) so matching keys are already in matching partitions. If only one side has the partitioner, only the other is shuffled to match it. `map` drops the partitioner unless `preservesPartitioning=true`; `mapValues` keeps it. The DataFrame analog is matching `outputPartitioning` (`HashPartitioning` with same expressions/count, or bucketed tables with equal bucket counts) so `EnsureRequirements` does not add `Exchange`.
+
+**10. [Advanced] Why must a custom `Partitioner` implement `equals`?**
+
+`ShuffledRDD`/`CoGroupedRDD` compare partitioners with `==` to decide whether a parent already satisfies the required partitioning (`rdd.partitioner == Some(part)`). Without a structural `equals`, two identical instances are unequal, forcing a redundant shuffle and silently destroying the co-partitioning optimization. `hashCode` should be consistent since partitioners are used as keys in some internal maps and for `partitionBy` caching in PySpark.
+
+**11. [Advanced] In DSv2, what is the contract difference between `DataWriter.commit()` and `BatchWrite.commit()`? Why does it matter for exactly-once?**
+
+`DataWriter.commit()` runs on the executor at the end of one task **attempt** and returns a `WriterCommitMessage` describing staged output (e.g. temp file path). It may happen for multiple attempts of the same partition (retries, speculation). `BatchWrite.commit(messages)` runs once on the driver with the messages from **one successful attempt per partition** (Spark chooses) and publishes atomically (rename, metadata commit). Output of unused attempts is cleaned with `abort`. Exactly-once therefore requires: tasks write only to staging, publishing only in the driver's job commit, which must be atomic/idempotent. Publishing directly from `DataWriter.commit` duplicates data under speculation.
+
+**12. [Advanced] A `ForeachWriter` writes to a database; after a failure and restart you see duplicates. Explain and fix.**
+
+On restart Spark replays the last uncommitted micro-batch with the same offsets (the offset log is written before processing, commit log after). Partitions that had already written in the failed attempt are written again with the same `(partitionId, epochId)`. Duplicates occur unless the sink is idempotent. Fix: in `open(partitionId, epochId)` check/record the pair in the target (return `false` if already committed), or write rows with deterministic primary keys and `UPSERT`, or use `foreachBatch` with `batch_id` dedup/Delta `txnVersion`. Also ensure deterministic partitioning (the same data per partitionId on replay requires deterministic upstream plan; avoid `rand()`/non-deterministic repartitioning in the stream).
+
+**13. [Intermediate] Why can a flame graph from `jstack` samples mislead compared to async-profiler?**
+
+Thread dumps are taken at safepoints; code in tight loops without safepoint polls (counted loops, intrinsics) is attributed to the next safepoint, skewing results (safepoint bias). Also inlined frames and native frames are lost, and the sampling rate is low. async-profiler uses `AsyncGetCallTrace` and `perf_events` signals, sampling anywhere, includes native/kernel frames, and has far lower overhead.
+
+**14. [Advanced] Your Spark job on Photon is slower than on the standard runtime for a particular pipeline. List plausible causes.**
+
+(1) UDF-bound: Python/Scala UDFs cause fallback and repeated row/columnar transitions around them. (2) Unsupported expressions force the Photon pipeline to terminate early, leaving a JVM stage plus conversion costs. (3) Small data (startup and JNI overhead dominate; the job is latency-bound). (4) I/O-bound: object-store latency, small files; Photon cannot speed network. (5) Memory shifts: off-heap sizing leaves less for non-Photon operators, causing spill. (6) Shuffle partitions mis-tuned. Check the Query Profile for non-Photon operator list and "Photon time" share and compare DBU cost/time, not just time.
+
+**15. [Advanced] How does an `Injected ColumnarRule` guarantee correctness when only some operators have native implementations?**
+
+`preColumnarTransitions` replaces supported operators with columnar equivalents (`supportsColumnar = true`, implementing `doExecuteColumnar`). Spark's `ApplyColumnarRulesAndInsertTransitions` inserts `ColumnarToRowExec` or `RowToColumnarExec` at boundaries where a row-based operator consumes columnar output or vice versa, so the plan remains valid. `postColumnarTransitions` can clean up redundant transitions (for example a `ColumnarToRow` followed by `RowToColumnar`). Fallback is per-operator; correctness depends on the native operator matching Spark's semantics (null ordering, overflow/ANSI mode, floating-point NaN comparisons, timezone handling), the main source of bugs in third-party accelerators.
+
+**16. [Intermediate] `spark.sql.extensions` is set in `spark.conf.set` after the session started; your rule never applies. Why?**
+
+Extensions are instantiated when the `SparkSession`'s `SessionState` is built (`SparkSession.Builder.getOrCreate` applies `spark.sql.extensions` to `SparkSessionExtensions` before the session state is created). Setting it later is ignored: it is a static SQL conf. Provide it via `--conf`, `SparkSession.builder.config(...)` on first creation, `spark-defaults.conf`, or cluster Spark config on Databricks.
+
+**17. [Advanced] What is HighlyCompressedMapStatus and why can it hurt skew handling?**
+
+When a shuffle has more than `spark.shuffle.minNumPartitionsToHighlyCompress` (2000) reduce partitions, each map task reports block sizes as a single average of non-empty blocks plus a bitmap of empty blocks (instead of one byte-encoded size per block). The scheduler, fetch logic (`maxSizeInFlight`, deciding remote fetch to disk via `spark.reducer.maxReqSizeShuffleToMem`) and AQE statistics then see averages; large skewed blocks can be underestimated, causing OOM in fetch buffers. Mitigations: fewer shuffle partitions (AQE coalescing), `spark.shuffle.accurateBlockThreshold` (default 100MB; blocks above it are recorded accurately), and `spark.shuffle.accurateBlockSkewedFactor`.
+
+**18. [Advanced] Explain why `rdd.checkpoint()` without `cache()` doubles computation.**
+
+Checkpointing is executed as a **separate job** after the action that first materializes the RDD: it recomputes the RDD from lineage and writes it to reliable storage, because the data was not retained by the first job. Persisting first makes the checkpoint job read from cache blocks. For DataFrames, `df.checkpoint(eager=True)` runs an immediate job; `localCheckpoint` avoids reliable storage but loses fault tolerance (executor loss means failure of the job, not recompute).
+
+**19. [Intermediate] When would you choose `foreachBatch` over `foreach(ForeachWriter)` for a custom streaming sink?**
+
+Choose `foreachBatch` when the target has a batch or bulk API (JDBC batch inserts, Delta `MERGE`, bulk REST endpoints) or when you need several sinks per micro-batch: you get a full DataFrame, can reuse batch writers, and dedupe on one `batch_id`. Choose `foreach` when writes are naturally per row (key-value `SET`/`PUT`), when you need the continuous trigger (which does not support `foreachBatch`), or when you want per-partition connection lifecycle control via `open`/`close`. Both are at-least-once by default; idempotency comes from `batch_id` or `(partitionId, epochId)` dedup in the target.
+
+**20. [Intermediate] When is the Python Data Source API the right tool, and when should you write a Scala DSv2 connector instead?**
+
+The Python API (Spark 4.0) is ideal for REST/SaaS/API sources and sinks where the bottleneck is the remote system and the team works in Python: it needs no JVM build, and partitions map cleanly to pages or ID ranges. It runs inside Python workers, so every row pays Python-to-JVM conversion, and pushdown support is limited. For high-volume file or database formats, or when you need column/filter/aggregate pushdown, statistics for the optimizer, reported partitioning (storage-partitioned joins) or columnar readers, write a Scala/Java DSv2 connector.
+
+**21. [Advanced] Why does Spark refuse to let execution memory be evicted by storage, while allowing the opposite?**
+
+Cached blocks are recomputable or reloadable: dropping them only costs time, and Spark knows how to rebuild them from lineage or disk. Execution memory holds the live state of a running operator (a partially built hash table or sort buffer). Spark cannot take it away from a task safely; the only safe way to release it is for the operator itself to spill. So storage borrows execution memory opportunistically and gives it back by eviction, but execution is never forcibly shrunk, and the `storageFraction` floor exists only to protect a minimum amount of cache from churn.
+
+**22. [Intermediate] A teammate sets `spark.memory.fraction=0.9` to "fix" executor OOMs. What do you tell them?**
+
+It usually makes OOMs worse. A larger unified region shrinks user memory, the unmanaged part of the heap where UDF objects, deserialized broadcasts, and Spark's own metadata live; Spark-managed execution already spills instead of crashing, so the OOMs typically come from the unmanaged side. Diagnose first: heap OOM with a huge record or skewed `collect_list` needs skew fixes or more partitions; container kills (exit 137) need more `memoryOverhead` or `pyspark.memory`; heavy spill needs more memory per task (fewer cores per executor or more partitions).
+
+---
+
+## References
 
 - Spark Tuning guide (memory management, GC, serialization): https://spark.apache.org/docs/latest/tuning.html
 - Spark Configuration (memory, scheduling, shuffle, barrier, broadcast): https://spark.apache.org/docs/latest/configuration.html

@@ -1,5 +1,7 @@
 # Module 09 — Databricks Workflows and Jobs
 
+> **TLDR:** How Databricks Jobs orchestrate multi-task pipelines (task types, triggers, dependencies, parameters, retries, repair, policies, monitoring, APIs, Airflow and cost) and how to make every run idempotent and recoverable.
+
 ## What you'll be able to do
 
 - Model a pipeline as a multi-task Databricks job: choose task types, dependencies, run-if conditions, parameters and compute.
@@ -9,34 +11,41 @@
 - Drive jobs from the CLI, REST API, SDK, Asset Bundles and Apache Airflow.
 - Analyse job cost and choose between job compute, all-purpose and serverless.
 
-Prerequisites: Module 08 (platform, clusters, CLI/REST), Module 07 (streaming triggers), Module 06 (Delta). Naming note: Databricks has been rebranding Workflows and Delta Live Tables under "Lakeflow" (Lakeflow Jobs, Lakeflow Declarative Pipelines). The underlying Jobs API and concepts are unchanged; this page uses "Workflows/Jobs" and "DLT pipeline", and flags where the UI naming may differ.
+Prerequisites: [Module 08 (platform, clusters, CLI/REST)](08-databricks-platform.md), [Module 07 (streaming triggers)](07-structured-streaming.md), [Module 06 (Delta Lake)](06-delta-lake.md). Follow-ups: [Module 10 (data engineering patterns)](10-data-engineering-patterns.md), [Module 13 (monitoring and observability)](13-monitoring-and-observability.md).
 
-## Table of contents
+Naming note: Databricks has been rebranding Workflows and Delta Live Tables under "Lakeflow" (Lakeflow Jobs, Lakeflow Declarative Pipelines). The underlying Jobs API and concepts are unchanged; this page uses "Workflows/Jobs" and "DLT pipeline", and flags where the UI naming may differ. Field names below are from the Jobs API 2.1/2.2 JSON; limits and newer fields change often, so treat any number marked "verify" as a pointer to the docs, not a fact to memorise.
 
-1. [Workflows overview](#1-databricks-workflows-overview--multi-task-jobs)
-2. [Task types](#2-task-types--notebook-python-script-jar-sql-delta-live-tables-dbt)
-3. [Job scheduling](#3-job-scheduling--cron-continuous-file-arrival-triggers)
-4. [Task dependencies](#4-task-dependencies--linear-fan-out-fan-in-dags)
-5. [Job parameters and widgets](#5-job-parameters-and-widgets)
-6. [Retries, timeouts and error handling](#6-retries-timeouts-and-error-handling)
-7. [Cluster policies](#7-cluster-policies--controlling-cluster-configuration-at-scale)
-8. [Monitoring jobs](#8-monitoring-jobs--run-history-email-alerts-webhooks)
-9. [Multi-task best practices](#9-multi-task-job-best-practices--modular-notebooks-idempotency)
-10. [CLI and REST API](#10-running-jobs-via-cli-and-rest-api)
-11. [Airflow integration](#11-orchestration-with-apache-airflow--databricks-operator)
-12. [Cost management](#12-cost-management--job-cluster-vs-all-purpose-cluster-trade-offs)
-13. [Deep-dive Q&A](#deep-dive-qa)
-14. [Worked examples](#worked-examples)
-15. [Cheat sheet](#cheat-sheet)
-16. [Quiz](#quiz)
-17. [Scenario-based problems](#scenario-based-problems)
-18. [References](#references)
+How to read this module: sections 1-6 are the job model (what a job is, how it starts, how tasks depend on each other, how it fails and recovers). Sections 7-8 are governance and operations. Sections 9-12 are engineering practice (idempotency, automation, Airflow, cost). The worked examples and scenarios combine everything; the review questions at the end are interview-style.
 
 ---
 
-# Core concepts
+## The mental model in one picture
 
-## 1. Databricks Workflows overview — multi-task jobs
+Three ideas explain most job behaviour:
+
+1. **The scheduler lives in the control plane, the work runs in the compute plane.** The Jobs service evaluates triggers, creates a run, resolves parameters and dynamic values, and asks for compute (a job cluster, a SQL warehouse, serverless, or a pipeline update). Your code never runs in the control plane; it only reports state back. That is why a job can be "running" (waiting for a cluster) while nothing of yours has executed yet, and why cluster launch failures look different from code failures.
+2. **A run is a snapshot.** When a run starts, it freezes the job settings and the resolved parameters. Editing the job afterwards does not change an in-flight run, and a repair run reuses the original snapshot unless you override parameters.
+3. **Every task attempt starts from the top.** There is no checkpoint inside a notebook or a wheel entry point. Retries, repairs and duplicate triggers all mean "execute this task body again", so correctness comes from idempotent writes, not from the scheduler.
+
+```mermaid
+sequenceDiagram
+    participant T as "Trigger (cron, file, table, API)"
+    participant J as "Jobs service (control plane)"
+    participant C as "Compute (job cluster / serverless / warehouse)"
+    participant D as "Delta tables (UC)"
+    T->>J: fire
+    J->>J: check max_concurrent_runs and queue
+    J->>J: create run, resolve parameters
+    J->>C: provision compute for ready tasks
+    C->>D: task reads and writes data
+    C-->>J: task state, task values, output
+    J->>J: evaluate depends_on and run_if
+    J-->>T: run result, notifications
+```
+
+---
+
+## 1. Workflows overview: multi-task jobs
 
 A **job** is the unit of orchestration: a named collection of **tasks** (a DAG), triggers, parameters, compute definitions, notifications, permissions and a `run_as` identity. A **run** is one execution of a job; each task in a run has its own **task run** with its own state, logs, output and (optionally) compute.
 
@@ -105,11 +114,23 @@ A minimal two-task job definition:
 
 Dynamic value references use `{{ ... }}` templating: `{{job.id}}`, `{{job.run_id}}`, `{{job.start_time.iso_date}}`, `{{job.parameters.name}}`, `{{tasks.<task_key>.values.<key>}}`, `{{tasks.<task_key>.result_state}}`, `{{task.name}}`, `{{task.run_id}}`, `{{job.trigger.type}}`. (Check docs for the current reference list; names are stable but additions occur.)
 
-Workflows vs alternatives: DLT/Lakeflow pipelines handle table-level dependencies declaratively within a pipeline; Workflows orchestrate heterogeneous steps (notebooks, SQL, pipelines, dbt, Python wheels, other jobs). Airflow/ADF/Step Functions can call Databricks jobs when you need cross-system orchestration (section 11).
+Dynamic values are resolved by the Jobs service when the task starts, as plain strings. A typo such as `{{job.parameter.run_date}}` is a common source of confusing failures, so check the resolved parameters on the task run page first when a task behaves oddly.
+
+### Workflows vs alternatives
+
+The question to ask is "at what granularity are the dependencies?"
+
+| Tool | Dependency unit | Choose it when |
+|---|---|---|
+| DLT / Lakeflow declarative pipeline | Tables (datasets) inside one pipeline | The pipeline is mainly SQL/DataFrame transformations and you want the engine to infer order, manage checkpoints and enforce expectations |
+| Databricks Jobs | Tasks (notebooks, wheels, SQL, pipelines, dbt, other jobs) | Mixed steps inside Databricks, native triggers, shared compute, repair runs |
+| Airflow / ADF / Step Functions | Whole jobs and non-Databricks systems | Cross-system dependencies, an existing org-wide scheduler, or calendar-style backfills (section 11) |
+
+These layer rather than compete: a typical production setup is an Airflow DAG (or a native trigger) starting one Databricks job, whose tasks include a DLT pipeline update, some SQL and a notification step.
 
 ---
 
-## 2. Task types — notebook, Python script, JAR, SQL, Delta Live Tables, dbt
+## 2. Task types
 
 | Task type | Key fields | Where it runs | Parameter passing | Notes |
 |---|---|---|---|---|
@@ -186,9 +207,20 @@ Gotchas by type:
 - **SQL tasks** can only run on SQL warehouses (serverless recommended for latency-sensitive).
 - **Run job**: the parent waits; failures propagate; avoid deep nesting for observability.
 
+### Choosing a task type
+
+- **Python wheel** for production business logic: versioned artefact, unit-testable, explicit entry point, no hidden notebook state. The cost is a build step (bundles handle it).
+- **Notebook** for exploratory or glue steps and for teams that live in notebooks. Keep them thin: read widgets, call a function from a package, set task values.
+- **SQL task on a warehouse** for pure SQL transformations and Gold marts: no cluster start-up, Photon by default, and analysts can own the file.
+- **Pipeline task** when the transformations are already a DLT pipeline; the job only schedules and sequences it.
+- **dbt task** when the transformation layer is a dbt project; the job adds triggers, retries and alerting around `dbt build`.
+- **Condition / for-each / run-job** are control flow, not compute. Use them instead of writing orchestration logic (loops, `if` on counts, calling other jobs via REST) inside a notebook, so that each branch or iteration is visible, retryable and repairable on its own.
+
+A notebook can call another notebook with `dbutils.notebook.run(path, timeout, args)`. That runs the child as an ephemeral job on the same cluster, but the scheduler cannot see, retry or repair it individually. Prefer real tasks with `depends_on`; reserve `dbutils.notebook.run` for small dynamic cases.
+
 ---
 
-## 3. Job scheduling — cron, continuous, file arrival triggers
+## 3. Scheduling and triggers
 
 Triggers (choose one style per job):
 
@@ -236,6 +268,37 @@ Quartz requires `?` in exactly one of day-of-month/day-of-week. Timezone matters
 
 Run a downstream job when upstream UC tables change; for Delta tables, the trigger evaluates new table versions. Same debounce settings; decouples teams (no cross-job cron alignment) and is preferable to "sleep until data lands" logic.
 
+```json
+"trigger": {
+  "pause_status": "UNPAUSED",
+  "table_update": {"table_names": ["prod.silver.orders", "prod.silver.customers"],
+                   "condition": "ALL_UPDATED",
+                   "wait_after_last_change_seconds": 300}
+}
+```
+
+`ALL_UPDATED` waits until every listed table has a new version since the last triggered run (a join of two upstreams); `ANY_UPDATED` fires on the first. The run-as identity needs read access to the tables. Like file arrival, the trigger tells you *that* something changed, not *what*: read changes with Delta change data feed or a streaming read of the table with a checkpoint.
+
+### Periodic trigger
+
+```json
+"trigger": {"pause_status": "UNPAUSED", "periodic": {"interval": 4, "unit": "HOURS"}}
+```
+
+Use it when "every N hours" matters more than wall-clock alignment, and you do not want to reason about cron syntax or DST.
+
+### Choosing a trigger
+
+| Situation | Trigger | Why |
+|---|---|---|
+| Upstream delivers at a fixed, reliable time; consumers expect a fixed refresh | Cron in UTC | Predictable, easy SLA |
+| Files land at unpredictable times in cloud storage | File arrival + Auto Loader `availableNow` | Event-driven, no polling code, cost tracks data volume |
+| Another team's Delta table feeds yours | Table update | Removes cross-team time coupling |
+| Sub-minute to few-minute latency, data always flowing | Continuous job with a streaming query | One long-lived run; restart with backoff |
+| Ad hoc, backfills, external orchestration | `run-now` via API/CLI/Airflow | Caller controls parameters |
+
+The most common design mistake is a cron schedule that silently assumes upstream timing (Scenario 6). If you can name the event that makes the data ready, trigger on that event.
+
 ### Continuous jobs
 
 For streaming pipelines: one active run at a time; if it fails, Databricks restarts it with **exponential backoff** (retry delay doubles up to a cap, resets after a period of stable running; exact parameters in docs). `max_concurrent_runs` is fixed at 1 for continuous jobs; task retry settings are not available/applicable as the whole run is restarted (check docs for your mode). Updating a continuous job restarts the run; use rolling-style deployments carefully. Note: a continuous job pins compute 24x7.
@@ -248,7 +311,7 @@ Trigger types are visible in `{{job.trigger.type}}` (`PERIODIC`, `ONE_TIME`, `RE
 
 ---
 
-## 4. Task dependencies — linear, fan-out, fan-in DAGs
+## 4. Task dependencies and DAGs
 
 Dependencies are declared on the downstream task: `depends_on: [{"task_key": "A"}, ...]`. The graph must be acyclic.
 
@@ -269,6 +332,25 @@ Diamond + branch:
                                     false -> notify_empty
 ```
 
+A realistic production DAG combines all of these: fan-out after a shared Silver layer, a quality gate implemented as a condition task, and a failure handler and audit step that run regardless of outcome.
+
+```mermaid
+flowchart LR
+    ingest["ingest (bronze)"] --> silver
+    silver --> validate
+    validate --> gate{"n_bad == 0?"}
+    gate -- "true" --> gold_sales
+    gate -- "true" --> gold_finance
+    gate -- "false" --> quarantine_alert["alert and quarantine"]
+    gold_sales --> publish
+    gold_finance --> publish
+    publish --> audit["audit (run_if NONE_FAILED)"]
+    quarantine_alert --> audit
+    silver -.-> on_fail["notify_failure (run_if AT_LEAST_ONE_FAILED)"]
+```
+
+The scheduler starts a task as soon as all of its dependencies are in a terminal state and its `run_if` is satisfied; there is no global "stage" barrier. Independent branches therefore run in parallel, limited only by compute.
+
 ### `run_if` conditions
 
 Each task's `run_if` decides if it runs once dependencies are *done*:
@@ -288,7 +370,7 @@ Each task's `run_if` decides if it runs once dependencies are *done*:
  "notebook_task": {"notebook_path": "/Workspace/ops/notify", "base_parameters": {"run_id": "{{job.run_id}}"}}}
 ```
 
-Task states relevant to the DAG: `SUCCESS`, `FAILED`, `TIMEDOUT`, `CANCELED`, `UPSTREAM_FAILED`, `UPSTREAM_CANCELED`, `EXCLUDED` (a branch not taken), `SUCCESS_WITH_FAILURES` (job-level when some tasks with non-blocking failures). A task whose dependencies failed and has default `run_if` becomes `UPSTREAM_FAILED` (not run, not retried).
+Task states relevant to the DAG: `SUCCESS`, `FAILED`, `TIMEDOUT`, `CANCELED`, `UPSTREAM_FAILED`, `UPSTREAM_CANCELED`, `EXCLUDED` (a branch not taken). A task whose dependencies failed and has default `run_if` becomes `UPSTREAM_FAILED` (not run, not retried). At the run level, Databricks also reports a "succeeded with failures" style result when some tasks failed but the run's leaf tasks succeeded (for example, a failure was handled by an `AT_LEAST_ONE_FAILED` task); check the docs for the exact rule, and do not rely on it for alerting without testing.
 
 ### Condition (if/else) tasks
 
@@ -355,6 +437,29 @@ Retries and repair retain the original parameters unless you override them in th
 
 ## 6. Retries, timeouts and error handling
 
+### Run and task lifecycle
+
+Every run and task run has a `life_cycle_state` (where it is in its life) and, once finished, a `result_state` (how it ended). Most confusion about "why didn't my alert fire" or "why did it not retry" comes from mixing them up.
+
+```mermaid
+stateDiagram-v2
+    [*] --> QUEUED: concurrency limit hit, queue enabled
+    [*] --> PENDING: trigger accepted
+    QUEUED --> PENDING
+    PENDING --> RUNNING: compute ready
+    PENDING --> INTERNAL_ERROR: compute or platform failure
+    RUNNING --> TERMINATING
+    TERMINATING --> TERMINATED
+    TERMINATED --> WAITING_FOR_RETRY: failed and retries left
+    WAITING_FOR_RETRY --> PENDING
+    [*] --> SKIPPED: concurrency limit hit, no queue
+    TERMINATED --> [*]
+    SKIPPED --> [*]
+    INTERNAL_ERROR --> [*]
+```
+
+`result_state` is then one of `SUCCESS`, `FAILED`, `TIMEDOUT`, `CANCELED`, `UPSTREAM_FAILED`, `UPSTREAM_CANCELED`, `EXCLUDED` and a few others (check the API reference for the full enum). Polling code should wait for a terminal life-cycle state (`TERMINATED`, `SKIPPED`, `INTERNAL_ERROR`) and then inspect `result_state`; checking only `result_state == "FAILED"` misses timeouts, cancellations and internal errors.
+
 ### Task-level retries and timeouts
 
 ```json
@@ -379,7 +484,7 @@ Behaviour details:
 - A retry **re-runs the task on the same cluster** if a job cluster is shared and still alive (cluster start failure, however, is retried with a new cluster). A task retry re-executes the entire notebook; it does not resume mid-notebook. Design for re-execution (idempotency).
 - Retries consume the cluster time and appear as attempts (`attempt_number`) of the same task run. Notifications `on_failure` are sent after the final attempt by default (a setting can notify on each failed attempt: `notification_settings.no_alert_for_...` options and `on_start`/`on_success`/`on_failure`/`on_duration_warning_threshold_exceeded`/`on_streaming_backlog_exceeded` event types exist).
 - Not everything is retryable cheaply: a deterministic bug fails again; limit retries to transient failure classes (cloud/spot/capacity, network, rate limit) with sufficient interval (spot reclamation or API throttling resolves in minutes). Use exponential retry inside the code for external calls rather than whole-task retries.
-- **Run failure policy**: when a task fails (after retries), downstream tasks with `ALL_SUCCESS` become `UPSTREAM_FAILED`; independent branches continue running to completion (the job does not abort other branches). The job result is `FAILED` if any task failed (unless `SUCCESS_WITH_FAILURES` conditions via run_if handlers... see docs).
+- **Run failure policy**: when a task fails (after retries), downstream tasks with `ALL_SUCCESS` become `UPSTREAM_FAILED`; independent branches continue running to completion (the job does not abort other branches). The run normally ends `FAILED`; the exception is the "succeeded with failures" case described in section 4, where handler tasks make the leaf tasks succeed. If you want on-call to be paged, make sure the handler itself raises after notifying, or alert at task level.
 - **Repair run**: rerun failed and dependent tasks:
 
 ```bash
@@ -426,7 +531,7 @@ Continuous jobs restart with backoff; streaming query failures should surface as
 
 ---
 
-## 7. Cluster policies — controlling cluster configuration at scale
+## 7. Cluster policies
 
 A **cluster policy** is a JSON document that restricts and prefills compute attributes for users/groups who have `CAN_USE` on it. Applied when creating all-purpose clusters, job clusters, pools, DLT pipelines (policy family for pipelines) and (with policy support) warehouses via other mechanisms; **serverless budget policies** are a separate cost-attribution mechanism.
 
@@ -473,7 +578,8 @@ Notes:
 - Manage as code (Terraform `databricks_cluster_policy`, bundles) with review. Test as a non-admin because admins bypass nothing but may see more options.
 
 ```bash
-databricks cluster-policies create --json @job_policy.json
+# the create payload wraps the policy document as a JSON *string* in "definition"
+databricks cluster-policies create --json "$(jq -n --arg d "$(cat job_policy.json)" '{name: "job-compute", definition: $d}')"
 databricks permissions set cluster-policies <policy-id> --json '{"access_control_list":[{"group_name":"data-eng","permission_level":"CAN_USE"}]}'
 ```
 
@@ -481,7 +587,7 @@ Cost link: policies are the primary control for cost guardrails: restrict instan
 
 ---
 
-## 8. Monitoring jobs — run history, email alerts, webhooks
+## 8. Monitoring and alerting
 
 ### Run history and metrics
 
@@ -490,14 +596,24 @@ Cost link: policies are the primary control for cost guardrails: restrict instan
 - **System tables** (UC `system` catalog; names are evolving, verify the schema reference): `system.lakeflow.jobs` (definitions), `system.lakeflow.job_run_timeline` (run start/end/result/trigger), `system.lakeflow.job_task_run_timeline`, `system.billing.usage` with `usage_metadata.job_id` / `job_run_id`, `system.compute.node_timeline` (utilisation).
 
 ```sql
--- Failure rate and p95 duration per job over 30 days
+-- Failure rate and p95 duration per job over 30 days.
+-- Long runs are split into several time-sliced rows, so collapse to one row per run first.
+WITH runs AS (
+  SELECT workspace_id, job_id, run_id,
+         min(period_start_time) AS started,
+         max(period_end_time)   AS ended,
+         max(result_state)      AS result_state      -- only the final slice carries it
+  FROM system.lakeflow.job_run_timeline
+  WHERE period_start_time >= current_timestamp() - INTERVAL 30 DAYS
+  GROUP BY ALL
+)
 SELECT job_id,
-       COUNT(*) AS runs,
-       SUM(CASE WHEN result_state = 'FAILED' THEN 1 ELSE 0 END) AS failed,
-       percentile(unix_timestamp(period_end_time) - unix_timestamp(period_start_time), 0.95) AS p95_seconds
-FROM system.lakeflow.job_run_timeline
-WHERE period_start_time >= current_timestamp() - INTERVAL 30 DAYS
-  AND result_state IS NOT NULL
+       count(*)                            AS runs,
+       count_if(result_state = 'FAILED')   AS failed,
+       round(count_if(result_state = 'FAILED') / count(*), 3) AS failure_rate,
+       percentile(unix_timestamp(ended) - unix_timestamp(started), 0.95) AS p95_seconds
+FROM runs
+WHERE result_state IS NOT NULL                     -- finished runs only
 GROUP BY job_id
 ORDER BY failed DESC;
 
@@ -508,7 +624,7 @@ WHERE usage_date >= current_date() - 30 AND usage_metadata.job_id IS NOT NULL
 GROUP BY ALL ORDER BY dbus DESC LIMIT 20;
 ```
 
-(The `job_run_timeline` rows are time-sliced periods; aggregate by `run_id` first for exact per-run duration. Column names should be verified.)
+(`job_run_timeline` rows are time-sliced periods, which is why the query aggregates by `run_id` first; a naive per-row percentile measures slices, not runs. Verify column names against the system tables reference for your workspace.)
 
 ### Notifications
 
@@ -547,7 +663,7 @@ Destinations: email addresses (and groups), **notification destinations** (admin
 
 ---
 
-## 9. Multi-task job best practices — modular notebooks, idempotency
+## 9. Multi-task best practices and idempotency
 
 Structure and code:
 
@@ -597,7 +713,7 @@ Operational practices: tags on jobs (owner, tier, cost center); documented runbo
 
 ---
 
-## 10. Running jobs via CLI and REST API
+## 10. CLI, REST API, SDK and bundles
 
 ### CLI (Databricks CLI, Go)
 
@@ -667,13 +783,70 @@ Things to know:
 - `run-now` returns immediately with `run_id` (the API itself is async); the `idempotency_token` makes retried POSTs return the same run.
 - `runs/get-output` needs the **task** run id for multi-task jobs (the top-level job run has no output); output size is limited (about 5 MB for notebook results).
 - `runs/submit` creates an anonymous one-off run (not tied to a job; shows in history, with `run_name`); suited to CI integration tests and orchestrators. Retention and permission differ from defined jobs.
-- Use SDK waiters (`w.jobs.run_now(...).result()`) instead of hand-rolled polling.
+- Use SDK waiters (`w.jobs.run_now(...).result()`) instead of hand-rolled polling (see below).
 - Auth for automation: OAuth M2M service principal; avoid personal PATs.
 - API pagination (`page_token`, `has_more`, `expand_tasks`) for `jobs/list` and `runs/list`.
 
+### Python SDK
+
+The Databricks SDK for Python (`databricks-sdk`) wraps the same REST API with typed request objects, unified authentication (environment variables, config profiles, OAuth) and built-in retries for throttling. It is the better choice than raw `requests` for anything beyond a one-off script.
+
+```python
+from datetime import timedelta
+from databricks.sdk import WorkspaceClient
+from databricks.sdk.service import jobs
+
+w = WorkspaceClient()   # picks up DATABRICKS_HOST + OAuth/PAT from env or ~/.databrickscfg
+
+# Create a two-task job. With no compute spec, notebook tasks run on serverless
+# where serverless jobs are enabled; otherwise add job_clusters / job_cluster_key.
+created = w.jobs.create(
+    name="orders-etl-sdk",
+    max_concurrent_runs=1,
+    parameters=[jobs.JobParameterDefinition(name="run_date", default="{{job.start_time.iso_date}}")],
+    tasks=[
+        jobs.Task(task_key="bronze",
+                  notebook_task=jobs.NotebookTask(notebook_path="/Workspace/etl/bronze")),
+        jobs.Task(task_key="silver",
+                  depends_on=[jobs.TaskDependency(task_key="bronze")],
+                  notebook_task=jobs.NotebookTask(notebook_path="/Workspace/etl/silver")),
+    ],
+)
+
+# Trigger and block until a terminal state (raises on timeout).
+run = w.jobs.run_now(job_id=created.job_id,
+                     job_parameters={"run_date": "2026-01-01"},
+                     idempotency_token="orders-2026-01-01").result(timeout=timedelta(hours=2))
+
+print(run.state.result_state)
+for t in run.tasks:
+    print(t.task_key, t.state.result_state, t.run_id)
+```
+
+```text
+RunResultState.SUCCESS
+bronze RunResultState.SUCCESS 1122334455
+silver RunResultState.SUCCESS 1122334466
+```
+
+(Run ids are illustrative.) The waiter returns when the run reaches a terminal life-cycle state; a run that ends `FAILED` is returned rather than raised in many SDK versions, so always check `result_state` explicitly.
+
+### Asset Bundles and CI/CD
+
+Jobs created by clicking in the UI drift: nobody knows which version of the DAG is in production or who changed the cluster size. **Databricks Asset Bundles** (`databricks.yml`) keep the job definition, the code it runs and per-environment settings together in Git, and the CLI deploys them:
+
+```bash
+databricks bundle validate -t dev          # schema and reference checks
+databricks bundle deploy   -t dev          # uploads code, creates/updates the job (dev-prefixed, paused schedules)
+databricks bundle run orders_etl -t dev --params run_date=2026-01-01
+databricks bundle deploy   -t prod         # from CI, authenticated as a service principal
+```
+
+Key behaviours: `mode: development` prefixes resource names with the user and pauses schedules so dev copies never fire on their own; `mode: production` adds checks for production-safe settings (for example around `run_as` and permissions) and marks the deployed job as managed by the bundle so UI edits are discouraged or locked. A typical CI pipeline runs unit tests, `bundle validate`, deploys to a staging target, runs an integration job (`bundle run`), and only then deploys to prod. Example 1 shows a full bundle.
+
 ---
 
-## 11. Orchestration with Apache Airflow + Databricks operator
+## 11. Orchestrating with Apache Airflow
 
 Use Airflow when pipelines span many systems, you already standardise on it, or you need advanced scheduling/backfill semantics. Provider: `apache-airflow-providers-databricks`.
 
@@ -686,7 +859,7 @@ Connection: Airflow Connection `databricks_default` (`Databricks` type) with hos
 | `DatabricksRunNowOperator` | `jobs/run-now` | Trigger an existing job (preferred: job logic managed in Databricks/bundles) |
 | `DatabricksSubmitRunOperator` | `jobs/runs/submit` | One-off run with inline spec |
 | `DatabricksWorkflowTaskGroup` + `DatabricksNotebookOperator` | Creates a Databricks job from Airflow tasks | Run Airflow-defined tasks as a single multi-task Databricks job (shared job cluster, repair from Airflow) |
-| `DatabricksSqlOperator`, `DatabricksCopyIntoOperator`, `DatabricksSqlSensor`, `DatabricksPartitionSensor`, `DatabricksTableChangesSensor` | SQL warehouses | SQL and sensors |
+| `DatabricksSqlOperator`, `DatabricksCopyIntoOperator`, `DatabricksSqlSensor`, `DatabricksPartitionSensor` | SQL warehouses | SQL and sensors |
 | `DatabricksReposUpdateOperator` etc. | Repos API | |
 
 ```python
@@ -704,7 +877,7 @@ with DAG("orders_daily", start_date=datetime(2026, 1, 1), schedule="0 2 * * *",
         databricks_conn_id="databricks_default",
         job_id=1234,
         job_parameters={"run_date": "{{ ds }}"},
-        idempotency_token="orders-etl-{{ ds }}-{{ try_number }}",   # same token per Airflow try
+        idempotency_token="orders-etl-{{ ds }}-{{ ti.try_number }}",   # one token per Airflow try
         polling_period_seconds=60,
         wait_for_termination=True,
         deferrable=True,              # frees the worker slot while waiting (needs triggerer)
@@ -726,7 +899,7 @@ Design considerations:
 
 ---
 
-## 12. Cost management — job cluster vs all-purpose cluster trade-offs
+## 12. Cost management
 
 ### Cost model
 
@@ -791,89 +964,9 @@ Unit economics: track cost per run, cost per TB processed, and cost per output r
 
 ---
 
-# Deep-dive Q&A
+## Worked examples
 
-**Q1 (Intermediate). What is the difference between `jobs/run-now` and `jobs/runs/submit`?**
-
-`run-now` triggers a run of an existing, persisted job definition: it has permissions, schedule, notifications, history under the job and repair support. `runs/submit` creates a one-time anonymous run from an inline spec with no job object; it appears in the runs list (with a `run_name`), but has no reusable definition. Use `run-now` for production pipelines; `submit` for CI smoke tests or orchestrators that own the full spec. Both accept idempotency tokens.
-
-**Q2 (Intermediate). A task fails after its second retry. What happens to downstream tasks and to independent branches?**
-
-Downstream tasks with the default `run_if=ALL_SUCCESS` are not run and end `UPSTREAM_FAILED`. Independent branches continue and finish; the job run is marked `FAILED`. Tasks with `run_if` of `ALL_DONE` or `AT_LEAST_ONE_FAILED` do run (cleanup/alerting). To rerun, use **repair run** for the failed task; it re-executes it and its dependants only, reusing outputs of successful tasks.
-
-**Q3 (Advanced). Why can a retry produce duplicate data and how do you design against it?**
-
-A retry re-executes the entire task from the start. If the first attempt committed some output (an append, an API call, a file drop) before failing, the retry repeats it. Design tasks as idempotent: write with `MERGE` on a key, `replaceWhere`/partition overwrite for the run's slice, or `txnAppId/txnVersion`; use checkpointed ingestion (Auto Loader/`COPY INTO`); key external calls with idempotency keys derived from `{{job.run_id}}`/parameters, not wall-clock. Also parameterise the date; `current_date()` makes a retry after midnight process the wrong day.
-
-**Q4 (Intermediate). Compare file arrival and table update triggers.**
-
-File arrival monitors a UC external location/volume path for new files and starts a run (debounced via `wait_after_last_change_seconds`, rate-limited via `min_time_between_triggers_seconds`); the run is not told which files arrived, so use checkpointed ingestion. Table update triggers on new versions of specified UC tables (any or all updated), suited to chaining pipelines owned by different teams without time-based coupling. Both require UC and appropriate privileges for the run-as principal; neither replays missed events beyond what the current state shows.
-
-**Q5 (Advanced). Your cron job scheduled at `0 30 2 * * ?` in `America/New_York` did not run on one March Sunday and ran twice on one November Sunday. Why?**
-
-DST: on spring-forward 02:30 local does not exist; on fall-back 01:00-02:00 repeats. Depending on scheduler semantics the job was skipped/shifted or ran in both instances of an hour. Mitigation: schedule in UTC for pipeline jobs; ensure tasks are idempotent and date-parameterised so a duplicate run is harmless, and `max_concurrent_runs=1` prevents overlap. Add a freshness alert so a skipped run is detected.
-
-**Q6 (Intermediate). When would you use a for-each task instead of generating tasks programmatically?**
-
-For-each handles a dynamic list (from a parameter or a previous task's value) with a bounded `concurrency` and a single nested task template, giving per-iteration run status, retries and repair without redefining the job. Programmatic generation (bundle templating, Python/Jinja) produces a static DAG visible at deploy time, with per-table custom dependencies. Use for-each for homogeneous work over a dynamic set (loading N tables); static tasks when each unit has distinct dependencies or compute.
-
-**Q7 (Advanced). Explain how a shared job cluster behaves across tasks and what can go wrong.**
-
-The first task that references `job_cluster_key` starts the cluster; subsequent tasks reuse it concurrently or sequentially; it terminates after the last dependent task completes. Pitfalls: concurrent tasks compete for the same executors (one heavy notebook can starve others); library installs and Spark conf are cluster-wide, so a notebook-scoped `%pip` is safer than cluster libs when tasks need conflicting versions; a cluster failure fails all in-flight tasks; temp views and cached data are per-notebook and are not a data-passing mechanism; memory leaks accumulate across tasks in the same driver JVM; autoscaling reacts to aggregate load. If isolation matters, give heavy tasks their own cluster keys.
-
-**Q8 (Intermediate). What is `max_concurrent_runs` and what happens when the limit is hit?**
-
-It caps simultaneously active runs of one job (default 1). Without queueing, a new trigger (e.g. scheduled) is skipped, creating a `SKIPPED` run; with `queue.enabled=true` runs wait FIFO (with a limit/TTL on queue time per docs). Choose `1` + queue when overlap would corrupt state (non-idempotent writes) but you must not lose triggers; `>1` for independent parameterised runs (backfills).
-
-**Q9 (Advanced). How do cluster policies interact with jobs, and why might a job break after a policy change?**
-
-A job's `new_cluster` references `policy_id`; at run time the cluster spec is validated against the policy (forbidden attributes, ranges, allowlists, regexes, required tags) and the run-as/creator must have `CAN_USE`. If the policy later changes (e.g. removes an instance type or narrows `spark_version` regex) existing job definitions become non-compliant and cluster creation fails at the next run: "policy violation" errors. Mitigate by versioning policies, rolling out via test jobs, using policy compliance APIs to enforce/identify non-compliant definitions ahead of time, and defining policies in code with reviews.
-
-**Q10 (Intermediate). Why is `dbutils.notebook.exit("OK")` inside a `try/except` that swallows exceptions harmful?**
-
-It turns failures into SUCCESS: downstream tasks run on bad/missing data, no alert fires, and retries do not trigger. Fail loudly (raise), and use `exit` only to return a value on success.
-
-**Q11 (Advanced). You pass a list of 500 table names to a for-each task with concurrency 20 on a shared 8-node cluster; the job is slow and some iterations fail with OOM. Diagnose and fix.**
-
-Twenty concurrent iterations compete for 8 nodes' resources inside one driver: the driver hosts all notebook REPLs and all query planning (JVM heap pressure, `maxResultSize`, many Python REPL processes), executors are shared with FIFO scheduling and contention. Fix: lower `concurrency` (e.g. 4-6) to what the driver and cluster can support; use a bigger driver; run iterations on serverless or per-iteration job clusters if isolation is needed; batch small tables into a single notebook that loops with a thread pool; set `spark.scheduler.mode=FAIR` where appropriate; and examine skewed iterations to pick the cut.
-
-**Q12 (Intermediate). How can a downstream task consume a count computed upstream?**
-
-Upstream: `dbutils.jobs.taskValues.set(key="n_rows", value=n)`. Downstream: `dbutils.jobs.taskValues.get(taskKey="extract", key="n_rows", default=0, debugValue=0)` or template `{{tasks.extract.values.n_rows}}` in task parameters or in a condition task. Values are small JSON; large data should move through tables.
-
-**Q13 (Advanced). Describe how repair runs interact with parameters, compute and idempotency.**
-
-Repair creates a new repair attempt within the same run: selected tasks (failed + dependants, or an explicit list) execute again with the original job parameters unless overridden in the repair request; tasks that succeeded are not re-run and their outputs/task values remain available to dependents. Compute: job clusters are provisioned anew for repaired tasks. Idempotency matters because repaired tasks re-execute from scratch and may overlap with partial writes from the failed attempt. Watch for date-dependent logic (use parameters) and for external side effects. Repair history is visible and billed per attempt.
-
-**Q14 (Intermediate). What are the pros and cons of using Airflow to orchestrate Databricks vs Databricks Workflows alone?**
-
-Airflow: cross-system dependency graph, mature backfill/catch-up, existing org standard, rich operators/sensors, custom Python scheduling logic. Cons: another system to run, secrets/network between Airflow and Databricks, double retry semantics, shallower visibility of tasks inside a Databricks job, polling overhead (mitigated with deferrable operators). Workflows alone: native DAG, shared job clusters, repair runs, file/table triggers, UC lineage, no extra infra. Typical split: Airflow triggers one Databricks job per business pipeline; internal task DAG stays in Databricks.
-
-**Q15 (Advanced). A job has a `timeout_seconds` of 0 and sometimes hangs on a flaky upstream API for 18 hours. What changes do you make?**
-
-Set per-task `timeout_seconds` sized at ~2-3x the P99 runtime; consider `retry_on_timeout` only if safe; set the job-level timeout; add a `health` rule `RUN_DURATION_SECONDS` to alert before timeout; add client-side timeouts and bounded retries inside the code (`requests` timeouts; circuit breakers); add alerting on cost anomalies. A timeout is both an SLA and a cost control, since a hung cluster bills continuously.
-
-**Q16 (Intermediate). How should secrets and credentials be passed to job tasks?**
-
-Never as job parameters or widgets (visible in run metadata). Use secret scopes read inside the task (`dbutils.secrets.get`), UC service credentials/storage credentials, managed identities, and the job's `run_as` service principal. For `{{secrets/...}}` in cluster Spark conf, ensure the run-as identity can read the scope.
-
-**Q17 (Advanced). The job for a file-arrival trigger fires 40 times in an hour because small files drip in. How do you tame it?**
-
-Increase `wait_after_last_change_seconds` to debounce bursts and `min_time_between_triggers_seconds` to cap the frequency (e.g. 15 minutes); make the job drain *everything* currently available (Auto Loader `availableNow`) so many triggers collapse into effectively one batch of work; set `max_concurrent_runs=1` with the queue disabled so extra triggers are skipped rather than stacked (safe because each run processes all new data); and consider moving to a continuous or periodic schedule if arrival is constant.
-
-**Q18 (Intermediate). What is the effect of making a notebook task fail via an `assert` after writing data?**
-
-The data stays written (no automatic rollback), the task fails, and downstream tasks do not run. For atomicity either validate before publishing (write to staging, validate, then swap/merge) or implement quarantine. Delta time travel/`RESTORE` can roll back if needed.
-
-**Q19 (Advanced). A scheduled job on a classic job cluster started failing with "Cloud provider launch failure / insufficient capacity" at 02:00 daily. Options?**
-
-Capacity for the node type in the AZ is exhausted at that time. Use fleet instance types (flexible node types) or an allowlist plus `zone_id: auto` so Databricks picks an AZ with capacity; add on-demand fallback; use pools with pre-warmed nodes during the window; stagger schedules; configure `max_retries` with `min_retry_interval_millis` of several minutes (cluster start failures are retried); or move to serverless jobs. Also check cloud quotas (vCPU limits).
-
----
-
-# Worked examples
-
-## Example 1 — A production medallion job as a bundle with branching, quality gate and failure handler
+### Example 1: medallion job as a bundle with a quality gate
 
 ```yaml
 # databricks.yml (excerpt)
@@ -882,7 +975,8 @@ bundle:
 
 variables:
   catalog: {default: dev}
-  sp_app_id: {}
+  warehouse_id: {description: "SQL warehouse for the gold SQL task"}
+  sp_app_id: {description: "Application id of the prod service principal"}
 
 targets:
   dev:
@@ -956,7 +1050,8 @@ Under the hood and reasoning:
 - `bronze`/`silver` share the `etl` job cluster started by the first task; spot workers with an on-demand driver; retries (2, 2-minute spacing) cover transient spot/network issues, not logic errors.
 - The `validate` task counts violations and sets `n_bad` as a task value; the condition task branches. The untaken branch becomes `EXCLUDED`, and the `audit` task with `NONE_FAILED` runs whichever branch ran (it would be excluded under `ALL_SUCCESS`).
 - All writes in the wheel are idempotent (`replaceWhere` on `run_date` for silver, MERGE for bronze dedupe), so retries and repair runs are safe.
-- Production mode in a bundle deploys under the service principal, locks UI edits, and forbids per-user dev prefixes.
+- The prod target runs as a service principal (`run_as`); the dev target deploys a user-prefixed copy with paused schedules, so developers can iterate without touching production.
+- `warehouse_id` and `sp_app_id` have no defaults, so each target (or CI via `--var`) must supply them; `bundle validate` fails fast if they are missing.
 
 ```python
 # src/validate.py (task)
@@ -970,7 +1065,7 @@ dbutils.jobs.taskValues.set(key="n_bad", value=int(bad))
 
 Condition-task comparison note: values are compared as strings or numbers depending on operator; `EQUAL_TO` on `"0"` works for integer-valued dynamic references (verify with your version, use `GREATER_THAN` with numeric semantics where unsure).
 
-## Example 2 — File-arrival ingestion with Auto Loader and a debounced trigger
+### Example 2: file-arrival ingestion with Auto Loader
 
 ```python
 # ingest_task.py (Python script / notebook task) - idempotent, drains everything available
@@ -1002,7 +1097,7 @@ Job trigger:
 
 How it works: the trigger service detects changes in the external location and starts a run, debounced by 120 s of quiet and at most once per 10 min. The task does not need to know which files arrived: the Auto Loader checkpoint holds ingested-file state (RocksDB under the checkpoint) so even duplicate or overlapping triggers produce exactly-once ingestion. With `availableNow` the query processes the backlog in rate-limited micro-batches, then stops, so the job cluster terminates and cost tracks data volume. With a `NEW COLUMN` event, Auto Loader (`addNewColumns`) fails the stream once with `UnknownFieldException`; set `max_retries=1` on the task so the retry picks up the updated schema file automatically. Alerting: a freshness SQL alert on `max(_ingest_ts)` catches the case of no arrivals.
 
-## Example 3 — Airflow DAG triggering a Databricks job, then a conditional downstream publish
+### Example 3: Airflow DAG with a conditional publish
 
 ```python
 from datetime import datetime, timedelta
@@ -1029,23 +1124,25 @@ with DAG("orders_nightly", start_date=datetime(2026, 1, 1), schedule="0 2 * * *"
         idempotency_token="orders-{{ ds }}-{{ ti.try_number }}",
         deferrable=True, polling_period_seconds=60)
 
-    branch = BranchPythonOperator(task_id="branch", python_callable=choose)
+    # all_done: the branch must run even when the etl task failed, otherwise "skip" is unreachable
+    branch = BranchPythonOperator(task_id="branch", python_callable=choose, trigger_rule="all_done")
     publish, skip = EmptyOperator(task_id="publish"), EmptyOperator(task_id="skip")
     etl >> branch >> [publish, skip]
 ```
 
-Under the hood: the operator POSTs `run-now` with the date parameter, receives a `run_id` and (deferrable) hands polling to the triggerer; it cancels the Databricks run on Airflow task kill. `catchup=True` with `{{ ds }}` gives replayable per-date backfills, each producing a Databricks run for that `run_date` (job must be date-parameterised and idempotent, with `max_active_runs=1` plus job `queue` to serialise). Retry layering: Databricks retries transient task failures inside the run; Airflow retries only whole-run failures; the token includes the try number so a retry creates a new run rather than attaching to the failed one.
+Under the hood: the operator POSTs `run-now` with the date parameter, receives a `run_id` and (deferrable) hands polling to the triggerer; it cancels the Databricks run on Airflow task kill. `catchup=True` with `{{ ds }}` gives replayable per-date backfills, each producing a Databricks run for that `run_date` (job must be date-parameterised and idempotent, with `max_active_runs=1` plus job `queue` to serialise). Retry layering: Databricks retries transient task failures inside the run; Airflow retries only whole-run failures; the token includes the try number so a retry creates a new run rather than attaching to the failed one. The branch task uses `trigger_rule="all_done"` so it still runs, and can route to `skip` (or an alerting task), when the Databricks run failed; with the default `all_success` the failure path would be unreachable.
 
 ---
 
-# Cheat sheet
+## Cheat sheet
 
 | Area | Item | Notes |
 |---|---|---|
 | Job settings | `tasks`, `job_clusters`, `parameters`, `schedule`/`trigger`/`continuous`, `max_concurrent_runs` (default 1), `queue`, `run_as`, `timeout_seconds`, `tags`, `health`, `git_source`, `environments` | Jobs API 2.1 |
 | Task types | notebook, spark_python, python_wheel, spark_jar, spark_submit (legacy), sql, pipeline (DLT), dbt, run_job, condition, for_each | |
 | `run_if` | ALL_SUCCESS (default), AT_LEAST_ONE_SUCCESS, NONE_FAILED, ALL_DONE, AT_LEAST_ONE_FAILED, ALL_FAILED | |
-| Retry | `max_retries`, `min_retry_interval_millis`, `retry_on_timeout`, `timeout_seconds` | whole task re-executes |
+| Retry | `max_retries`, `min_retry_interval_millis`, `retry_on_timeout`, `timeout_seconds` | whole task re-executes from the top |
+| Lifecycle | `life_cycle_state` (PENDING, QUEUED, RUNNING, TERMINATED, SKIPPED, INTERNAL_ERROR) vs `result_state` | poll the first, judge by the second |
 | Triggers | Quartz cron + `timezone_id`, periodic, file_arrival, table_update, continuous | use UTC for critical cron |
 | Dynamic values | `{{job.id}}`, `{{job.run_id}}`, `{{job.start_time.iso_date}}`, `{{job.parameters.x}}`, `{{tasks.k.values.v}}`, `{{input}}` | |
 | Task values | `dbutils.jobs.taskValues.set/get` | small JSON, ~48 KiB |
@@ -1053,7 +1150,7 @@ Under the hood: the operator POSTs `run-now` with the date parameter, receives a
 | Alerts | email, webhook/notification destinations, `health` duration rules, streaming backlog rules, SQL alerts | `alert_on_last_attempt` |
 | Repair | `jobs repair-run`, `rerun_tasks`, `rerun_all_failed_tasks` | failed + dependants |
 | API | `run-now`, `runs/submit`, `runs/get`, `runs/get-output` (task run id), `runs/cancel`, `runs/repair` | `idempotency_token` |
-| CLI | `databricks jobs run-now|get-run|repair-run|list-runs`, `databricks bundle deploy|run` | |
+| CLI | `databricks jobs run-now`, `get-run`, `repair-run`, `list-runs`; `databricks bundle validate`, `deploy`, `run` | |
 | Policies | fixed, forbidden, allowlist, blocklist, regex, range, unlimited; `hidden`, `isOptional`; policy families | `CAN_USE` |
 | Cost | Job compute < all-purpose per DBU; spot; Photon trade-off; pools; serverless; timeouts; tags | `system.billing.usage` |
 | Airflow | `DatabricksRunNowOperator`, `DatabricksSubmitRunOperator`, `DatabricksWorkflowTaskGroup`, `deferrable=True` | |
@@ -1061,7 +1158,7 @@ Under the hood: the operator POSTs `run-now` with the date parameter, receives a
 
 ---
 
-# Quiz
+## Quiz
 
 1. A task with default settings has an upstream task that failed. The task state is:
    - A. `FAILED`  B. `UPSTREAM_FAILED`  C. `SKIPPED`  D. `RUNNING`
@@ -1111,9 +1208,9 @@ Under the hood: the operator POSTs `run-now` with the date parameter, receives a
 
 ---
 
-# Scenario-based problems
+## Scenario-based problems
 
-## Scenario 1 — The 03:00 pipeline that "succeeds" with missing data
+### Scenario 1: a "successful" run with missing data
 
 A 6-task job (bronze, silver, gold, publish) shows SUCCESS every night, but on Tuesday the executive dashboard was empty. Investigation shows the bronze notebook caught a `ConnectionError` from the source API, logged it, and called `dbutils.notebook.exit("done")`; silver processed zero rows; gold overwrote yesterday's table with an empty one. The job has no timeouts or alerts on row counts. Fix the design.
 
@@ -1141,7 +1238,7 @@ def fetch(url, attempts=5):
 ```
 </details>
 
-## Scenario 2 — Cost spike after enabling Photon and continuous streaming
+### Scenario 2: cost spike from Photon and streaming
 
 FinOps reports that a team's Databricks bill doubled: a nightly 40-minute job on 16 nodes now runs 35 minutes with Photon (DBU multiplier ~2x), and a new stream runs continuously on an all-purpose cluster to deliver 5-minute freshness. The team can accept 15-minute freshness. Analyse and propose actions.
 
@@ -1160,7 +1257,7 @@ continuous, all-purpose, 4 nodes: 24h x rate_AP x 4
 Validate with `system.billing.usage` grouped by `sku_name` and `usage_metadata.job_id`; set tags and a budget policy; add a `timeout_seconds` to bound hung runs.
 </details>
 
-## Scenario 3 — Coding: Backfill 90 days with a for-each task and safe concurrency
+### Scenario 3: backfill 90 days with for-each
 
 You must reprocess 90 daily partitions of `prod.silver.events` using a notebook `process_day` (accepts `run_date`, writes with `replaceWhere`). A nightly job already exists; backfill must not overload the cluster or run on production's nightly cluster. Starter:
 
@@ -1222,7 +1319,7 @@ Job:
 Reasoning: a dedicated job (not the nightly job) with its own spot-backed cluster avoids contending with production. `concurrency: 4` bounds simultaneous days; each `process_day` uses `replaceWhere` so retries and re-runs are idempotent and a failed iteration can be repaired alone. Dates flow via a task value (small JSON). Tune concurrency by watching driver memory and executor utilisation; if iterations are small, increase it. Verify the `inputs` JSON string form in your API version.
 </details>
 
-## Scenario 4 — Coding: Governance policy for a self-service job cluster
+### Scenario 4: governance policy for job clusters
 
 Platform wants a policy for data engineers' job clusters: Photon optional; only standard access mode; DBR 15.x/16.x LTS only; node types limited to three i4i sizes; autoscale max 12; spot with on-demand driver; required tags `team` and `cost_center` (format `CC-1234`); no init scripts; auto-termination irrelevant for jobs. Write the policy JSON and the CLI commands to apply it, and explain what happens when a user violates it.
 
@@ -1258,7 +1355,7 @@ databricks permissions set cluster-policies "$POLICY_ID" --json '{
 Violation behaviour: creating/editing a cluster (or running a job whose `new_cluster` references the policy) with a disallowed value, e.g. `i3.8xlarge`, `max_workers: 40`, missing `cost_center`, or an init script, is **rejected** at creation/run time with a policy validation error; fixed/hidden attributes are filled or overridden; `defaultValue` fills unspecified fields only when `apply_policy_default_values` is used in API requests (UI applies it automatically). Policy changes do not alter existing clusters until edited, so run a compliance check. Validate attribute paths (`init_scripts.*...`) and the regex escaping against your workspace by creating a test cluster as a non-admin.
 </details>
 
-## Scenario 5 — Duplicate triggers from retrying orchestrator
+### Scenario 5: duplicate triggers from an orchestrator
 
 An external orchestrator calls `run-now` with a 30-second HTTP timeout; under API latency it retries and you find two concurrent runs of the nightly job loading the same partition, producing duplicate rows in a table that uses plain appends. Fix at both the orchestration and data layers.
 
@@ -1279,7 +1376,7 @@ SELECT * EXCEPT (rn) FROM (
 (Or a MERGE-based delete of rn > 1 to keep history; time travel preserves the pre-fix state.) Add a uniqueness validation task (`count(*) = count(DISTINCT order_id)`) that gates publishing.
 </details>
 
-## Scenario 6 — Failing tasks only on the first day of each month
+### Scenario 6: failures on the first of the month
 
 A job processes `{{job.start_time.iso_date}}` partitions and fails on the 1st with "Path does not exist: .../dt=2026-02-01" because upstream lands files 30-90 minutes after midnight, but the job is scheduled at 00:15 UTC. Retries (3 x 5 min) all fail. Options?
 
@@ -1305,7 +1402,101 @@ def wait_for_partition(path, timeout_s=7200, poll_s=60):
 
 ---
 
-# References
+## Review questions
+
+Interview-style questions; try answering before reading the answer.
+
+**1. What is the difference between `jobs/run-now` and `jobs/runs/submit`?**
+
+`run-now` triggers a run of an existing, persisted job definition: it has permissions, schedule, notifications, history under the job and repair support. `runs/submit` creates a one-time anonymous run from an inline spec with no job object; it appears in the runs list (with a `run_name`), but has no reusable definition. Use `run-now` for production pipelines; `submit` for CI smoke tests or orchestrators that own the full spec. Both accept idempotency tokens.
+
+**2. A task fails after its second retry. What happens to downstream tasks and to independent branches?**
+
+Downstream tasks with the default `run_if=ALL_SUCCESS` are not run and end `UPSTREAM_FAILED`. Independent branches continue and finish; the job run is marked `FAILED`. Tasks with `run_if` of `ALL_DONE` or `AT_LEAST_ONE_FAILED` do run (cleanup/alerting). To rerun, use **repair run** for the failed task; it re-executes it and its dependants only, reusing outputs of successful tasks.
+
+**3. Why can a retry produce duplicate data and how do you design against it?**
+
+A retry re-executes the entire task from the start. If the first attempt committed some output (an append, an API call, a file drop) before failing, the retry repeats it. Design tasks as idempotent: write with `MERGE` on a key, `replaceWhere`/partition overwrite for the run's slice, or `txnAppId/txnVersion`; use checkpointed ingestion (Auto Loader/`COPY INTO`); key external calls with idempotency keys derived from `{{job.run_id}}`/parameters, not wall-clock. Also parameterise the date; `current_date()` makes a retry after midnight process the wrong day.
+
+**4. Compare file arrival and table update triggers.**
+
+File arrival monitors a UC external location/volume path for new files and starts a run (debounced via `wait_after_last_change_seconds`, rate-limited via `min_time_between_triggers_seconds`); the run is not told which files arrived, so use checkpointed ingestion. Table update triggers on new versions of specified UC tables (any or all updated), suited to chaining pipelines owned by different teams without time-based coupling. Both require UC and appropriate privileges for the run-as principal; neither replays missed events beyond what the current state shows.
+
+**5. Your cron job scheduled at `0 30 2 * * ?` in `America/New_York` did not run on one March Sunday and ran twice on one November Sunday. Why?**
+
+DST: on spring-forward 02:30 local does not exist; on fall-back 01:00-02:00 repeats. Depending on scheduler semantics the job was skipped/shifted or ran in both instances of an hour. Mitigation: schedule in UTC for pipeline jobs; ensure tasks are idempotent and date-parameterised so a duplicate run is harmless, and `max_concurrent_runs=1` prevents overlap. Add a freshness alert so a skipped run is detected.
+
+**6. When would you use a for-each task instead of generating tasks programmatically?**
+
+For-each handles a dynamic list (from a parameter or a previous task's value) with a bounded `concurrency` and a single nested task template, giving per-iteration run status, retries and repair without redefining the job. Programmatic generation (bundle templating, Python/Jinja) produces a static DAG visible at deploy time, with per-table custom dependencies. Use for-each for homogeneous work over a dynamic set (loading N tables); static tasks when each unit has distinct dependencies or compute.
+
+**7. Explain how a shared job cluster behaves across tasks and what can go wrong.**
+
+The first task that references `job_cluster_key` starts the cluster; subsequent tasks reuse it concurrently or sequentially; it terminates after the last dependent task completes. Pitfalls: concurrent tasks compete for the same executors (one heavy notebook can starve others); library installs and Spark conf are cluster-wide, so a notebook-scoped `%pip` is safer than cluster libs when tasks need conflicting versions; a cluster failure fails all in-flight tasks; temp views and cached data are per-notebook and are not a data-passing mechanism; memory leaks accumulate across tasks in the same driver JVM; autoscaling reacts to aggregate load. If isolation matters, give heavy tasks their own cluster keys.
+
+**8. What is `max_concurrent_runs` and what happens when the limit is hit?**
+
+It caps simultaneously active runs of one job (default 1). Without queueing, a new trigger (e.g. scheduled) is skipped, creating a `SKIPPED` run; with `queue.enabled=true` runs wait FIFO (with a limit/TTL on queue time per docs). Choose `1` + queue when overlap would corrupt state (non-idempotent writes) but you must not lose triggers; `>1` for independent parameterised runs (backfills).
+
+**9. How do cluster policies interact with jobs, and why might a job break after a policy change?**
+
+A job's `new_cluster` references `policy_id`; at run time the cluster spec is validated against the policy (forbidden attributes, ranges, allowlists, regexes, required tags) and the run-as/creator must have `CAN_USE`. If the policy later changes (e.g. removes an instance type or narrows `spark_version` regex) existing job definitions become non-compliant and cluster creation fails at the next run: "policy violation" errors. Mitigate by versioning policies, rolling out via test jobs, using policy compliance APIs to enforce/identify non-compliant definitions ahead of time, and defining policies in code with reviews.
+
+**10. Why is `dbutils.notebook.exit("OK")` inside a `try/except` that swallows exceptions harmful?**
+
+It turns failures into SUCCESS: downstream tasks run on bad/missing data, no alert fires, and retries do not trigger. Fail loudly (raise), and use `exit` only to return a value on success.
+
+**11. You pass a list of 500 table names to a for-each task with concurrency 20 on a shared 8-node cluster; the job is slow and some iterations fail with OOM. Diagnose and fix.**
+
+Twenty concurrent iterations compete for 8 nodes' resources inside one driver: the driver hosts all notebook REPLs and all query planning (JVM heap pressure, `maxResultSize`, many Python REPL processes), executors are shared with FIFO scheduling and contention. Fix: lower `concurrency` (e.g. 4-6) to what the driver and cluster can support; use a bigger driver; run iterations on serverless or per-iteration job clusters if isolation is needed; batch small tables into a single notebook that loops with a thread pool; set `spark.scheduler.mode=FAIR` where appropriate; and examine skewed iterations to pick the cut.
+
+**12. How can a downstream task consume a count computed upstream?**
+
+Upstream: `dbutils.jobs.taskValues.set(key="n_rows", value=n)`. Downstream: `dbutils.jobs.taskValues.get(taskKey="extract", key="n_rows", default=0, debugValue=0)` or template `{{tasks.extract.values.n_rows}}` in task parameters or in a condition task. Values are small JSON; large data should move through tables.
+
+**13. Describe how repair runs interact with parameters, compute and idempotency.**
+
+Repair creates a new repair attempt within the same run: selected tasks (failed + dependants, or an explicit list) execute again with the original job parameters unless overridden in the repair request; tasks that succeeded are not re-run and their outputs/task values remain available to dependents. Compute: job clusters are provisioned anew for repaired tasks. Idempotency matters because repaired tasks re-execute from scratch and may overlap with partial writes from the failed attempt. Watch for date-dependent logic (use parameters) and for external side effects. Repair history is visible and billed per attempt.
+
+**14. What are the pros and cons of using Airflow to orchestrate Databricks vs Databricks Workflows alone?**
+
+Airflow: cross-system dependency graph, mature backfill/catch-up, existing org standard, rich operators/sensors, custom Python scheduling logic. Cons: another system to run, secrets/network between Airflow and Databricks, double retry semantics, shallower visibility of tasks inside a Databricks job, polling overhead (mitigated with deferrable operators). Workflows alone: native DAG, shared job clusters, repair runs, file/table triggers, UC lineage, no extra infra. Typical split: Airflow triggers one Databricks job per business pipeline; internal task DAG stays in Databricks.
+
+**15. A job has a `timeout_seconds` of 0 and sometimes hangs on a flaky upstream API for 18 hours. What changes do you make?**
+
+Set per-task `timeout_seconds` sized at ~2-3x the P99 runtime; consider `retry_on_timeout` only if safe; set the job-level timeout; add a `health` rule `RUN_DURATION_SECONDS` to alert before timeout; add client-side timeouts and bounded retries inside the code (`requests` timeouts; circuit breakers); add alerting on cost anomalies. A timeout is both an SLA and a cost control, since a hung cluster bills continuously.
+
+**16. How should secrets and credentials be passed to job tasks?**
+
+Never as job parameters or widgets (visible in run metadata). Use secret scopes read inside the task (`dbutils.secrets.get`), UC service credentials/storage credentials, managed identities, and the job's `run_as` service principal. For `{{secrets/...}}` in cluster Spark conf, ensure the run-as identity can read the scope.
+
+**17. The job for a file-arrival trigger fires 40 times in an hour because small files drip in. How do you tame it?**
+
+Increase `wait_after_last_change_seconds` to debounce bursts and `min_time_between_triggers_seconds` to cap the frequency (e.g. 15 minutes); make the job drain *everything* currently available (Auto Loader `availableNow`) so many triggers collapse into effectively one batch of work; set `max_concurrent_runs=1` with the queue disabled so extra triggers are skipped rather than stacked (safe because each run processes all new data); and consider moving to a continuous or periodic schedule if arrival is constant.
+
+**18. What is the effect of making a notebook task fail via an `assert` after writing data?**
+
+The data stays written (no automatic rollback), the task fails, and downstream tasks do not run. For atomicity either validate before publishing (write to staging, validate, then swap/merge) or implement quarantine. Delta time travel/`RESTORE` can roll back if needed.
+
+**19. A scheduled job on a classic job cluster started failing with "Cloud provider launch failure / insufficient capacity" at 02:00 daily. Options?**
+
+Capacity for the node type in the AZ is exhausted at that time. Use fleet instance types (flexible node types) or an allowlist plus `zone_id: auto` so Databricks picks an AZ with capacity; add on-demand fallback; use pools with pre-warmed nodes during the window; stagger schedules; configure `max_retries` with `min_retry_interval_millis` of several minutes (cluster start failures are retried); or move to serverless jobs. Also check cloud quotas (vCPU limits).
+
+**20. When would you choose serverless job compute over a classic job cluster?**
+
+Serverless starts in seconds and has no VM bill or idle cost, which suits short, spiky or frequent jobs where a multi-minute cluster start would dominate runtime, and teams that do not want to manage node types, spot settings or runtimes. A classic job cluster wins when you need control (specific instance types or GPUs, init scripts, custom Spark conf, JARs on modes that serverless does not support), when long steady jobs benefit from spot pricing and cloud discounts, or when a feature you need is not yet available on serverless. Decide per job using measured cost per run from `system.billing.usage`, not list prices alone.
+
+**21. A colleague implements a 30-table load as one notebook with a Python `for` loop. What do you lose compared to a for-each task, and when is the loop still reasonable?**
+
+With a loop, one failing table fails the whole task, the retry reloads all 30 tables, there is no per-table status or duration in the run UI, and repair cannot target the single failed table. A for-each task gives each table its own task run, attempts, logs and repair, with a `concurrency` bound. The loop is still reasonable for many tiny, fast items where per-iteration scheduling overhead would dominate, ideally with per-item error collection and an explicit raise at the end so the task still fails if any item failed.
+
+**22. Why is `current_date()` inside a task a bug, but `{{job.start_time.iso_date}}` as a job parameter default is fine?**
+
+`current_date()` is evaluated when the code runs, so a retry or repair after midnight, or a delayed queued run, processes a different day than the original attempt. A job parameter default is resolved once when the run starts and is frozen in the run snapshot; retries and repairs reuse it, and a backfill can override it explicitly. The parameter makes the date an input of the run rather than a side effect of wall-clock time.
+
+---
+
+## References
 
 - Databricks Jobs (Workflows) documentation: https://docs.databricks.com/en/jobs/index.html
 - Jobs API reference: https://docs.databricks.com/api/workspace/jobs
