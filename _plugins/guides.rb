@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "uri"
+
 # Turns the plain Markdown files under guides/<category>/**.md into site pages.
 #
 # - No front matter is needed in the guide files. The page title is the first "# Heading".

@@ -2,6 +2,9 @@ source "https://rubygems.org"
 
 gem "jekyll", ">= 3.8.5"
 
+# google-protobuf needs Rake when building its native extension from source.
+gem "rake"
+
 # No longer bundled with Ruby 3.4+, but required by Jekyll/Liquid
 gem "bigdecimal"
 gem "csv"

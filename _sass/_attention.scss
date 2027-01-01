@@ -1,0 +1,43 @@
+// The worked example in the Transformers post.
+.transformer-diagram { text-align: center; }
+.prose .transformer-table { margin: 1.5rem 0; }
+
+.prose .attention-matrix {
+  margin: 2rem 0;
+  padding: clamp(0.4rem, 2vw, 1.2rem);
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  font: 400 0.9rem/1.6 var(--sans);
+  color: var(--heading);
+
+  figcaption { font-size: 1.05rem; font-weight: 700; }
+  input { margin: 0; vertical-align: middle; accent-color: var(--accent); }
+  label { display: inline-block; padding: 0.6rem 0.25rem; cursor: pointer; }
+  input:not(:checked) ~ * .unmasked,
+  input:checked ~ * .causal { display: none; }
+
+  table {
+    table-layout: fixed;
+    border-collapse: separate;
+    border-spacing: 3px;
+    margin-bottom: 0.75rem;
+    font-size: clamp(0.75rem, 2.6vw, 0.95rem);
+    font-variant-numeric: tabular-nums;
+  }
+  th, td { min-width: 0; padding: 0.6rem 0; border: 0; text-align: center; }
+  td {
+    background: var(--hero-bg);
+    background: color-mix(in srgb, var(--accent) calc(var(--w, 0%) * 0.44), var(--hero-bg));
+    border-radius: 0.3rem;
+  }
+  .query {
+    font-weight: 700;
+    th { color: var(--accent); }
+    td { box-shadow: inset 0 0 0 1px var(--accent); }
+  }
+}
+
+@media (max-width: 480px) {
+  .prose .transformer-table th,
+  .prose .transformer-table td { padding: 0.5rem 0.25rem; white-space: normal; }
+}

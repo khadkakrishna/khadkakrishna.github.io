@@ -1,0 +1,50 @@
+<figure class="attention-matrix">
+  <figcaption>Attention weights for one head</figcaption>
+  <input type="checkbox" id="remove-mask" aria-controls="head-weights head-output">
+  <label for="remove-mask">Remove the causal mask</label>
+  <table id="head-weights" aria-label="Attention weights by query row and key column">
+    <thead>
+      <tr><th scope="col">Query ↓</th><th scope="col">Paris</th><th scope="col">is</th><th scope="col">in</th><th scope="col">France</th></tr>
+    </thead>
+    <tbody class="causal">
+      <tr>
+        <th scope="row">Paris</th>
+        <td style="--w:100%">100%</td><td>—</td><td>—</td><td>—</td>
+      </tr>
+      <tr>
+        <th scope="row">is</th>
+        <td style="--w:33%">33.0%</td><td style="--w:67%">67.0%</td><td>—</td><td>—</td>
+      </tr>
+      <tr class="query">
+        <th scope="row">in</th>
+        <td style="--w:78.7%">78.7%</td><td style="--w:10.7%">10.7%</td><td style="--w:10.7%">10.7%</td><td>—</td>
+      </tr>
+      <tr>
+        <th scope="row">France</th>
+        <td style="--w:17.1%">17.1%</td><td style="--w:8.4%">8.4%</td><td style="--w:4.2%">4.2%</td><td style="--w:70.3%">70.3%</td>
+      </tr>
+    </tbody>
+    <tbody class="unmasked">
+      <tr>
+        <th scope="row">Paris</th>
+        <td style="--w:28.5%">28.5%</td><td style="--w:6.9%">6.9%</td><td style="--w:6.9%">6.9%</td><td style="--w:57.7%">57.7%</td>
+      </tr>
+      <tr>
+        <th scope="row">is</th>
+        <td style="--w:16.5%">16.5%</td><td style="--w:33.5%">33.5%</td><td style="--w:16.5%">16.5%</td><td style="--w:33.5%">33.5%</td>
+      </tr>
+      <tr class="query">
+        <th scope="row">in</th>
+        <td style="--w:25.1%">25.1%</td><td style="--w:3.4%">3.4%</td><td style="--w:3.4%">3.4%</td><td style="--w:68.1%">68.1%</td>
+      </tr>
+      <tr>
+        <th scope="row">France</th>
+        <td style="--w:17.1%">17.1%</td><td style="--w:8.4%">8.4%</td><td style="--w:4.2%">4.2%</td><td style="--w:70.3%">70.3%</td>
+      </tr>
+    </tbody>
+  </table>
+  <div id="head-output" aria-live="polite">
+    <span class="causal">Dashes mark hidden keys. Output at <b>in</b> ≈ [0.787, 0.320].</span>
+    <span class="unmasked"><b>France</b> is visible. Output at <b>in</b> ≈ [−0.431, 0.102].</span>
+  </div>
+</figure>
