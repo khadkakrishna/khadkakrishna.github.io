@@ -101,6 +101,19 @@ if __name__ == "__main__":
     backfill("postgresql://app@localhost/appdb")
 ```
 
+## Read through a column migration
+
+During a rename, old rows lack the new field and newer rows may explicitly clear it. Fall back only on absence. If both fields exist, a deliberate null must survive.
+
+```python
+rows = [{"old": "A"}, {"old": "B", "new": None}, {"new": "C"}]
+print([r.get("new", r.get("old")) for r in rows])
+```
+
+```text
+['A', None, 'C']
+```
+
 ## Common Interview Questions
 
 - How would you add a NOT NULL column to a large production table without downtime?
@@ -114,6 +127,16 @@ if __name__ == "__main__":
 - **Stripe's online migrations:** Stripe documented their approach to large-scale online migrations, including migrating payment data across different database schemas without downtime. Their approach uses dual-writing, batched backfill, and verification steps.
 - **GitHub's gh-ost:** GitHub developed gh-ost (GitHub Online Schema Transformer) for MySQL, which creates a shadow table, copies data row by row while capturing binlog changes, and swaps the tables atomically. This approach avoids the table locks that MySQL's standard ALTER TABLE requires.
 - **GitLab's migration guidelines:** GitLab publicly documents their PostgreSQL migration best practices, including rules for safe DDL operations, batched data migrations, and a CI pipeline that validates migration safety before merge.
+
+## Review questions
+
+**1. Why avoid a truthy fallback?**
+
+It would restore B after the user explicitly cleared it.
+
+**2. When can the old field disappear?**
+
+Confirm all writers and readers migrated, verify backfill coverage and let the rollback window expire.
 
 ## Useful Links
 

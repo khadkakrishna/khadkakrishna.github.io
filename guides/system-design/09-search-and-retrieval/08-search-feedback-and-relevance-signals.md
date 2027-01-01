@@ -88,6 +88,20 @@ print({d: c / n for d, (c, n) in raw_ctr.items()})   # raw CTR favors the doc sh
 print(relevance_labels(events))                      # debiased: doc "b" is competitive
 ```
 
+## Compare clicks at matched positions
+
+Two items receive the same number of clicks at different ranks. A position seen by fewer users gives fewer opportunities for clicks. Divide by estimated examinations as a diagnostic, assuming comparable query intent.
+
+```python
+for clicks, shown, examined in [(30, 100, 1.0), (30, 100, 0.5)]:
+    print(clicks / shown, clicks / (shown * examined))
+```
+
+```text
+0.3 0.3
+0.3 0.6
+```
+
 ## Common Interview Questions
 
 - What are implicit relevance signals, and why are they preferred over explicit feedback?
@@ -101,6 +115,16 @@ print(relevance_labels(events))                      # debiased: doc "b" is comp
 - **Google Search Quality Raters**: Google employs thousands of search quality raters worldwide who evaluate query-result pairs using detailed guidelines. Their judgments are used to train and evaluate ranking models, supplementing the implicit feedback from billions of daily searches.
 - **Airbnb Search**: Uses a learning-to-rank model trained on booking signals (not just clicks) to rank search results. Features include listing quality scores, host response rate, price competitiveness, and personalization signals based on the searcher's booking history and preferences.
 - **Netflix Recommendation/Search**: Collects implicit feedback signals including viewing time, completion rate, thumbs up/down ratings, and browse-to-play conversion. These signals feed into recommendation models that determine what content is shown in search results and on the home page.
+
+## Review questions
+
+**1. Where do examination estimates come from?**
+
+Use controlled position swaps or randomized exposure, with enough observations per rank.
+
+**2. Why avoid treating this adjustment as truth?**
+
+Exposure estimates can be noisy and snippets can attract clicks despite poor downstream satisfaction.
 
 ## Useful Links
 

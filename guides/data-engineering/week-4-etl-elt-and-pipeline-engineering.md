@@ -176,6 +176,22 @@
 
 ---
 
+## Catch late rows at a watermark boundary
+
+A poller checkpoints the largest update timestamp. A later commit with the same timestamp falls outside a strict greater-than query. Read a bounded overlap and deduplicate by stable source identity and revision.
+
+```python
+rows = [(8, "x"), (9, "y"), (10, "z")]
+seen = {(9, "old")}
+print([k for t, k in rows if t > 9])
+print([k for t, k in rows if t >= 9 and (t, k) not in seen])
+```
+
+```text
+['z']
+['y', 'z']
+```
+
 ## Scenario-Based Interview Questions — Week 4
 
 ### Q1. Your Airflow DAG has 50 tasks. One task in the middle fails every day, causing all downstream tasks to be skipped. The team spends 30 minutes each morning manually re-running. How do you make this more resilient?
@@ -183,6 +199,7 @@
 **Answer:** Multiple layers of resilience:
 
 1. **Add retries with exponential backoff:**
+
    ```python
    default_args = {
        'retries': 3,
@@ -194,6 +211,7 @@
    Transient failures (network timeouts, API rate limits) resolve themselves with retries.
 
 2. **Add alerting for persistent failures:**
+
    ```python
    def alert_on_failure(context):
        task_id = context['task_instance'].task_id
@@ -205,6 +223,7 @@
 
 3. **Isolate the flaky task with a soft fail:**
    If the failing task produces optional/non-critical data, use `trigger_rule='all_done'` on downstream tasks so they run regardless:
+
    ```python
    flaky_task = PythonOperator(task_id='flaky', ...)
    downstream = PythonOperator(task_id='downstream', trigger_rule='all_done', ...)
@@ -247,6 +266,7 @@
 **Solutions:**
 
 1. **Lookback window:**
+
    ```sql
    -- dbt incremental model
    {% if is_incremental() %}
@@ -256,6 +276,7 @@
    Overlap the window by 3 days. Combined with `MERGE`/`unique_key`, duplicates are handled — existing rows are updated, new rows are inserted.
 
 2. **Use an incremental_strategy that handles updates:**
+
    ```yaml
    # dbt model config
    {{ config(
@@ -269,6 +290,7 @@
 
 3. **CDC-based incremental instead of timestamp:**
    Instead of relying on `updated_at`, use a CDC stream (Debezium → Kafka → raw table). Every change is captured regardless of timestamp. The dbt model processes the CDC log:
+
    ```sql
    SELECT * FROM {{ source('cdc', 'orders_changes') }}
    WHERE _cdc_sequence > (SELECT MAX(_cdc_sequence) FROM {{ this }})
@@ -285,6 +307,7 @@
 **Architecture: Configuration-driven pipeline with shared patterns:**
 
 1. **Source configuration table/YAML:**
+
    ```yaml
    sources:
      - name: stripe
@@ -307,6 +330,7 @@
    ```
 
 2. **Reusable task factory:**
+
    ```python
    def create_api_extract_task(source_config, endpoint_config):
        @task(
@@ -326,6 +350,7 @@
    ```
 
 3. **Airflow pools for rate limiting:**
+
    ```python
    # Create a pool per API source to limit concurrent tasks
    # Stripe: pool size 5 (5 concurrent requests max)
@@ -381,6 +406,7 @@ dbt run --select state:modified+ --defer --state ./prod-artifacts/
 **Fixes (in order of preference):**
 
 1. **Offload to a distributed engine (best):**
+
    ```python
    # Instead of PythonOperator with pandas:
    from airflow.providers.apache.spark.operators.spark_submit import SparkSubmitOperator
@@ -396,6 +422,7 @@ dbt run --select state:modified+ --defer --state ./prod-artifacts/
 
 2. **Use dbt with a warehouse:**
    Push the transformation to Snowflake/BigQuery:
+
    ```python
    from airflow.operators.bash import BashOperator
    
@@ -407,6 +434,7 @@ dbt run --select state:modified+ --defer --state ./prod-artifacts/
    The warehouse handles the heavy computation, not the worker.
 
 3. **Use KubernetesPodOperator (if processing must be Python):**
+
    ```python
    from airflow.providers.cncf.kubernetes.operators.kubernetes_pod import KubernetesPodOperator
 
@@ -421,6 +449,7 @@ dbt run --select state:modified+ --defer --state ./prod-artifacts/
    Runs in a dedicated pod with 64GB memory, isolated from the worker.
 
 4. **Chunk processing (if must stay on worker):**
+
    ```python
    import pandas as pd
    for chunk in pd.read_csv('s3://data/large.csv', chunksize=1_000_000):
@@ -437,6 +466,7 @@ dbt run --select state:modified+ --defer --state ./prod-artifacts/
 **Answer:** True exactly-once is hard. The practical approach is **at-least-once delivery + idempotent writes:**
 
 1. **At-least-once extraction:**
+
    ```python
    # Use a watermark with overlap (lookback window)
    last_loaded = get_watermark('orders')  # e.g., '2024-03-15 10:00:00'
@@ -450,6 +480,7 @@ dbt run --select state:modified+ --defer --state ./prod-artifacts/
    The 1-hour overlap ensures late-arriving data is captured. This means some rows are extracted twice (at-least-once).
 
 2. **Idempotent loading (deduplication on write):**
+
    ```sql
    -- Snowflake MERGE (upsert) based on primary key
    MERGE INTO target_orders t
@@ -462,6 +493,7 @@ dbt run --select state:modified+ --defer --state ./prod-artifacts/
    Duplicates from the overlap window are handled: matching order_ids update in place, not duplicated.
 
 3. **Atomic watermark update:**
+
    ```python
    # Only update the watermark AFTER successful load
    load_to_snowflake(data)
@@ -470,6 +502,7 @@ dbt run --select state:modified+ --defer --state ./prod-artifacts/
    If the load fails, the watermark isn't updated → next run re-extracts the same data → idempotent load handles it.
 
 4. **Pipeline-level idempotency:**
+
    ```python
    # Airflow task with idempotent file naming
    output_file = f"s3://staging/orders/{execution_date}/{task_id}.parquet"
@@ -518,6 +551,7 @@ SELECT 'after', COUNT(*), SUM(revenue) FROM gold.fct_revenue;
 
 **Prevention:**
 1. **Data tests on Silver models:** Add dbt tests that catch the bug early:
+
    ```yaml
    models:
      - name: stg_orders
@@ -557,6 +591,7 @@ def resilient_load(df, expected_columns):
 **Long-term — schema evolution strategy:**
 
 1. **Schema detection at ingestion:**
+
    ```python
    def extract_with_schema_check(source):
        current_schema = get_source_schema(source)
@@ -585,6 +620,7 @@ def resilient_load(df, expected_columns):
    - Use Confluent Schema Registry with Avro. Schema evolution rules (BACKWARD, FORWARD, FULL) prevent incompatible changes.
 
 5. **dbt source freshness + schema tests:**
+
    ```yaml
    sources:
      - name: crm
@@ -607,6 +643,7 @@ def resilient_load(df, expected_columns):
 **Approach — Staged matching pipeline:**
 
 1. **Stage 1 — Standardize:**
+
    ```sql
    -- Normalize names, addresses, emails across all sources
    SELECT 
@@ -620,6 +657,7 @@ def resilient_load(df, expected_columns):
    ```
 
 2. **Stage 2 — Deterministic matching (exact matches):**
+
    ```sql
    -- Match on email (highest confidence)
    SELECT a.source_id, b.source_id, 'email_match' AS match_type
@@ -631,6 +669,7 @@ def resilient_load(df, expected_columns):
    ```
 
 3. **Stage 3 — Probabilistic matching (fuzzy):**
+
    ```python
    from recordlinkage import Index, Compare
    
@@ -646,6 +685,7 @@ def resilient_load(df, expected_columns):
    ```
 
 4. **Stage 4 — Create a golden record:**
+
    ```sql
    -- Assign a master customer ID to each match group
    -- Survivorship rules: pick the best attribute from each source
@@ -667,6 +707,7 @@ def resilient_load(df, expected_columns):
 **Answer:**
 
 1. **Use Airflow sensors/deferrable operators instead of fixed timeouts:**
+
    ```python
    from airflow.providers.dbt.cloud.operators.dbt import DbtCloudRunJobOperator
 
@@ -682,6 +723,7 @@ def resilient_load(df, expected_columns):
    `deferrable=True` releases the Airflow worker while the dbt job runs — the task is "deferred" to the triggerer process and resumes when complete.
 
 2. **For self-hosted dbt (not dbt Cloud):**
+
    ```python
    from airflow.operators.bash import BashOperator
 
@@ -694,6 +736,7 @@ def resilient_load(df, expected_columns):
    ```
 
 3. **SLA alerting:**
+
    ```python
    dag = DAG(
        'daily_pipeline',
@@ -708,6 +751,7 @@ def resilient_load(df, expected_columns):
    ```
 
 4. **Dynamic resource allocation:** If dbt variability is due to data volume, dynamically select the warehouse size:
+
    ```python
    @task
    def set_warehouse_size():
@@ -791,6 +835,7 @@ trigger_transform = TriggerDagRunOperator(
 **Common causes of penny discrepancies:**
 
 1. **Floating-point arithmetic:**
+
    ```python
    # Python float
    0.1 + 0.2  # = 0.30000000000000004 (NOT 0.3!)
@@ -801,6 +846,7 @@ trigger_transform = TriggerDagRunOperator(
    ```
 
 2. **Column type mismatch:**
+
    ```sql
    -- Source: DECIMAL(12,2) — exact
    -- Warehouse: FLOAT — approximate
@@ -809,6 +855,7 @@ trigger_transform = TriggerDagRunOperator(
    ```
 
 3. **Rounding at different stages:**
+
    ```sql
    -- Rounding THEN summing vs. summing THEN rounding gives different results
    SELECT SUM(ROUND(unit_price * quantity, 2)) FROM line_items;  -- Source does this
@@ -817,6 +864,7 @@ trigger_transform = TriggerDagRunOperator(
    ```
 
 4. **Currency conversion precision:**
+
    ```sql
    -- Bad: rate stored as FLOAT
    amount * exchange_rate  -- accumulated floating-point error
@@ -824,6 +872,7 @@ trigger_transform = TriggerDagRunOperator(
    ```
 
 5. **Intermediate rounding in dbt:**
+
    ```sql
    -- dbt model with implicit rounding
    SELECT CAST(amount * tax_rate AS DECIMAL(10,2)) AS tax_amount  -- rounds here
@@ -863,6 +912,7 @@ airflow dags backfill \
 **Better approach — controlled backfill:**
 
 1. **Limit parallelism:**
+
    ```python
    dag = DAG(
        'daily_pipeline',
@@ -872,6 +922,7 @@ airflow dags backfill \
    ```
 
 2. **Batch the backfill:**
+
    ```bash
    # Backfill one month at a time
    for month in $(seq -w 01 24); do
@@ -884,6 +935,7 @@ airflow dags backfill \
    ```
 
 3. **Separate backfill DAG (recommended for large backfills):**
+
    ```python
    @dag(schedule=None)  # Manual trigger only
    def backfill_pipeline():
@@ -911,6 +963,7 @@ airflow dags backfill \
 **Fix — use external storage for data transfer between tasks:**
 
 1. **Pass file references via XCom (not data):**
+
    ```python
    @task
    def extract():
@@ -929,6 +982,7 @@ airflow dags backfill \
    ```
 
 2. **Use a custom XCom backend (for larger but not huge data):**
+
    ```python
    # airflow.cfg
    [core]
@@ -937,6 +991,7 @@ airflow dags backfill \
    XCom data is automatically stored in S3 instead of the metadata DB. Transparent to task code.
 
 3. **Use intermediate tables (for SQL workflows):**
+
    ```python
    @task
    def extract():
@@ -1024,6 +1079,7 @@ WHERE customer_id = 'C001'
 **Immediate checks:**
 
 1. **Is the scheduler running?**
+
    ```bash
    # Check scheduler process
    ps aux | grep "airflow scheduler"
@@ -1032,6 +1088,7 @@ WHERE customer_id = 'C001'
    ```
 
 2. **Is the scheduler healthy?** Check the health endpoint:
+
    ```bash
    curl http://airflow:8080/health
    # Returns: {"metadatabase": {"status": "healthy"}, "scheduler": {"status": "healthy", "latest_scheduler_heartbeat": "..."}}
@@ -1039,6 +1096,7 @@ WHERE customer_id = 'C001'
    If `latest_scheduler_heartbeat` is old (> 5 minutes), the scheduler is stuck.
 
 3. **Metadata database health:**
+
    ```sql
    -- Check for long-running transactions blocking the scheduler
    SELECT pid, state, query, now() - query_start AS duration FROM pg_stat_activity WHERE datname = 'airflow' ORDER BY duration DESC;
@@ -1047,6 +1105,7 @@ WHERE customer_id = 'C001'
    ```
 
 4. **DAG parsing errors:**
+
    ```bash
    # Check for syntax errors in DAG files
    airflow dags list-import-errors
@@ -1054,6 +1113,7 @@ WHERE customer_id = 'C001'
    A single Python syntax error in any DAG file can block the DAG processor.
 
 5. **Pool/slot exhaustion:**
+
    ```sql
    -- All pool slots occupied?
    SELECT pool, slots, running_slots, queued_slots FROM pool;
@@ -1077,6 +1137,7 @@ WHERE customer_id = 'C001'
 **Quality checks by pipeline stage:**
 
 1. **At ingestion (Bronze → Silver boundary):**
+
    ```python
    # Schema validation
    def validate_schema(df, expected_schema):
@@ -1100,6 +1161,7 @@ WHERE customer_id = 'C001'
    ```
 
 2. **In transformation (Silver layer) — dbt tests:**
+
    ```yaml
    models:
      - name: stg_orders
@@ -1118,6 +1180,7 @@ WHERE customer_id = 'C001'
    ```
 
 3. **Custom dbt tests (business rules):**
+
    ```sql
    -- tests/assert_revenue_positive.sql
    SELECT date, SUM(revenue) AS total_revenue
@@ -1127,6 +1190,7 @@ WHERE customer_id = 'C001'
    ```
 
 4. **At the Gold layer (before serving to BI):**
+
    ```python
    # Cross-system reconciliation
    warehouse_total = query("SELECT SUM(amount) FROM gold.fct_orders WHERE date = '2024-03-15'")
@@ -1138,6 +1202,7 @@ WHERE customer_id = 'C001'
    ```
 
 5. **Use Great Expectations or Soda for comprehensive checks:**
+
    ```yaml
    # Soda check
    checks for orders:
@@ -1157,6 +1222,7 @@ WHERE customer_id = 'C001'
 **Immediate recovery:**
 
 1. **Identify what ran and what didn't:**
+
    ```bash
    # Check the run results
    cat target/run_results.json | jq '.results[] | {model: .unique_id, status: .status}'
@@ -1164,12 +1230,14 @@ WHERE customer_id = 'C001'
    Models with status `success` were updated; `error` or `skipped` were not.
 
 2. **Fix the failing model**, then re-run only the failed model and its downstream dependencies:
+
    ```bash
    dbt run --select result:error+ --state ./target
    ```
    This picks up where the run left off — only re-runs failed models and their unapplied downstream dependencies.
 
 3. **If data consistency is critical (financial reporting):**
+
    ```bash
    # Full re-run of all Gold models to ensure consistency
    dbt run --select tag:gold
@@ -1181,6 +1249,7 @@ WHERE customer_id = 'C001'
    dbt models materialized as `table` in Snowflake use `CREATE TABLE AS` which is atomic — a model either fully succeeds or the old version remains. This means partial updates aren't as bad as they sound — each model is individually consistent.
 
 2. **Blue-green deployment pattern:**
+
    ```yaml
    # dbt_project.yml
    models:
@@ -1188,12 +1257,14 @@ WHERE customer_id = 'C001'
    ```
    - Run dbt against a staging schema.
    - If all models succeed and tests pass, swap staging with production:
+
      ```sql
      ALTER SCHEMA production RENAME TO production_backup;
      ALTER SCHEMA staging RENAME TO production;
      ```
 
 3. **dbt run with `--fail-fast`:**
+
    ```bash
    dbt run --fail-fast  # Stop immediately on first failure
    ```
@@ -1262,6 +1333,7 @@ FROM tier_summaries
 **Answer:** If workers have low CPU but tasks are queuing, the bottleneck is **not compute** — it's likely one of:
 
 1. **Worker slots fully occupied by long-running tasks:**
+
    ```python
    # Check: Each worker has a fixed number of task slots (default: 16 for CeleryExecutor)
    # 10 workers × 16 slots = 160 concurrent tasks
@@ -1270,6 +1342,7 @@ FROM tier_summaries
    **Fix:** Increase `worker_concurrency` if workers have spare CPU/memory. Or use `KubernetesExecutor` which scales dynamically.
 
 2. **Pool limits:**
+
    ```sql
    -- Check if a pool is the bottleneck
    SELECT pool, slots, running_slots, queued_slots FROM pool;
@@ -1278,11 +1351,13 @@ FROM tier_summaries
    **Fix:** Increase pool slot count or create separate pools for different workload types.
 
 3. **Priority weights:** Low-priority tasks may be starved if high-priority tasks continuously fill slots:
+
    ```python
    task = PythonOperator(task_id='important', priority_weight=10, ...)
    ```
 
 4. **DAG concurrency limits:**
+
    ```python
    dag = DAG('my_dag', max_active_tasks=5)  # Only 5 tasks from this DAG can run at once
    ```
@@ -1362,6 +1437,7 @@ transform_orders(df_stream).writeStream.format("delta").toTable("silver.orders")
 **Design:**
 
 1. **Batch processing with rate limiting:**
+
    ```python
    import asyncio
    import aiohttp
@@ -1383,6 +1459,7 @@ transform_orders(df_stream).writeStream.format("delta").toTable("silver.orders")
    ```
 
 2. **Incremental enrichment (don't re-enrich unchanged customers):**
+
    ```sql
    -- Only enrich new/changed customers
    SELECT customer_id, domain FROM customers
@@ -1392,6 +1469,7 @@ transform_orders(df_stream).writeStream.format("delta").toTable("silver.orders")
    First run: 1M customers (5.5 hours). Subsequent runs: only new/changed customers (minutes).
 
 3. **Cache API responses:**
+
    ```python
    # Cache by domain (multiple customers at same company)
    cache_key = f"clearbit:{domain}"
@@ -1409,6 +1487,7 @@ transform_orders(df_stream).writeStream.format("delta").toTable("silver.orders")
    - Dead letter queue for permanently failing requests (invalid domains, 404s).
 
 5. **Airflow orchestration:**
+
    ```python
    # Run as a KubernetesPodOperator with dedicated resources
    enrich_task = KubernetesPodOperator(
@@ -1484,6 +1563,7 @@ daily_pipeline()
 **Answer:**
 
 1. **Switch to incremental materialization:**
+
    ```sql
    {{ config(
        materialized='incremental',
@@ -1503,6 +1583,7 @@ daily_pipeline()
 2. **Optimize the merge strategy:**
    - `delete+insert` (Snowflake): faster than `merge` for large batches — deletes matching keys, then inserts all new rows.
    - `insert_overwrite` (BigQuery/Spark): replaces entire partitions, best for time-partitioned data.
+
    ```sql
    {{ config(
        materialized='incremental',
@@ -1512,6 +1593,7 @@ daily_pipeline()
    ```
 
 3. **Add clustering/sort keys:**
+
    ```sql
    {{ config(
        materialized='incremental',
@@ -1520,6 +1602,7 @@ daily_pipeline()
    ```
 
 4. **Pre-aggregate in upstream models:** If the 2B-row model feeds dashboards that only need daily aggregates, compute aggregates in a separate model:
+
    ```sql
    -- fct_daily_orders (much smaller, fast to build)
    SELECT order_date, customer_segment, COUNT(*) AS orders, SUM(amount) AS revenue
@@ -1538,6 +1621,7 @@ daily_pipeline()
 **Architecture: File sensor + processing pipeline:**
 
 1. **Airflow SFTP sensor (polling approach):**
+
    ```python
    from airflow.providers.sftp.sensors.sftp import SFTPSensor
 
@@ -1553,6 +1637,7 @@ daily_pipeline()
    `mode='reschedule'` is critical — it frees the worker slot between pokes. Without it, the sensor occupies a worker for up to 24 hours doing nothing.
 
 2. **Event-driven approach (better):**
+
    ```
    SFTP → File watcher script → S3 upload → S3 Event → Lambda/Airflow trigger
    ```
@@ -1560,6 +1645,7 @@ daily_pipeline()
    - S3 event triggers an Airflow DAG via API: `airflow dags trigger daily_pipeline --conf '{"file": "s3://raw/orders_20240315.csv"}'`
 
 3. **File processing with idempotency:**
+
    ```python
    @task
    def process_file(file_path):
@@ -1576,6 +1662,7 @@ daily_pipeline()
    ```
 
 4. **File archival after processing:**
+
    ```python
    @task
    def archive_file(file_path):
@@ -1595,6 +1682,7 @@ daily_pipeline()
 **Solutions:**
 
 1. **Incremental snapshot (Debezium 1.6+):**
+
    ```json
    {
      "connector.class": "io.debezium.connector.postgresql.PostgresConnector",
@@ -1608,6 +1696,7 @@ daily_pipeline()
    - Doesn't hold a single long-running transaction.
 
 2. **Skip the initial snapshot entirely:**
+
    ```json
    {"snapshot.mode": "no_data"}
    ```
@@ -1616,6 +1705,7 @@ daily_pipeline()
    - Merge the bulk load with CDC events in the target.
 
 3. **Throttle Kafka producer:**
+
    ```json
    {
      "max.batch.size": 2048,
@@ -1629,6 +1719,7 @@ daily_pipeline()
    - Run multiple consumers to process the snapshot in parallel.
 
 5. **Optimize PostgreSQL for the snapshot:**
+
    ```sql
    -- Create a replica specifically for CDC to avoid impacting production
    -- Set work_mem and maintenance_work_mem high for the snapshot query
@@ -1646,6 +1737,7 @@ daily_pipeline()
 **Data contract components:**
 
 1. **Schema contract (the core):**
+
    ```yaml
    # contracts/orders.yaml
    contract:
@@ -1683,6 +1775,7 @@ daily_pipeline()
    ```
 
 2. **Validation in the producer pipeline:**
+
    ```python
    # Backend service validates outgoing events against the contract
    from jsonschema import validate
@@ -1694,6 +1787,7 @@ daily_pipeline()
    ```
 
 3. **Validation in the consumer pipeline:**
+
    ```python
    # Data team validates incoming data against the contract
    def consume_orders():
@@ -1707,6 +1801,7 @@ daily_pipeline()
    ```
 
 4. **Contract testing in CI/CD:**
+
    ```yaml
    # Producer CI pipeline
    - name: Validate data contract
@@ -1730,6 +1825,7 @@ daily_pipeline()
 **End-to-end reliability framework:**
 
 1. **Data completeness check before export:**
+
    ```python
    @task
    def validate_completeness():
@@ -1749,6 +1845,7 @@ daily_pipeline()
    ```
 
 2. **Export with validation:**
+
    ```python
    @task
    def generate_export():
@@ -1769,6 +1866,7 @@ daily_pipeline()
    ```
 
 3. **Delivery with confirmation:**
+
    ```python
    @task
    def deliver_to_partner(file_path):
@@ -1780,6 +1878,7 @@ daily_pipeline()
    ```
 
 4. **SLA monitoring:**
+
    ```python
    dag = DAG('partner_export', schedule='0 6 * * *',  # Start at 6 AM
              sla_miss_callback=escalate_to_oncall)
@@ -1823,3 +1922,17 @@ daily_pipeline()
 - On-premise warehouse with limited compute — cheaper to transform in Spark than in the warehouse.
 
 **Modern practice:** Most companies use **ELT** as the default for analytics pipelines, with **ETL** for specific use cases (ML feature engineering, PII masking). The "E" and "L" are handled by tools like Fivetran/Airbyte, the "T" by dbt.
+
+## Review questions
+
+**1. Which event still slips through?**
+
+An unobserved row at eight lies outside the overlap. Use a change log or reconciliation for longer delays.
+
+**2. When should the watermark advance?**
+
+After publication succeeds, with a durable recovery path for uncertain commits.
+
+**3. How should an update to y be represented?**
+
+Keep its source revision so that a legitimate change survives retry deduplication.

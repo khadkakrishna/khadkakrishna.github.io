@@ -88,6 +88,23 @@ to_upload = [h for h in new if h not in set(old)]  # server dedups by hash
 print(f"{len(new)} chunks, upload only {len(to_upload)}")
 ```
 
+## Resume an interrupted file revision
+
+A device has the blocks for revision one and receives a manifest requiring two new blocks. Download missing identities, verify them and switch the visible file only after the new manifest can be reconstructed.
+
+```python
+local = {"a", "b"}
+manifest = ["b", "c", "d", "b"]
+for received in ["d", "c"]:
+    local.add(received)
+    print(sorted(set(manifest) - local), all(x in local for x in manifest))
+```
+
+```text
+['c'] False
+[] True
+```
+
 ## Common Interview Questions
 
 - Design a file sync service like Dropbox. Walk through the architecture from client to cloud.
@@ -101,6 +118,16 @@ print(f"{len(new)} chunks, upload only {len(to_upload)}")
 - **Dropbox**: Pioneered the modern file sync service architecture, using content-defined chunking, delta sync, and a centralized metadata service. Their "streaming sync" protocol reduced sync times significantly by starting chunk downloads before the full file tree diff is computed.
 - **Google Drive**: Implements file sync across desktop, web, and mobile with real-time collaboration integration, handling both file-level sync and document-level operational transformation for Google Docs.
 - **rsync**: The foundational algorithm (Tridgell's rolling checksum) that inspired modern file sync. rsync's approach of computing rolling checksums to identify matching blocks is the basis for content-defined chunking in Dropbox and similar services.
+
+## Review questions
+
+**1. Why is b fetched zero times but used twice?**
+
+The local cache already contains its bytes. The ordered manifest references them in two positions.
+
+**2. What if sync stops after d?**
+
+Keep the earlier revision visible and resume with c. Publishing a partial file would violate atomic replacement.
 
 ## Useful Links
 

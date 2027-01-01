@@ -94,6 +94,21 @@ WHERE event_time >= today() - 30
 GROUP BY country;
 ```
 
+## Compare two physical access paths
+
+A telemetry report sums one eight-byte field over one million records. A device screen fetches the most recent 60 complete records for one key. Compare idealized bytes before compression and indexing.
+
+```python
+width, fields = 8, 20
+print(1_000_000 * width, 1_000_000 * fields * width)
+print(60 * fields * width)
+```
+
+```text
+8000000 160000000
+9600
+```
+
 ## Common Interview Questions
 
 - **What is the difference between a columnar database and a wide-column store?** A columnar database stores data by column for analytical query efficiency (scan few columns across many rows). A wide-column store stores data by row with dynamic columns for operational workloads (read/write individual rows at scale). Despite the similar names, they serve different workloads: OLAP vs OLTP.
@@ -111,6 +126,16 @@ GROUP BY country;
 - **Cloudflare uses ClickHouse** for its analytics platform, which processes trillions of events per day. ClickHouse's columnar storage enables Cloudflare to run sub-second analytical queries over petabytes of HTTP request logs, DNS queries, and security events. The compression ratio (often exceeding 10:1) keeps storage costs manageable at this scale, and ClickHouse's vectorized query engine processes billions of rows per second on commodity hardware.
 
 - **Spotify uses Google Bigtable** to store and serve personalized recommendations and listening history. Bigtable's wide-column model allows Spotify to store variable-length feature vectors alongside user data in a single row, with column qualifiers representing different feature types. The low-latency single-row reads enable real-time recommendation serving for hundreds of millions of users.
+
+## Review questions
+
+**1. Why favor columnar storage for the report?**
+
+The scan can skip nineteen unneeded fields and aggregate the selected vector.
+
+**2. How would a wide-column layout serve the screen?**
+
+Partition by device and bounded time bucket, then order by event time for a short range read.
 
 ## Useful Links
 

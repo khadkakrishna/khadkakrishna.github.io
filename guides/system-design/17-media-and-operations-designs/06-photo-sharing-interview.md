@@ -94,6 +94,25 @@ ORDER BY f.photo_id DESC
 LIMIT 20;
 ```
 
+## Choose the first visible photo state
+
+A post can become discoverable before every derivative is complete. Require at least the display thumbnail, approved visibility and a committed metadata row. Defer full-size processing only if the client can handle it.
+
+```python
+required = {"thumb", "approved", "metadata"}
+done = set()
+for step in ["metadata", "thumb", "approved", "large"]:
+    done.add(step)
+    print(step, required <= done)
+```
+
+```text
+metadata False
+thumb False
+approved True
+large True
+```
+
 ## Common Interview Questions
 
 - Design a photo-sharing platform like Instagram. Walk through the upload, storage, and serving architecture.
@@ -107,6 +126,16 @@ LIMIT 20;
 - **Instagram**: Launched with a simple Django/PostgreSQL/S3 stack and scaled to billions of photos, using sharded PostgreSQL for metadata, S3 for storage, CDN for delivery, and a hybrid fan-out approach for feed generation.
 - **Pinterest**: Built a visual discovery platform that stores billions of pins (images with metadata), using a combination of object storage, CDN delivery, and content-based recommendation algorithms for visual search.
 - **Facebook/Meta**: Developed Haystack, a specialized photo storage system optimized for serving billions of small images with minimal metadata overhead, replacing a traditional POSIX filesystem approach that could not handle the volume.
+
+## Review questions
+
+**1. Why avoid pushing a feed entry immediately on upload?**
+
+Upload completion proves neither content readiness nor permission to display it.
+
+**2. What if the author deletes the post during processing?**
+
+Check the current generation and deletion state before publication. Discard obsolete job results.
 
 ## Useful Links
 

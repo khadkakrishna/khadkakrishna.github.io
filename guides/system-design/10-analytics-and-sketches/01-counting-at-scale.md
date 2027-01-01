@@ -106,6 +106,22 @@ if __name__ == "__main__":
     print(c.total(), "of 80000 (remainder still buffered)")
 ```
 
+## Compare cumulative reports with deltas
+
+Workers periodically publish cumulative counts. Adding every delivery inflates the total when a worker repeats a report. Keep each worker’s greatest cumulative value within one uninterrupted generation.
+
+```python
+reports = [("a", 4), ("b", 3), ("a", 7), ("a", 7)]
+latest = {}
+for worker, n in reports:
+    latest[worker] = max(latest.get(worker, 0), n)
+print(sum(n for _, n in reports), sum(latest.values()))
+```
+
+```text
+21 10
+```
+
 ## Common Interview Questions
 
 - How would you design a counter that handles 1 million increments per second with minimal contention?
@@ -119,6 +135,16 @@ if __name__ == "__main__":
 - **Google Cloud Firestore** -- Google's documentation explicitly recommends sharded counters for any document that receives more than one write per second, distributing writes across subcollections and summing on read.
 - **Twitter (X) likes/retweets** -- Twitter uses sharded counters backed by a custom in-memory counting service (previously called "Nighthawk") that batches increments and flushes to a durable store, allowing millions of likes per second during major events.
 - **Reddit upvotes** -- Reddit employs fuzzy vote counts (deliberately adding small random noise to displayed scores) combined with batched writes to handle the massive write volume on popular posts.
+
+## Review questions
+
+**1. What happens after a worker counter resets?**
+
+The earlier maximum hides new increments. Assign a generation identity and preserve the prior final contribution.
+
+**2. When can deltas be added directly?**
+
+Only when each intended contribution appears exactly once or retries carry durable deduplication identities.
 
 ## Useful Links
 

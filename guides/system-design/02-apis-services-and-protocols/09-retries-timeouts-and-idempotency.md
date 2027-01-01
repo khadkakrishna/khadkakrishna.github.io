@@ -105,6 +105,23 @@ def post_with_retries(url, payload, max_attempts=4, base=0.2, cap=5.0):
     raise RuntimeError("request failed after retries")
 ```
 
+## Replay a lost response
+
+An order commits but its acknowledgment disappears. The retry carries the same operation key. Associate it with both the original arguments and outcome so a changed request cannot inherit a previous result.
+
+```python
+saved = {}
+for key, amount in [("r1", 40), ("r1", 40), ("r1", 60)]:
+    old = saved.setdefault(key, (amount, len(saved) + 1))
+    print(old[1] if old[0] == amount else "conflict")
+```
+
+```text
+1
+1
+conflict
+```
+
 ## Common Interview Questions
 
 - How would you implement an idempotent payment API that can safely handle retries?
@@ -118,6 +135,16 @@ def post_with_retries(url, payload, max_attempts=4, base=0.2, cap=5.0):
 - **Stripe's idempotency:** Stripe requires idempotency keys for all POST requests that create charges, transfers, or refunds. Their implementation stores results for 24 hours, allowing clients to safely retry failed payment requests without risk of double-charging.
 - **AWS SDK retry behavior:** AWS SDKs implement exponential backoff with jitter by default for all API calls. The retry configuration is tunable per client, and AWS publishes best-practice guidance for retry strategies specific to each service.
 - **Google SRE's approach to overload:** Google's SRE team uses per-service retry budgets and adaptive circuit breakers to prevent retry amplification across their service mesh, ensuring that a single service's failure does not cascade into a system-wide outage.
+
+## Review questions
+
+**1. What must be atomic in production?**
+
+The effect and its receipt need a shared commit or an equivalent downstream deduplication guarantee.
+
+**2. How long must receipts live?**
+
+Cover the supported retry and redelivery horizon. Define what happens beyond it.
 
 ## Useful Links
 

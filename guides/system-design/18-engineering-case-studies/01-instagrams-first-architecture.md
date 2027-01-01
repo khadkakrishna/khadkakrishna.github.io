@@ -93,6 +93,21 @@ a, b = gen.next_id(), gen.next_id()
 print(a < b, decode(a))  # IDs sort by creation time
 ```
 
+## Size metadata separately from image bytes
+
+Use a hypothetical early photo service to test the architectural split. With one million uploads per day, estimate database growth for 600 bytes of metadata per photo and object growth for 1.5 MB of variants. These are exercise assumptions, independent of Instagram’s measured traffic.
+
+```python
+uploads = 1_000_000
+for bytes_per_photo in (600, 1_500_000):
+    print(uploads * bytes_per_photo / 1e9, "GB/day")
+```
+
+```text
+0.6 GB/day
+1500.0 GB/day
+```
+
 ## Common Interview Questions
 
 - What are the advantages and limitations of Instagram's initial architecture? At what scale would it break down?
@@ -106,6 +121,16 @@ print(a < b, decode(a))  # IDs sort by creation time
 - **Instagram itself**: The canonical example of this architecture pattern -- a tiny team scaling a simple stack to millions of users, proving that boring technology is a competitive advantage for product-focused teams.
 - **Basecamp/37signals**: Similarly built their products on a simple Ruby on Rails / PostgreSQL stack, scaling vertically and avoiding unnecessary architectural complexity, successfully serving millions of users for over a decade.
 - **Shopify**: Started with a Ruby on Rails monolith backed by MySQL, scaling it through sharding and caching rather than rewriting, demonstrating the same principle at e-commerce scale.
+
+## Review questions
+
+**1. Why can the smaller metadata tier still become the bottleneck?**
+
+Feed joins, secondary indexes and repeated lookups depend on read patterns and memory locality. Stored bytes alone cannot predict load.
+
+**2. Which measurement would justify a cache?**
+
+Look for a repeated, expensive query with a small hot working set and an acceptable freshness bound.
 
 ## Useful Links
 

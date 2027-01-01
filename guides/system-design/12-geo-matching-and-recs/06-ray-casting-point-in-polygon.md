@@ -86,6 +86,24 @@ assert point_in_polygon(1, 2, L)          # ray at y=2 passes through vertices; 
 print("all ray casting checks passed")
 ```
 
+## Count a shared vertex once
+
+A horizontal ray can hit a vertex belonging to two adjacent edges. A half-open test includes the lower endpoint and excludes the upper. For this diamond the ray points right from the center and crosses exactly one edge.
+
+```python
+poly = [(0, 2), (2, 0), (4, 2), (2, 4)]
+x, y = 2, 2
+hits = 0
+for (a, b), (c, d) in zip(poly, poly[1:] + poly[:1]):
+    if (b > y) != (d > y):
+        hits += a + (y - b) * (c - a) / (d - b) > x
+print(hits, hits % 2 == 1)
+```
+
+```text
+1 True
+```
+
 ## Common Interview Questions
 
 - Explain how the ray casting algorithm works and why an odd number of edge crossings means the point is inside the polygon.
@@ -99,6 +117,16 @@ print("all ray casting checks passed")
 - **PostGIS (ST_Contains, ST_Within)** -- uses a combination of bounding box pre-filtering and ray casting (via the GEOS library) to evaluate containment queries for arbitrary polygons, powering geofencing in thousands of production systems worldwide.
 - **Turf.js (booleanPointInPolygon)** -- implements ray casting in JavaScript for browser-based and Node.js geospatial applications, used by Mapbox and other mapping platforms for client-side containment checks.
 - **Unity and Unreal Engine** -- use ray casting-based PIP tests for 2D collision detection, trigger zones, and navigation mesh containment checks in game development.
+
+## Review questions
+
+**1. Why is division by zero avoided?**
+
+Horizontal edges never satisfy the straddle condition.
+
+**2. What about a point on an edge?**
+
+Test boundary membership first with an appropriate precision policy and decide whether the boundary belongs inside.
 
 ## Useful Links
 

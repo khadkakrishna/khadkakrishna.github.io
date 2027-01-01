@@ -106,6 +106,20 @@ RETURNING expires_at;
 DELETE FROM locks WHERE name = 'nightly-report' AND owner = 'worker-7';
 ```
 
+## Trace a paused lease holder
+
+A worker obtains a five-second lease and pauses for seven seconds. Its local computation survives even though another worker can acquire the lease. The timeline shows which operations might overlap.
+
+```python
+old_start, ttl = 0, 5
+new_start, old_resume = 6, 7
+print(old_start + ttl <= new_start < old_resume)
+```
+
+```text
+True
+```
+
 ## Common Interview Questions
 
 - **What is the difference between a lock and a lease in a distributed system, and why are leases preferred?** A lease adds an expiration time to a lock, ensuring that if the lock holder crashes or becomes unreachable, the lock is automatically released after the timeout. This prevents indefinite blocking and enables the system to self-heal without manual intervention.
@@ -125,6 +139,16 @@ DELETE FROM locks WHERE name = 'nightly-report' AND owner = 'worker-7';
 - **Apache Kafka partition leader election**: Kafka historically used ZooKeeper to elect a single controller broker that manages partition leadership across the cluster. The controller acquires a ZooKeeper ephemeral node; if the controller crashes, ZooKeeper's session timeout causes the ephemeral node to be deleted, triggering a new election. More recent Kafka versions (KRaft) have replaced ZooKeeper with an internal Raft-based consensus mechanism.
 
 - **Kubernetes leader election**: Kubernetes components like the scheduler and controller manager use lease-based leader election via the Kubernetes API (backed by etcd). Only one instance of each component is active at a time; the others run as hot standbys. The active leader continuously renews its lease, and if it fails to renew within the timeout, a standby takes over.
+
+## Review questions
+
+**1. Why can a local expiry check still race?**
+
+The worker can pause after checking and before the destination accepts the write.
+
+**2. Where should stale work be rejected?**
+
+At the resource that applies the effect, using an atomic ownership or version condition.
 
 ## Useful Links
 

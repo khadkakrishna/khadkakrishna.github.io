@@ -99,6 +99,19 @@ if __name__ == "__main__":
     print(f"moved {moved / len(keys):.1%} of keys")  # ~25%, vs ~75% with hash % N
 ```
 
+## Measure movement under modulo growth
+
+Compare ownership of twelve uniformly spaced hash values before and after changing the divisor. Modulo remaps many keys between existing nodes even though only one node joined.
+
+```python
+moves = [(k, k % 3, k % 4) for k in range(12) if k % 3 != k % 4]
+print(len(moves), sum(new == 3 for _, old, new in moves))
+```
+
+```text
+9 3
+```
+
 ## Common Interview Questions
 
 - **Explain how consistent hashing works and why it is better than modular hashing.** Consistent hashing maps keys and servers onto a circular hash space and assigns each key to the nearest clockwise server. When a server is added or removed, only the keys in its arc of the ring need to move -- approximately 1/N of all keys. Modular hashing (`hash(key) % N`) remaps nearly all keys when N changes because the modulus changes for every hash value. This makes consistent hashing essential for systems where servers are added or removed dynamically.
@@ -118,6 +131,16 @@ if __name__ == "__main__":
 - **Apache Cassandra** uses consistent hashing as its core data distribution mechanism. Each node in a Cassandra cluster owns a set of token ranges on the ring (determined by its vnodes). When a new node joins, it takes ownership of token ranges from existing nodes, and only the data in those ranges is streamed to the new node. The Murmur3 hash function maps partition keys to tokens. Replication is implemented by copying each partition to the next N-1 distinct nodes on the ring (where N is the replication factor), ensuring fault tolerance without a centralized coordinator.
 
 - **Akamai's CDN** was one of the earliest and largest-scale deployments of consistent hashing. Akamai co-founded the consistent hashing concept (Tom Leighton, co-founder of Akamai, was a co-author of the original paper). In Akamai's network, consistent hashing determines which edge server caches a given piece of content. When edge servers are added to or removed from a point of presence, consistent hashing ensures that only the minimal set of cached content is redistributed, maintaining high cache hit rates and avoiding the "thundering herd" of cache misses that modular hashing would cause.
+
+## Review questions
+
+**1. How many moves go between old owners?**
+
+Six of nine. Only three moves populate the fourth node.
+
+**2. How would a ring change the pattern?**
+
+Inserting one point transfers its predecessor interval to the new owner while unaffected intervals retain their owners.
 
 ## Useful Links
 

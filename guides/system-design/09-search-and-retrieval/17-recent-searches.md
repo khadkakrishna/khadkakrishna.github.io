@@ -104,6 +104,21 @@ def merge_anonymous(user_id, local_history):
     r.zremrangebyrank(key(user_id), 0, -(MAX_ENTRIES + 1))
 ```
 
+## Move a repeated query to the front
+
+A recent-search list should contain unique entries in last-use order. Remove the previous occurrence before trimming. Otherwise a repeated term can waste a slot and displace a useful query.
+
+```python
+recent = []
+for q in ["red", "blue", "red", "green"]:
+    recent = ([q] + [x for x in recent if x != q])[:3]
+print(recent)
+```
+
+```text
+['green', 'red', 'blue']
+```
+
 ## Common Interview Questions
 
 - How would you design a recent searches feature that works across devices with sub-millisecond latency?
@@ -117,6 +132,16 @@ def merge_anonymous(user_id, local_history):
 - **Google Search History**: Google stores complete search history for logged-in users, synced across all devices and accessible through the My Activity dashboard. Users can delete individual entries, delete by date range, or set up auto-delete policies (e.g., delete searches older than 3 months).
 - **Amazon Recent Searches**: Amazon shows recent product searches in the search dropdown, combining them with trending and personalized suggestions. The history persists across devices for logged-in users and influences product recommendations.
 - **Spotify Search**: Spotify displays recent searches (artists, songs, playlists, podcasts) when the search screen is opened, using a blend of recency and frequency ranking. The feature is critical for users who repeatedly search for the same artists or playlists.
+
+## Review questions
+
+**1. What if devices report updates out of order?**
+
+Use a defined order such as server-assigned sequence and merge by the latest version per query.
+
+**2. How can a cleared history stay cleared?**
+
+Retain a per-account deletion watermark so delayed older events cannot repopulate the list.
 
 ## Useful Links
 

@@ -110,6 +110,24 @@ def update_with_double_delete(key: str, write_db, delay: float = 0.2):
     r.delete(key)          # 2nd delete: remove any stale value they re-cached
 ```
 
+## Stop a stale refill
+
+A reader starts loading version four. Version five commits and invalidates the cache before the old read finishes. Remember a version floor independently of the cached value so an empty slot cannot accept an older result.
+
+```python
+floor = 5
+cached = None
+for version, value in [(4, "old"), (5, "new")]:
+    if version >= floor:
+        floor, cached = version, value
+    print(cached)
+```
+
+```text
+None
+new
+```
+
 ## Common Interview Questions
 
 1. **What is a cache stampede and how would you prevent it?** Describe the thundering herd scenario, then discuss defenses: distributed locking (only one client recomputes), probabilistic early recomputation (pre-emptive refresh), lease-based invalidation (token-gated sets), and request coalescing (merging duplicate in-flight requests). Compare the trade-offs of each approach.
@@ -129,6 +147,16 @@ def update_with_double_delete(key: str, write_db, delay: float = 0.2):
 - **Instagram's promise-based stampede protection:** Instagram Engineering addressed thundering herd problems by introducing a "promise" mechanism where the first client to miss on a key registers a promise to fill it. Subsequent clients that miss on the same key wait on the promise rather than independently querying the backend. This coalescing approach reduced backend load by over 90% for their most popular cache keys during traffic spikes.
 
 - **E-commerce inventory with double-delete:** An e-commerce platform uses the double-delete pattern for inventory counts. When a purchase is made, the cache entry for the item's stock count is deleted, the database is updated, and 200ms later the cache entry is deleted again. This prevents a concurrent product page request from caching a pre-purchase stock count that would show incorrect availability.
+
+## Review questions
+
+**1. Why is a plain delete insufficient?**
+
+It removes the value and the evidence that a newer version exists.
+
+**2. What must be atomic?**
+
+Compare the floor and publish the new value together. Otherwise invalidation can intervene between those operations.
 
 ## Useful Links
 

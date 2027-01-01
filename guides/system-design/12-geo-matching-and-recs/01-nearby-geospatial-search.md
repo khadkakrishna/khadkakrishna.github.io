@@ -93,6 +93,22 @@ for dist, p in nearby(cafes, 40.7580, -73.9855, radius_km=5):
     print(f"{p['id']}: {dist:.2f} km")
 ```
 
+## Filter the corners of a search box
+
+Use local coordinates in meters. A square around a circle is cheap to query but includes corners beyond the radius. Filter the candidates by squared distance before ranking them.
+
+```python
+points = [(3, 4), (4, 4), (-5, 0), (6, 0)]
+box = [(x, y) for x, y in points if max(abs(x), abs(y)) <= 5]
+print(box)
+print([(x, y) for x, y in box if x*x + y*y <= 25])
+```
+
+```text
+[(3, 4), (4, 4), (-5, 0)]
+[(3, 4), (-5, 0)]
+```
+
 ## Common Interview Questions
 
 - How would you design a "find nearby restaurants" feature that handles millions of restaurants and thousands of queries per second?
@@ -106,6 +122,16 @@ for dist, p in nearby(cafes, 40.7580, -73.9855, radius_km=5):
 - **Uber** -- uses H3 hexagonal grid indexing combined with Redis GEO for real-time driver matching, processing millions of proximity queries per second across hundreds of cities worldwide.
 - **Yelp** -- employs Elasticsearch's geo_distance query to power "restaurants near me" searches, combining spatial proximity with relevance scoring from reviews, categories, and user preferences.
 - **DoorDash** -- uses a multi-layer architecture with PostGIS for static merchant data and Redis for real-time Dasher (courier) location tracking, enabling fast assignment of orders to the nearest available courier.
+
+## Review questions
+
+**1. Why keep points exactly five meters away?**
+
+The example specifies an inclusive boundary. A strict comparison would remove two valid points.
+
+**2. Can latitude and longitude use the same formula directly?**
+
+Degrees have different distance scales by latitude. Use a suitable projection or geodesic distance.
 
 ## Useful Links
 

@@ -1,6 +1,6 @@
 # Module 10 — Data Engineering Patterns
 
-> Production patterns for building lakehouse pipelines on Spark and Delta Lake: layering, ingestion, CDC, history tracking, idempotency, quality, dedup, contracts, physical layout, and PII.
+> **TLDR:** The production patterns behind reliable Spark and Delta Lake pipelines (medallion layering, ingestion, CDC, SCDs, idempotency, data quality, dedup, contracts, physical layout and PII), with the mechanism behind each and the failure modes it prevents.
 
 ## What you'll be able to do
 
@@ -16,38 +16,19 @@
 - Pick partitioning / clustering, control file sizes, use Z-order, bloom filters and liquid clustering for selective reads.
 - Implement PII protection: masking functions, row filters, pseudonymisation, GDPR erasure with `DELETE` + `VACUUM`/`REORG`.
 
-**Prerequisites:** Modules 02 (DataFrames), 06 (Delta Lake), 07 (Structured Streaming), 08/09 (Databricks platform and Workflows). You should be comfortable reading `EXPLAIN` output and the Delta transaction log.
+**Prerequisites:** [Module 02 (DataFrames)](02-dataframes-and-datasets.md), [Module 06 (Delta Lake)](06-delta-lake.md), [Module 07 (Structured Streaming)](07-structured-streaming.md), [Module 08 (Databricks platform)](08-databricks-platform.md) and [Module 09 (Workflows)](09-workflows-and-jobs.md). You should be comfortable reading `EXPLAIN` output and the Delta transaction log. Physical layout topics build on [Module 05 (Performance tuning)](05-performance-tuning.md); governance topics continue in [Module 14 (Security and compliance)](14-security-and-compliance.md).
 
-> Naming note: Delta Live Tables (DLT) was rebranded as Lakeflow Declarative Pipelines (later "Lakeflow Spark Declarative Pipelines") and the Python module `dlt` is superseded by `pyspark.pipelines` (commonly imported as `dp`) in recent releases. The `dlt` module and SQL syntax shown here continue to work at the time of writing; the README module list still calls the feature DLT. Where the newer name differs it is called out.
+### The three ideas behind every pattern here
 
----
+Almost every pattern in this module is an application of three ideas. Keep them in mind and most "which option should I pick" questions answer themselves:
 
-## Table of contents
+1. **At-least-once delivery + idempotent write = effectively once.** Sources, retries and restarts will deliver the same data more than once. Instead of trying to prevent that (which is impossible across system boundaries), make every write safe to repeat: keyed `MERGE`, predicate overwrite, transaction ids, file tracking.
+2. **Keep a replayable source of truth.** If raw input is preserved (Bronze, a Kafka topic with long retention, CDC history), any downstream bug is a re-run, not a data-loss incident.
+3. **Order by the source's sequence, not by arrival.** Events arrive out of order. Use the log position (LSN, offset, version) or a business timestamp to decide which version wins, and guard writes with "only if newer".
 
-1. [Medallion Architecture](#1-medallion-architecture)
-2. [Lambda vs Kappa Architecture](#2-lambda-vs-kappa-architecture)
-3. [Batch Ingestion Patterns](#3-batch-ingestion-patterns)
-4. [Change Data Capture (CDC)](#4-change-data-capture-cdc)
-5. [Slowly Changing Dimensions](#5-slowly-changing-dimensions)
-6. [Idempotent Pipelines](#6-idempotent-pipelines)
-7. [Data Quality and Expectations](#7-data-quality-and-expectations)
-8. [Deduplication Strategies](#8-deduplication-strategies)
-9. [Schema Registry](#9-schema-registry)
-10. [Data Contracts](#10-data-contracts)
-11. [Partitioning Strategy in Practice](#11-partitioning-strategy-in-practice)
-12. [File Size Optimization](#12-file-size-optimization)
-13. [Z-Ordering and Bloom Filters](#13-z-ordering-and-bloom-filters)
-14. [Handling PII and Data Masking](#14-handling-pii-and-data-masking)
-15. [Deep-dive Q&A](#deep-dive-qa)
-16. [Worked examples](#worked-examples)
-17. [Cheat sheet](#cheat-sheet)
-18. [Quiz](#quiz)
-19. [Scenario-based problems](#scenario-based-problems)
-20. [References](#references)
+> Naming note: Delta Live Tables (DLT) was rebranded as Lakeflow Declarative Pipelines (later "Lakeflow Spark Declarative Pipelines") and the Python module `dlt` is superseded by `pyspark.pipelines` (commonly imported as `dp`) in recent releases. The `dlt` module and SQL syntax shown here continue to work at the time of writing; where the newer name differs it is called out.
 
 ---
-
-# Core concepts
 
 ## 1. Medallion Architecture
 
@@ -62,6 +43,18 @@ The medallion ("multi-hop") architecture organises a lakehouse into progressivel
  APIs   ─┘                                                          
           schema-on-read-ish             schema enforced          read-optimised,
           minimal transforms             joins / SCD / DQ         star schemas / wide tables
+```
+
+Why split it this way? Each hop separates a different *kind* of risk. Bronze isolates **source risk** (formats change, files arrive twice, records are malformed) and guarantees you never lose what you received. Silver isolates **semantic risk** (types, dedup, CDC, conformance) behind a stable schema that many teams can depend on. Gold isolates **consumer risk** (business definitions such as "active customer" or "net revenue" change more often than entities do) so a KPI redefinition rebuilds one Gold table instead of the whole pipeline. Because each layer is reproducible from the one before it, a bug at any layer is fixed by rerunning from the layer below.
+
+```mermaid
+flowchart LR
+  K["Kafka / CDC"] --> B["Bronze: raw, append-only"]
+  F["Files (Auto Loader)"] --> B
+  B -->|"parse, dedup, MERGE, expectations"| S["Silver: conformed entities"]
+  B -.->|"invalid rows"| Q["Quarantine"]
+  S -->|"aggregate, model"| G["Gold: marts, features, KPIs"]
+  G --> BI["BI / ML / apps"]
 ```
 
 ### Layer contracts
@@ -1213,7 +1206,7 @@ Considerations:
 
 ---
 
-# Deep-dive Q&A
+## Deep-dive Q&A
 
 **Q1. (Intermediate) Why should Bronze be append-only and keep raw data, instead of cleaning on ingest?**
 Because Bronze is your replay source. If a Silver bug is found (wrong parse, wrong dedup rule), you fix the code and rebuild Silver from Bronze. If Bronze already dropped or mutated records, the bug is unrecoverable without going back to the source (which may no longer hold the data, e.g. Kafka retention expired or the OLTP row was updated). Append-only also gives you an audit trail and makes ingestion trivially idempotent (checkpoint-based). Exceptions: PII, where you may tokenise on the way in, and unparsable records, which should be captured (in `_rescued_data` or a quarantine) rather than dropped.
@@ -1277,9 +1270,9 @@ An unguarded merge treats the late update as an insert (target row absent). Keep
 
 ---
 
-# Worked examples
+## Worked examples
 
-## Example A — Bronze -> Silver CDC with Debezium, tombstones, and a Gold aggregate
+### Example A — Bronze -> Silver CDC with Debezium, tombstones, and a Gold aggregate
 
 Goal: ingest `public.orders` change events from Kafka, maintain Silver as current state with soft-delete tombstones, then Gold daily revenue.
 
@@ -1345,7 +1338,7 @@ What happens under the hood:
 4. `s._lsn > t._lsn` makes a replay of the same batch a no-op for already-applied rows (the `MERGE` rewrites nothing for non-matching conditions), so the at-least-once `foreachBatch` is safe. Add `txnAppId`/`txnVersion` only if the write is a plain append.
 5. Deletes are tombstones, so a late older update fails the `_lsn` guard and cannot resurrect the row. A separate maintenance job purges tombstones older than N days.
 
-## Example B — SCD Type 2 customer dimension with a point-in-time fact join
+### Example B — SCD Type 2 customer dimension with a point-in-time fact join
 
 ```python
 from delta.tables import DeltaTable
@@ -1399,7 +1392,7 @@ Under the hood:
 - The point-in-time join is a non-equi (range) join: Spark plans it as a sort-merge or broadcast-nested-loop join on `customer_id` equality with a post-filter on the range, which is fine because the equi-key narrows the candidate set to a handful of versions per customer. Without the equality on `customer_id` it would degenerate to a cartesian-like plan.
 - Concurrent runs: serialise this job (Workflows `max_concurrent_runs = 1`), since two MERGEs touching the same files raise `ConcurrentAppendException`/`ConcurrentDeleteReadException`.
 
-## Example C — Idempotent daily batch with `replaceWhere`, DQ gate, and compaction
+### Example C — Idempotent daily batch with `replaceWhere`, DQ gate, and compaction
 
 ```python
 import sys
@@ -1434,7 +1427,7 @@ Under the hood: the overwrite is one atomic commit containing `remove` actions f
 
 ---
 
-# Cheat sheet
+## Cheat sheet
 
 | Topic | Key command / config | Notes |
 |---|---|---|
@@ -1461,7 +1454,7 @@ Under the hood: the overwrite is one atomic commit containing `remove` actions f
 
 ---
 
-# Quiz
+## Quiz
 
 **1.** In medallion architecture, which statement about Bronze is best practice?
 A. Drop invalid rows to keep Bronze clean. B. Store data append-only with ingestion metadata. C. Apply SCD2 in Bronze. D. Always partition by user_id.
@@ -1493,7 +1486,7 @@ A. Partitioned tables. B. A partition column as the Z-order column. C. Tables wi
 **10.** Which DLT expectation form stops the update when violated?
 A. `expect` B. `expect_or_drop` C. `expect_or_fail` D. `expect_all`
 
-<details>
+<details markdown="1">
 <summary>Answers</summary>
 
 1. **B** - Bronze is the replay/audit source; keep it raw and append-only.
@@ -1511,9 +1504,9 @@ A. `expect` B. `expect_or_drop` C. `expect_or_fail` D. `expect_all`
 
 ---
 
-# Scenario-based problems
+## Scenario-based problems
 
-## Scenario 1 — Orders stream duplicates after job restarts (Coding)
+### Scenario 1 — Orders stream duplicates after job restarts (Coding)
 
 **Symptoms:** A `foreachBatch` job appends to `main.silver.orders` (800M rows). After cluster preemptions, finance finds ~0.3% duplicate `order_id`s. Batches are ~5M rows. Table is not merge-able cheaply (append-only requirement from downstream streaming readers).
 
@@ -1529,7 +1522,7 @@ def write_batch(df, batch_id):
    .start())
 ```
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 Cause: `foreachBatch` is at-least-once. If the executor/driver dies after the Delta commit but before the streaming commit log entry, the batch re-runs with the same `batch_id` and appends again. Fix: make the write idempotent with `txnAppId` / `txnVersion`, and dedup within the batch (Bronze itself may contain duplicates).
@@ -1547,11 +1540,11 @@ def write_batch(df, batch_id):
 Reasoning: the `SetTransaction` is committed atomically with the data; on replay `batch_id <= last version` and the write is skipped. Existing duplicates must be cleaned once (row_number over `order_id`, rewrite via `MERGE ... WHEN MATCHED AND s.rn > 1 THEN DELETE` or rebuild the table). If cross-batch duplicates exist in Bronze (producer retries), an append-only sink cannot catch them; use insert-only `MERGE` with a bounded `ON` predicate, or `dropDuplicatesWithinWatermark` upstream. Caveats: use a new `txnAppId` if the checkpoint is recreated; do not reuse the id across queries.
 </details>
 
-## Scenario 2 — Nightly SCD2 job is 6 hours and growing (Design)
+### Scenario 2 — Nightly SCD2 job is 6 hours and growing (Design)
 
 **Symptoms:** `dim_customer` (900M rows including history, 40 columns) is updated nightly from 3M changed customers. The MERGE rewrites ~85% of the files. Table is unpartitioned, files ~1 GB, no clustering. SLA 2 hours.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 Diagnosis: `DESCRIBE HISTORY` shows `numTargetFilesRemoved` ~ most of the table: the merge key (`customer_id`) is randomly distributed across files, so any file contains at least one touched customer. Fixes (combine):
@@ -1565,11 +1558,11 @@ Diagnosis: `DESCRIBE HISTORY` shows `numTargetFilesRemoved` ~ most of the table:
 Expected effect: touched files drop from ~85% to the ~3-5% holding changed customers; runtime falls from hours to tens of minutes. Verify with `operationMetrics` (`numTargetFilesRemoved`, `executionTimeMs`).
 </details>
 
-## Scenario 3 — Debezium topic reprocessing after a bad deploy (Operations)
+### Scenario 3 — Debezium topic reprocessing after a bad deploy (Operations)
 
 **Symptoms:** A bug in the Silver transform wrote wrong `status` values for 3 days. Bronze (raw Kafka payloads) has all events. Silver is a CDC-maintained current-state table of 2B rows consumed by a streaming Gold job. Constraint: Gold must not double count; Silver downtime < 1 hour.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 1. Fix the transform and add a regression test.
@@ -1581,7 +1574,7 @@ Expected effect: touched files drop from ~85% to the ~3-5% holding changed custo
 Key point: reprocessing logic must be idempotent *and* the "newer wins" guard must allow equal-sequence overwrite during repair; otherwise correct data is rejected.
 </details>
 
-## Scenario 4 — Streaming dedup state explosion (Coding)
+### Scenario 4 — Streaming dedup state explosion (Coding)
 
 **Symptoms:** A click stream (40k events/s, ids unique, producer retries up to 5 minutes later) uses `dropDuplicates(["click_id"])`. After 3 days, micro-batch time rises from 4 s to 90 s, executors OOM; state is 1.2 TB. Starter:
 
@@ -1591,7 +1584,7 @@ clicks = (spark.readStream.format("kafka")...load()
 deduped = clicks.dropDuplicates(["click_id"])
 ```
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 State holds every click id forever. Bound it: duplicates arrive within 5 minutes, so a 10-minute watermark is sufficient.
@@ -1610,11 +1603,11 @@ deduped = (clicks
 On Spark < 3.5 use `.dropDuplicates(["click_id", "click_ts"])` provided retries preserve `click_ts`. Also enable RocksDB: `spark.conf.set("spark.sql.streaming.stateStore.providerClass", "org.apache.spark.sql.execution.streaming.state.RocksDBStateStoreProvider")` (must be set before the first run with the checkpoint; changing provider on an existing checkpoint is not supported, so start a new checkpoint). State shrinks to roughly 10 minutes x 40k/s = 24M keys (~ low GBs). Trade-off: a duplicate older than the watermark delay slips through; add a nightly batch dedup of Silver (insert-only anti-join against the last N days) if exactness is required. Because the state schema/operator changed, a new checkpoint is required, so replay from Kafka offsets/Bronze with `availableNow` first.
 </details>
 
-## Scenario 5 — GDPR erasure across a lakehouse (Governance)
+### Scenario 5 — GDPR erasure across a lakehouse (Governance)
 
 **Symptoms:** Legal requires erasing a user within 30 days from all data. PII lives in Bronze (raw JSON), Silver `customers`, Gold aggregates (non-PII), and ML feature tables. Daily volume 2 TB; 40 requests/week.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 1. Inventory with Unity Catalog tags/lineage: which tables contain `user_id`/PII columns (column lineage identifies downstream copies).
@@ -1629,7 +1622,36 @@ Reason for batching: every `DELETE` rewrites touched files; 40 individual delete
 
 ---
 
-# References
+## Reconcile a restarted incremental load
+
+A checkpoint answers how far the reader progressed. A sink receipt answers which effects actually committed. Simulate a crash after persisting batch 8 but before recording its checkpoint. The retry must preserve the original contribution to revenue.
+
+```python
+receipts = {}
+for batch, cents in [(7, 200), (8, 150), (8, 150)]:
+    assert receipts.setdefault(batch, cents) == cents
+print(sum(receipts.values()))
+```
+
+```text
+350
+```
+
+## Review questions
+
+**1. Why compare amounts on duplicate IDs?**
+
+A reused ID with changed data is a conflict. Ignoring it silently would hide upstream corruption.
+
+**2. What makes this safe across process restarts?**
+
+Persist a unique pipeline and batch key with the output in one transaction, or make the sink operation itself idempotent.
+
+**3. What if two distinct batches contain the same sale?**
+
+A batch receipt only covers delivery retries. Enforce a separate business key for the sale at the appropriate grain.
+
+## References
 
 - Delta Lake documentation: https://docs.delta.io/
 - Databricks documentation (medallion, Delta, Unity Catalog, Auto Loader, DLT/Lakeflow, SQL): https://docs.databricks.com/

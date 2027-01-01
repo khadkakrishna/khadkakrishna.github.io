@@ -111,6 +111,22 @@ def claim_job(conn):
 #   WHERE cardinality(pg_blocking_pids(pid)) > 0;
 ```
 
+## Reproduce a lost update
+
+Two workers read the same balance and independently compute replacement values. The second assignment erases the first withdrawal. Compare that history with serialized arithmetic on the current balance.
+
+```python
+balance = 100
+first, second = balance - 30, balance - 20
+balance = first
+balance = second
+print(balance, 100 - 30 - 20)
+```
+
+```text
+80 50
+```
+
 ## Common Interview Questions
 
 - Explain the difference between Read Committed and Repeatable Read isolation levels with a concrete example.
@@ -124,6 +140,16 @@ def claim_job(conn):
 - **Stripe's payment processing:** Stripe uses serializable isolation for critical payment operations to prevent double-charging and ensure that account balances are always consistent, accepting the performance cost of potential transaction aborts.
 - **Sidekiq/queue processing with SKIP LOCKED:** Many job queue systems built on PostgreSQL use `SELECT ... FOR UPDATE SKIP LOCKED` to implement a high-performance work queue. Each worker selects and locks the next available job, skipping jobs already claimed by other workers.
 - **GitHub's zero-downtime migrations:** GitHub uses careful lock management during schema migrations, avoiding long-held ACCESS EXCLUSIVE locks that would block all reads. They use tools like `gh-ost` (for MySQL) and PostgreSQL's concurrent DDL features to minimize lock duration.
+
+## Review questions
+
+**1. How can one statement prevent overdrawing?**
+
+Subtract from the stored balance with a sufficient-funds predicate in the update. Check the affected count.
+
+**2. Why can a transfer still deadlock?**
+
+Transactions may lock two accounts in opposite orders. Acquire locks consistently and handle transaction retries.
 
 ## Useful Links
 

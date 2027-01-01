@@ -102,6 +102,21 @@ if __name__ == "__main__":
     print(sent, b.update(sent))            # B's timestamp is ordered after A's
 ```
 
+## Detect a reversed timestamp
+
+A sends a message at local time 102. B records its receipt at 99. Carrying a logical counter in the message lets B advance beyond the send event despite the clock difference.
+
+```python
+sent, received = 102, 99
+logical_send = 8
+logical_receive = max(3, logical_send) + 1
+print(received > sent, logical_receive > logical_send)
+```
+
+```text
+False True
+```
+
 ## Common Interview Questions
 
 - **"How does clock skew affect the ordering of events in a distributed system?"** Clock skew means that timestamps assigned by different machines are not directly comparable. An event that physically occurred earlier might receive a later timestamp if it was recorded on a machine whose clock is ahead. For Snowflake IDs, this means IDs from different machines are only approximately ordered by time, with the approximation bounded by the clock synchronization quality. Systems that require strict ordering must use logical clocks, consensus protocols, or bounded-uncertainty approaches.
@@ -115,6 +130,16 @@ if __name__ == "__main__":
 - **Google Spanner and TrueTime:** Google built TrueTime specifically for Spanner, their globally distributed relational database. Each Google datacenter has GPS receivers and atomic clocks that serve as TrueTime references. Spanner's transaction protocol uses TrueTime's bounded uncertainty to provide external consistency -- the strongest consistency guarantee possible in a distributed database. The "commit wait" latency (waiting for uncertainty to elapse) is the price Spanner pays for this guarantee, and Google's investment in clock infrastructure keeps this wait to single-digit milliseconds.
 - **CockroachDB's Hybrid Logical Clocks:** CockroachDB, an open-source distributed SQL database, uses hybrid logical clocks for its multi-version concurrency control (MVCC) timestamps. When a node receives a transaction from another node with a higher HLC timestamp, it advances its own clock to maintain causal ordering. CockroachDB configures a maximum allowable clock offset (default 500ms) and will shut down a node whose clock drifts beyond this threshold, preferring unavailability to incorrect ordering.
 - **AWS and Cloud Clock Management:** AWS Time Sync Service provides an NTP-compatible time source accessible from within EC2 instances via a local link-local address, minimizing the network path and achieving microsecond-level synchronization. Amazon's Timestream database and DynamoDB both depend on tight clock synchronization for their consistency models. AWS publishes best practices for configuring chrony (their recommended NTP client) and warns that stopping and restarting instances can cause clock drift that takes several NTP poll intervals to correct.
+
+## Review questions
+
+**1. Can the counter reveal network latency?**
+
+No. Logical increments encode ordering constraints and have no duration units.
+
+**2. Does a smaller counter prove causation?**
+
+Independent events can also have different counters. Look for a message or another causal link.
 
 ## Useful Links
 

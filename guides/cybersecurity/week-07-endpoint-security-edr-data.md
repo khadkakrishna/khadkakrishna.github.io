@@ -441,6 +441,22 @@ This is essentially a mini-investigation pipeline that correlates across data so
 
 ---
 
+## Disambiguate reused process IDs
+
+Endpoint records can reuse a numeric process ID after exit. Select a process instance by host, boot and lifetime. For this single-host, single-boot trace the end timestamp is exclusive.
+
+```python
+lifetimes = [(7, 10, 15), (7, 15, 21)]
+for t in (14, 15, 21):
+    print(t, [start for pid, start, end in lifetimes if pid == 7 and start <= t < end])
+```
+
+```text
+14 [10]
+15 [15]
+21 []
+```
+
 ## Scenario-Based Interview Questions
 
 ### Question 1: EDR Data at Scale
@@ -479,6 +495,7 @@ This is essentially a mini-investigation pipeline that correlates across data so
   - When a process_create event arrives, link to parent via ppid
   - Handle out-of-order: buffer orphan events (child arrived before parent), re-link when parent arrives
 - **Detection rules on the tree:**
+
   ```
   Rule 1: Office app → shell (Word → PowerShell) → CRITICAL
   Rule 2: Shell → download tool (PowerShell → certutil) → HIGH
@@ -507,6 +524,7 @@ This is essentially a mini-investigation pipeline that correlates across data so
   - IOC set refreshed every 5 minutes (delta updates, not full reload)
   - Version IOC sets for consistency
 - **Matching logic:**
+
   ```
   For each event:
     1. Extract IOC-matchable fields (src_ip, dst_ip, domain, file_hash)
@@ -535,6 +553,7 @@ This is essentially a mini-investigation pipeline that correlates across data so
   - Threat intel (is there a public exploit? Is it being used in the wild?)
   - Network topology (is the vulnerable host reachable from the internet?)
 - **Prioritization model:**
+
   ```
   priority = w1 × CVSS_normalized +
              w2 × EPSS_score +
@@ -544,6 +563,7 @@ This is essentially a mini-investigation pipeline that correlates across data so
              w6 × internet_facing
   ```
 - **Pipeline:**
+
   ```
   Scan Results → Join with EPSS → Join with KEV → Join with Asset DB
   → Calculate Priority Score → Rank → Top 1000 → Remediation Queue
@@ -573,3 +593,17 @@ This is essentially a mini-investigation pipeline that correlates across data so
   - **Least privilege:** Service account should NOT have access to all databases — scope to what the pipeline needs
   - **Credential rotation:** Automated rotation even if using passwords
   - **Monitoring:** Baseline service account behavior (which APIs, what times) and alert on deviation
+
+## Review questions
+
+**1. Which instance owns time fifteen?**
+
+Only the second. Inclusive upper bounds would double-count the transition.
+
+**2. What if two intervals overlap?**
+
+Flag the join as ambiguous. Prefer a stable process instance identifier from the sensor.
+
+**3. Why keep ingestion time too?**
+
+A late exit record may change an earlier attribution. Track which assignments need recomputation.

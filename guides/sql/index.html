@@ -1,0 +1,40 @@
+---
+layout: page
+title: SQL
+description: Review a topic, work through its questions, or test yourself with the scored quiz.
+permalink: /guides/sql/
+---
+<p class="crumbs"><a href="{{ '/guides/' | relative_url }}">‹ All guides</a></p>
+
+<ul class="plain-list">
+  <li><a href="{{ '/guides/sql/concepts/' | relative_url }}">SQL concepts</a>
+    <span class="muted">Follow a grocery store’s receipts through 30 PostgreSQL examples. Predict each result, then check it.</span>
+    <nav class="sql-links" aria-label="SQL lessons">
+      {% for level in site.data.sql.tutorial.levels %}
+      <a href="{{ '/guides/sql/concepts/' | relative_url }}#{{ level.id }}">{{ level.title }}</a>
+      {% endfor %}
+      <a href="{{ '/guides/sql/practice.sql' | relative_url }}" download>Download workbook</a>
+    </nav>
+  </li>
+  <li><a href="{{ '/guides/sql/mcqs/' | relative_url }}">SQL MCQs</a>
+    <span class="muted">Read each question with its answer and explanation.</span>
+  </li>
+  <li><a href="{{ '/guides/sql/quiz/' | relative_url }}">Interactive SQL quiz</a>
+    <span class="muted">Choose a topic or attempt the full set with instant feedback.</span>
+  </li>
+</ul>
+
+<h2>Study by topic</h2>
+<div class="table-wrap">
+  <table>
+    <thead><tr><th scope="col">Concepts</th><th scope="col">Practice questions</th></tr></thead>
+    <tbody>
+      {% for topic in site.data.sql.mcqs %}
+      <tr>
+        <td><a href="{{ '/guides/sql/concepts/' | relative_url }}#topic-{{ topic.id }}">{{ topic.title | escape }}</a></td>
+        <td><a href="{{ '/guides/sql/mcqs/' | relative_url }}#sql-{{ topic.questions.first.n }}">Q{{ topic.questions.first.n }}–Q{{ topic.questions.last.n }}</a></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>

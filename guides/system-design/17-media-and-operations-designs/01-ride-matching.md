@@ -88,6 +88,23 @@ print(f"greedy : {g_total}s {g_pairs}")   # rider 0 grabs driver 0 and strands r
 print(f"batch  : {b_total}s {b_pairs}")   # globally better total wait
 ```
 
+## Prevent double assignment in a matching round
+
+Two riders rank the same driver first. Atomically claim both rider and driver before emitting a match. This sequential simulation shows the decision rule and how a fallback offer fills the remaining request.
+
+```python
+offers = [("r1", "d1"), ("r2", "d1"), ("r2", "d2")]
+assigned = {}
+for rider, driver in offers:
+    if rider not in assigned and driver not in assigned.values():
+        assigned[rider] = driver
+print(assigned)
+```
+
+```text
+{'r1': 'd1', 'r2': 'd2'}
+```
+
 ## Common Interview Questions
 
 - Design a ride matching system that handles 10,000 concurrent ride requests per second across a city.
@@ -101,6 +118,16 @@ print(f"batch  : {b_total}s {b_pairs}")   # globally better total wait
 - **Uber**: Developed DISCO (Dispatch Optimization), a globally optimized dispatch system that uses batch matching, dynamic pricing, and H3 spatial indexing to serve millions of rides per day across 70+ countries.
 - **Lyft**: Built a matchmaking system that considers not just proximity but also driver heading, predicted demand, and pool ride compatibility (matching multiple riders going in the same direction).
 - **DoorDash**: Applies similar dispatch optimization for food delivery, matching customers with restaurants and available dashers while optimizing for total delivery time rather than just pickup distance.
+
+## Review questions
+
+**1. What changes with concurrent matchers?**
+
+Both can see an available driver. Enforce uniqueness for active assignments in a shared transaction.
+
+**2. Why include the offer version in acceptance?**
+
+An expired response must not claim a driver who has since moved to another offer.
 
 ## Useful Links
 

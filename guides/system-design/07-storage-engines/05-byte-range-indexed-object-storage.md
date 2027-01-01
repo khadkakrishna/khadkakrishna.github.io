@@ -93,6 +93,23 @@ chunks = query_year(2024)
 print(f"fetched {sum(map(len, chunks))} bytes instead of the whole object")
 ```
 
+## Translate lengths into inclusive ranges
+
+An index stores a start offset and a byte count. Python slices exclude the upper bound, while an inclusive byte range must subtract one from it. Test adjacent records to expose overlap.
+
+```python
+blob = b"ABCdefgHI"
+for start, length in [(0, 3), (3, 4), (7, 2)]:
+    end = start + length - 1
+    print(start, end, blob[start:end + 1])
+```
+
+```text
+0 2 b'ABC'
+3 6 b'defg'
+7 8 b'HI'
+```
+
 ## Common Interview Questions
 
 - How do byte-range requests work in cloud object storage, and why are they important for analytics?
@@ -106,6 +123,16 @@ print(f"fetched {sum(map(len, chunks))} bytes instead of the whole object")
 - **Apache Parquet + Spark/Trino**: Parquet files on S3 with footer metadata enable Spark and Trino to push down predicates and read only relevant column chunks, making it practical to query petabyte-scale data lakes interactively.
 - **Delta Lake (Databricks)**: Maintains a transaction log that tracks which Parquet files belong to each table version, along with per-file statistics. The Delta engine uses these statistics to skip files and row groups, reducing I/O by up to 99% for selective queries.
 - **DuckDB**: A lightweight analytics database that can directly query Parquet files on S3 using byte-range requests, demonstrating that even a single-process engine can achieve good performance on cloud object storage with the right access patterns.
+
+## Review questions
+
+**1. Why pin the object version?**
+
+A replacement can shift every later offset while the old index still looks valid.
+
+**2. What if a record is empty?**
+
+Return an empty result locally. Constructing an inclusive range would put its end before its start.
 
 ## Useful Links
 

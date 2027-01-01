@@ -86,6 +86,21 @@ if __name__ == "__main__":
     print(query({"user_id": 1001}), query({"email": "a@b.com"}))
 ```
 
+## Compare partition keys with a tenant query
+
+A tenant dashboard reads every order for one tenant. Routing by order number spreads writes but forces the dashboard to contact several shards. Compare distinct destinations for one tenant.
+
+```python
+orders = [(5, i) for i in range(8)]
+print(sorted({tenant % 4 for tenant, order in orders}))
+print(sorted({order % 4 for tenant, order in orders}))
+```
+
+```text
+[1]
+[0, 1, 2, 3]
+```
+
 ## Common Interview Questions
 
 - **How would you shard a social media application's database?** Shard by user_id for user-centric data (profiles, settings, posts authored by a user). This ensures all of a user's data lives on one shard, making profile reads and user feeds efficient. For the home timeline (which aggregates posts from many users), use a fan-out-on-write approach where each user's timeline is a pre-materialized view on their shard, updated asynchronously when followed users post.
@@ -105,6 +120,16 @@ if __name__ == "__main__":
 - **Vitess, developed by YouTube, adds sharding to MySQL.** YouTube needed horizontal scalability beyond what a single MySQL instance could provide, but wanted to keep MySQL's relational model and SQL interface. Vitess acts as a proxy that routes queries to the correct shard, handles cross-shard queries via scatter-gather, and manages online resharding. It now powers many large-scale MySQL deployments including those at Slack, GitHub, and Square.
 
 - **Instagram shards its PostgreSQL database by user ID** using a custom sharding scheme that embeds the shard ID in the primary key (a technique inspired by Snowflake IDs). Each photo, like, and comment includes the shard number of the owning user in its ID, enabling the system to route any request to the correct shard without a lookup table. This design decision, documented in their engineering blog, demonstrates how ID generation and sharding strategy are deeply intertwined.
+
+## Review questions
+
+**1. When is tenant routing dangerous?**
+
+One large tenant may exceed the throughput of a single shard.
+
+**2. How could you split just that tenant?**
+
+Record an explicit bucket count and route its orders across those buckets. Merge the bounded set on reads.
 
 ## Useful Links
 

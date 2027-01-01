@@ -92,6 +92,21 @@ SELECT * FROM documents;                                 -- only this tenant's r
 COMMIT;
 ```
 
+## Test isolation in the cache key
+
+Two tenants each own invoice seven. A key made from the invoice number alone collapses the records. Include verified tenant identity in the namespace and separately authorize the read.
+
+```python
+rows = [("east", 7, 200), ("west", 7, 500)]
+shared = {i: n for t, i, n in rows}
+scoped = {(t, i): n for t, i, n in rows}
+print(len(shared), len(scoped), scoped["east", 7])
+```
+
+```text
+1 2 200
+```
+
 ## Common Interview Questions
 
 - How would you design a multi-tenant SaaS application that serves both small startups and Fortune 500 companies?
@@ -105,6 +120,16 @@ COMMIT;
 - **Salesforce**: One of the earliest and largest multi-tenant SaaS platforms, serving thousands of enterprise customers from a shared infrastructure using a metadata-driven architecture that supports extensive per-tenant customization.
 - **Slack**: Uses a cell-based multi-tenant architecture where groups of workspaces are assigned to cells, providing isolation between cell populations while maintaining operational efficiency within each cell.
 - **AWS**: Provides multi-tenant architecture guidance through their SaaS Factory program, including reference architectures for pool, silo, and bridge tenancy models on AWS infrastructure.
+
+## Review questions
+
+**1. Where else can this collision occur?**
+
+Search document IDs, job receipts and storage paths can all reuse local business identifiers.
+
+**2. What if different roles see different invoice fields?**
+
+Cache a canonical record behind authorization or include the relevant policy scope and revision in derived response keys.
 
 ## Useful Links
 

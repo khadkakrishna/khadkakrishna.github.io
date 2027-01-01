@@ -180,6 +180,22 @@
 
 ---
 
+## Budget freshness across a pipeline
+
+A report must be visible within fifteen minutes of the source event. Include trigger wait and publication in the trace. A green transformation job can still deliver stale data.
+
+```python
+stages = {"wait": 6, "ingest": 2, "transform": 5, "publish": 3}
+elapsed = sum(stages.values())
+print(elapsed, 15 - elapsed)
+print(elapsed - stages["wait"] + 3)
+```
+
+```text
+16 -1
+13
+```
+
 ## Scenario-Based Interview Questions — Week 8
 
 ### Q1. You're asked to design a real-time analytics platform for an e-commerce company. Requirements: 50K events/second, sub-second query latency on dashboards, 90-day data retention. Walk through your architecture.
@@ -210,6 +226,7 @@ Kafka (50K events/sec ingestion)
 1. **Kafka** (ingestion): Handles 50K events/sec easily (Kafka can do 1M+ events/sec per cluster). Provides durability, replay, and decouples producers from consumers.
 
 2. **Flink** (real-time processing): Pre-aggregates events into per-minute/per-hour rollups. Reduces ClickHouse query load by 1000x (querying 1 rollup row vs. 60K raw events for a 1-minute window).
+
    ```sql
    -- Flink SQL: 1-minute revenue rollup
    INSERT INTO clickhouse_sink
@@ -224,6 +241,7 @@ Kafka (50K events/sec ingestion)
    ```
 
 3. **ClickHouse** (real-time OLAP): Sub-second queries on pre-aggregated data. Column-oriented, vectorized execution. 90-day TTL:
+
    ```sql
    CREATE TABLE fct_events_1min (
      window_start DateTime,
@@ -255,6 +273,7 @@ Kafka (50K events/sec ingestion)
 **Data model — event-sourced with materialized views:**
 
 1. **Events table (immutable, append-only):**
+
    ```sql
    CREATE TABLE loan_events (
      event_id UUID PRIMARY KEY,
@@ -270,6 +289,7 @@ Kafka (50K events/sec ingestion)
    ```
 
 2. **Materialized current state (for dashboards):**
+
    ```sql
    CREATE MATERIALIZED VIEW loan_current_status AS
    SELECT DISTINCT ON (application_id)
@@ -288,6 +308,7 @@ Kafka (50K events/sec ingestion)
    ```
 
 3. **Stage duration analytics:**
+
    ```sql
    -- How long does each stage take on average?
    WITH stage_transitions AS (
@@ -353,6 +374,7 @@ def check_loan_slas():
 **Phase 1 — Assessment (Week 1-2):**
 
 1. **Catalog all 500 tables:**
+
    ```sql
    -- Table size and activity ranking
    SELECT 
@@ -367,6 +389,7 @@ def check_loan_slas():
 2. **Map the 50 reports to their source tables:** Build a dependency graph. Identify which tables are used by which reports.
 
 3. **Classify tables:**
+
    ```
    Tier 1 (migrate first): 20 core tables used by 40+ reports (80% of value)
    Tier 2 (migrate second): 80 supporting tables (lookups, dimensions)
@@ -377,6 +400,7 @@ def check_loan_slas():
 **Phase 2 — Build the lakehouse (Week 3-6):**
 
 4. **Architecture:**
+
    ```
    PostgreSQL (source) 
        │
@@ -393,6 +417,7 @@ def check_loan_slas():
    ```
 
 5. **Initial full load + ongoing CDC:**
+
    ```python
    # Full load: pg_dump → Parquet → S3 (one-time)
    # CDC: Debezium captures INSERT/UPDATE/DELETE → Kafka → S3
@@ -440,6 +465,7 @@ def check_loan_slas():
 **Recommended for most SaaS: Shared tables + row-level security:**
 
 1. **Data model:**
+
    ```sql
    -- Every table has tenant_id
    CREATE TABLE orders (
@@ -452,6 +478,7 @@ def check_loan_slas():
    ```
 
 2. **Row-level security (Snowflake):**
+
    ```sql
    CREATE ROW ACCESS POLICY tenant_isolation AS (tenant_id UUID) RETURNS BOOLEAN ->
      CASE
@@ -463,6 +490,7 @@ def check_loan_slas():
    ```
 
 3. **Tenant-specific pipelines:**
+
    ```python
    # Airflow: dynamic DAG per tenant
    for tenant in get_active_tenants():
@@ -478,6 +506,7 @@ def check_loan_slas():
    ```
 
 4. **Cross-tenant analytics (internal BI):**
+
    ```sql
    -- Internal analytics role sees all tenants
    GRANT ROLE INTERNAL_ANALYTICS TO USER bi_analyst;
@@ -493,6 +522,7 @@ def check_loan_slas():
    ```
 
 5. **Tenant data export (for enterprise customers):**
+
    ```python
    # Enterprise customers can export their data
    @api.route('/export')
@@ -528,6 +558,7 @@ WHERE usage_date > DATEADD(month, -1, CURRENT_TIMESTAMP);
 **Step 2 — Quick wins (20-30% reduction):**
 
 1. **Warehouse auto-suspend:**
+
    ```sql
    -- Set aggressive auto-suspend (1 minute for dev, 5 minutes for prod)
    ALTER WAREHOUSE dev_wh SET AUTO_SUSPEND = 60;
@@ -536,6 +567,7 @@ WHERE usage_date > DATEADD(month, -1, CURRENT_TIMESTAMP);
    ```
 
 2. **Right-size warehouses:**
+
    ```sql
    -- Find over-provisioned warehouses
    SELECT warehouse_name, warehouse_size,
@@ -548,6 +580,7 @@ WHERE usage_date > DATEADD(month, -1, CURRENT_TIMESTAMP);
    ```
 
 3. **Kill long-running queries:**
+
    ```sql
    -- Find expensive queries
    SELECT query_id, user_name, warehouse_name, 
@@ -562,6 +595,7 @@ WHERE usage_date > DATEADD(month, -1, CURRENT_TIMESTAMP);
    ```
 
 4. **Use resource monitors:**
+
    ```sql
    CREATE RESOURCE MONITOR monthly_limit WITH
      CREDIT_QUOTA = 10000
@@ -580,6 +614,7 @@ WHERE usage_date > DATEADD(month, -1, CURRENT_TIMESTAMP);
 6. **Materialized views** for expensive repeated queries.
 
 7. **Switch to dbt incremental models** instead of full refreshes:
+
    ```sql
    {{ config(materialized='incremental', unique_key='order_id') }}
    SELECT * FROM source WHERE updated_at > (SELECT MAX(updated_at) FROM {{ this }})
@@ -609,6 +644,7 @@ Sources → Kafka (unified ingestion) → Flink (single processing engine) → S
 **Implementation:**
 
 1. **Kafka as the unified source of truth:**
+
    ```python
    # All data enters through Kafka — batch and real-time
    # Batch files: use Kafka Connect to ingest from S3/databases
@@ -622,6 +658,7 @@ Sources → Kafka (unified ingestion) → Flink (single processing engine) → S
    ```
 
 2. **Flink processes everything:**
+
    ```sql
    -- Real-time aggregation (same code handles both real-time and historical)
    CREATE TABLE order_metrics (
@@ -642,6 +679,7 @@ Sources → Kafka (unified ingestion) → Flink (single processing engine) → S
    ```
 
 3. **Reprocessing = replay Kafka topic:**
+
    ```python
    # Need to reprocess with new logic? Reset consumer offset to the beginning.
    # Flink reprocesses all events through the new code.
@@ -804,6 +842,7 @@ ML Training (read from offline)    ML Inference API (read from online)
 **Implementation with Feast:**
 
 1. **Define features:**
+
    ```python
    # feature_store/features.py
    from feast import Entity, Feature, FeatureView, FileSource
@@ -842,12 +881,14 @@ ML Training (read from offline)    ML Inference API (read from online)
    ```
 
 2. **Materialize features to online store:**
+
    ```bash
    # Load batch features from Snowflake → Redis
    feast materialize 2024-03-01 2024-03-15
    ```
 
 3. **Serve features at inference time:**
+
    ```python
    # ML inference API — <10ms feature retrieval
    @app.route('/predict')
@@ -865,6 +906,7 @@ ML Training (read from offline)    ML Inference API (read from online)
    ```
 
 4. **Training with point-in-time correctness:**
+
    ```python
    # Get historical features for training (prevents data leakage)
    training_data = store.get_historical_features(
@@ -925,12 +967,14 @@ data-platform/
 **Step 3 — Migration rules:**
 
 1. **SQL transformations → dbt (not Python/Spark):**
+
    ```
    Before: 50 Python scripts doing SQL transformations
    After: 50 dbt models (testable, documented, lineage-tracked)
    ```
 
 2. **Airflow = orchestration only:**
+
    ```python
    # Bad: transformation logic in Airflow
    @task
@@ -972,6 +1016,7 @@ PostgreSQL → Debezium → Kafka → Spark Streaming → S3 (Delta Lake)
 **Challenges and solutions:**
 
 1. **WAL growth on PostgreSQL:**
+
    ```
    100K updates/min × 50 tables = 5M WAL events/minute
    This can cause:
@@ -980,6 +1025,7 @@ PostgreSQL → Debezium → Kafka → Spark Streaming → S3 (Delta Lake)
    ```
    
    **Solution:**
+
    ```sql
    -- Monitor replication slot lag
    SELECT slot_name, pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn) AS lag_bytes
@@ -992,6 +1038,7 @@ PostgreSQL → Debezium → Kafka → Spark Streaming → S3 (Delta Lake)
    ```
 
 2. **Kafka topic partitioning:**
+
    ```python
    # Partition by primary key to maintain ordering per entity
    # 50 tables × 24 partitions = 1200 partitions total
@@ -1003,6 +1050,7 @@ PostgreSQL → Debezium → Kafka → Spark Streaming → S3 (Delta Lake)
    ```
 
 3. **Spark Structured Streaming — micro-batch CDC merge:**
+
    ```python
    # Read from Kafka
    cdc_stream = spark.readStream \
@@ -1042,6 +1090,7 @@ PostgreSQL → Debezium → Kafka → Spark Streaming → S3 (Delta Lake)
    ```
 
 4. **Handle schema evolution:**
+
    ```python
    # Debezium + Schema Registry: schemas evolve without breaking consumers
    # Delta Lake: autoMerge handles new columns
@@ -1364,6 +1413,7 @@ def forecast_resource(historical_data, months_ahead=6):
 **Diagnosis framework:**
 
 1. **Is it affecting all users or specific ones?**
+
    ```sql
    -- Query performance by user
    SELECT user_name, 
@@ -1375,6 +1425,7 @@ def forecast_resource(historical_data, months_ahead=6):
    ```
 
 2. **Is the warehouse queuing queries?**
+
    ```sql
    -- Check if queries are waiting for compute
    SELECT warehouse_name,
@@ -1387,6 +1438,7 @@ def forecast_resource(historical_data, months_ahead=6):
    ```
 
 3. **Are specific queries causing the issue?**
+
    ```sql
    -- Top 10 most expensive queries
    SELECT query_id, user_name, query_text, 
@@ -1440,6 +1492,7 @@ SELECT SYSTEM$CANCEL_ALL_QUERIES('analyst_wh');
 **Implementation:**
 
 1. **S3 Lifecycle policies (automatic):**
+
    ```hcl
    resource "aws_s3_bucket_lifecycle_configuration" "data_lake" {
      bucket = aws_s3_bucket.data_lake.id
@@ -1477,6 +1530,7 @@ SELECT SYSTEM$CANCEL_ALL_QUERIES('analyst_wh');
    ```
 
 2. **Snowflake data lifecycle:**
+
    ```sql
    -- Move old data out of Snowflake to external tables (S3)
    -- Keep last 90 days in native Snowflake tables (fast queries)
@@ -1494,6 +1548,7 @@ SELECT SYSTEM$CANCEL_ALL_QUERIES('analyst_wh');
    ```
 
 3. **Automated archival pipeline:**
+
    ```python
    @dag(schedule='0 2 1 * *')  # Monthly
    def archive_old_data():
@@ -1596,12 +1651,14 @@ S3 Bronze (raw logs)         PagerDuty/Slack (alerts)
 **Cost optimization strategies:**
 
 1. **Don't load raw logs into Snowflake:**
+
    ```
    Bad: 10TB/day × $23/TB (Snowflake storage) + massive compute = $$$$
    Good: Query raw logs with Athena ($5/TB scanned) — pay only when querying
    ```
 
 2. **Pre-aggregate before storing long-term:**
+
    ```sql
    -- Daily aggregate: 10TB raw → ~10GB summary
    INSERT INTO log_summaries
@@ -1620,6 +1677,7 @@ S3 Bronze (raw logs)         PagerDuty/Slack (alerts)
    ```
 
 3. **Partition and compress raw logs:**
+
    ```python
    # Partition by date + service (efficient queries)
    # Use Parquet (10x compression vs JSON)
@@ -1633,6 +1691,7 @@ S3 Bronze (raw logs)         PagerDuty/Slack (alerts)
    ```
 
 4. **Athena for ad-hoc queries (pay-per-query):**
+
    ```sql
    -- Only scans the partitions you need
    SELECT * FROM raw_logs 
@@ -1657,6 +1716,7 @@ S3 Bronze (raw logs)         PagerDuty/Slack (alerts)
 **Exactly-once is achieved through the combination of three guarantees:**
 
 1. **Kafka → Spark: At-least-once delivery + idempotent processing:**
+
    ```python
    # Spark Structured Streaming with checkpointing
    df = spark.readStream \
@@ -1678,6 +1738,7 @@ S3 Bronze (raw logs)         PagerDuty/Slack (alerts)
    ```
 
 2. **Deduplication in processing (at-least-once → exactly-once):**
+
    ```python
    def process_batch(batch_df, batch_id):
        # Dedup within the batch
@@ -1697,6 +1758,7 @@ S3 Bronze (raw logs)         PagerDuty/Slack (alerts)
    ```
 
 3. **Delta Lake → Snowflake: Idempotent loading:**
+
    ```sql
    -- Snowflake MERGE (idempotent)
    MERGE INTO snowflake.orders AS target
@@ -1847,12 +1909,14 @@ Before migrating, quantify the pain:
 **Phase 1 — Run both systems in parallel (4-8 weeks):**
 
 1. **Deploy Dagster alongside Airflow:**
+
    ```
    Airflow (200 DAGs, production) ← continues running
    Dagster (new DAGs, staging) ← new development goes here
    ```
 
 2. **Migrate 5-10 DAGs as a pilot:**
+
    ```python
    # Airflow DAG
    @dag(schedule='0 6 * * *')
@@ -2008,6 +2072,7 @@ def delta_maintenance():
 **Idempotency key pattern:**
 
 1. **Client sends an idempotency key with each request:**
+
    ```python
    # Client sends:
    POST /api/payments
@@ -2020,6 +2085,7 @@ def delta_maintenance():
    ```
 
 2. **Server checks before processing:**
+
    ```python
    def process_payment(request):
        idempotency_key = request['idempotency_key']
@@ -2050,6 +2116,7 @@ def delta_maintenance():
    ```
 
 3. **Database constraint ensures uniqueness:**
+
    ```sql
    CREATE TABLE processed_payments (
      idempotency_key VARCHAR PRIMARY KEY,  -- Unique constraint prevents duplicates
@@ -2061,6 +2128,7 @@ def delta_maintenance():
    ```
 
 4. **Race condition handling (concurrent retries):**
+
    ```sql
    -- Use INSERT ... ON CONFLICT (PostgreSQL)
    INSERT INTO processed_payments (idempotency_key, payment_id, response)
@@ -2072,6 +2140,7 @@ def delta_maintenance():
    ```
 
 5. **In the data pipeline:**
+
    ```sql
    -- dbt: dedup payments by idempotency_key
    SELECT DISTINCT ON (idempotency_key)
@@ -2186,6 +2255,7 @@ HAVING discrepancy > 0.01;  -- Flag any discrepancy > $0.01
 **Answer:**
 
 1. **Slim CI — only build modified models:**
+
    ```bash
    # Instead of building all 1000 models:
    dbt build --select state:modified+ --defer --state prod-artifacts/
@@ -2195,6 +2265,7 @@ HAVING discrepancy > 0.01;  -- Flag any discrepancy > $0.01
    **Result:** Build 10-50 models instead of 1000.
 
 2. **Cache dbt artifacts:**
+
    ```yaml
    # GitHub Actions: cache prod artifacts for --defer
    - name: Download production artifacts
@@ -2209,12 +2280,14 @@ HAVING discrepancy > 0.01;  -- Flag any discrepancy > $0.01
    ```
 
 3. **Parallel execution:**
+
    ```bash
    # dbt runs models in parallel based on the DAG
    dbt run --threads 8  # Run 8 models concurrently (default: 4)
    ```
 
 4. **Split CI into stages:**
+
    ```yaml
    # Fast checks (2 minutes): lint + compile
    - name: SQL lint
@@ -2232,6 +2305,7 @@ HAVING discrepancy > 0.01;  -- Flag any discrepancy > $0.01
    ```
 
 5. **Optimize expensive models:**
+
    ```sql
    -- Identify slow models
    SELECT model_name, execution_time FROM dbt_results ORDER BY execution_time DESC;
@@ -2411,6 +2485,7 @@ Kafka (ingestion buffer, 50K events/sec)
 **Component design:**
 
 1. **Kafka ingestion:**
+
    ```
    Topics: logs-{service} (one topic per service)
    Partitions: 48 per topic (handle 50K/sec)
@@ -2419,6 +2494,7 @@ Kafka (ingestion buffer, 50K events/sec)
    ```
 
 2. **Elasticsearch (hot search, last 7 days):**
+
    ```json
    // Index template
    {
@@ -2443,6 +2519,7 @@ Kafka (ingestion buffer, 50K events/sec)
    ```
    
    Index lifecycle:
+
    ```
    Hot (0-1 day): Primary shards on SSD nodes, full indexing
    Warm (1-7 days): Force merge, read-only, cheaper storage
@@ -2450,6 +2527,7 @@ Kafka (ingestion buffer, 50K events/sec)
    ```
 
 3. **S3 long-term storage (7-30 days):**
+
    ```python
    # Kafka → Spark Streaming → S3 Parquet
    df.write \
@@ -2465,6 +2543,7 @@ Kafka (ingestion buffer, 50K events/sec)
    ```
 
 4. **Search API (unified):**
+
    ```python
    @app.route('/search')
    def search_logs(query, start_date, end_date, service):
@@ -2606,3 +2685,17 @@ Kafka (ingestion buffer, 50K events/sec)
 ---
 
 *Congratulations on completing the 8-week Data Engineering program! 🎓*
+
+## Review questions
+
+**1. What did the shorter polling interval buy?**
+
+Reducing the worst wait by three minutes brings this sequential trace to thirteen minutes at the expense of more triggers.
+
+**2. Can you sum stage p99s for an end-to-end p99?**
+
+No. Join timings by run and compute the percentile over complete paths.
+
+**3. How do parallel branches change the budget?**
+
+Use the slowest prerequisite path at each join and include queueing and retries.

@@ -101,6 +101,24 @@ print(tiered_search([title_tier, body_tier], ["distributed", "systems"], k=2))  
 print(tiered_search([title_tier, body_tier], ["distributed", "systems"], k=4))   # falls to body tier
 ```
 
+## Check a tier before stopping
+
+Suppose two matches are required. The first tier has plenty of postings per term but only one document satisfies both. Stop on verified matches rather than the length of an individual posting list.
+
+```python
+found = set()
+for a, b in [({1, 2}, {2, 3}), ({4, 5}, {5, 6})]:
+    found.update(a & b)
+    print(sorted(found))
+    if len(found) >= 2:
+        break
+```
+
+```text
+[2]
+[2, 5]
+```
+
 ## Common Interview Questions
 
 - How does boolean AND query evaluation work using posting lists?
@@ -114,6 +132,16 @@ print(tiered_search([title_tier, body_tier], ["distributed", "systems"], k=4))  
 - **Elasticsearch/Lucene**: Uses a boolean query model as the foundation. The `bool` query DSL supports `must` (AND), `should` (OR), and `must_not` (NOT) clauses. Matching documents are then scored using BM25 and additional boosting factors.
 - **Google Search**: Uses tiered indexing extensively. The "base" index contains the highest-quality pages (billions) that are searched first. The "supplemental" index contains lower-quality pages that are consulted only when the base index does not provide enough results.
 - **LexisNexis/Westlaw (legal search)**: Legal search systems use boolean retrieval as a primary interface because lawyers need precise, exhaustive retrieval (high recall) and want explicit control over what is included and excluded. Boolean operators like NEAR and W/n (within n words) provide this precision.
+
+## Review questions
+
+**1. Can you stop after two for exact ranked top two?**
+
+Only if unseen tiers cannot beat the current cutoff. Otherwise this is an approximation.
+
+**2. Why keep Boolean constraints during fallback?**
+
+A lower tier expands coverage. Dropping required terms would change the query.
 
 ## Useful Links
 

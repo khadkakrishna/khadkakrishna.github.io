@@ -107,6 +107,20 @@ SET status = CASE WHEN attempts >= 5 THEN 'failed' ELSE 'pending' END,
 WHERE status = 'processing' AND claimed_at < now() - interval '10 minutes';
 ```
 
+## See how skipping a lock changes order
+
+Model the candidate scan of a [PostgreSQL locking query](https://www.postgresql.org/docs/current/sql-select.html). A worker can claim later rows while the first is locked. The list simulates selection only. The actual claim must be transactional.
+
+```python
+ordered = [1, 2, 3, 4]
+locked = {1, 3}
+print([job for job in ordered if job not in locked][:2])
+```
+
+```text
+[2, 4]
+```
+
 ## Common Interview Questions
 
 - How does `SELECT FOR UPDATE SKIP LOCKED` work, and why is it useful for building a work queue?
@@ -120,6 +134,16 @@ WHERE status = 'processing' AND claimed_at < now() - interval '10 minutes';
 - **Graphile Worker**: An open-source, high-performance Node.js job queue built entirely on PostgreSQL using SKIP LOCKED. It demonstrates that this pattern is production-ready for moderate-scale workloads, with features like cron scheduling, job priorities, and batch processing.
 - **Oban (Elixir)**: A popular Elixir job processing library that uses PostgreSQL as its backing store with SKIP LOCKED for job claiming. Oban powers many production Elixir applications and proves the pattern works well in a concurrent, functional programming environment.
 - **Rails Solid Queue**: Ruby on Rails introduced Solid Queue, a database-backed job queue that uses SKIP LOCKED, as a built-in alternative to Redis-backed Sidekiq. This reflects the growing recognition that PostgreSQL-based queues are sufficient for many production workloads.
+
+## Review questions
+
+**1. Why can a worker see no rows while work remains?**
+
+Other workers may hold locks on every eligible row. An empty result is temporary.
+
+**2. How can the oldest job starve?**
+
+Repeated long claims can keep it invisible. Monitor age and recover abandoned leases rather than relying on ID ordering.
 
 ## Useful Links
 

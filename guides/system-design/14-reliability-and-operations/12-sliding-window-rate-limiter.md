@@ -122,6 +122,23 @@ if __name__ == "__main__":
     print(f"allowed {allowed} of 150")           # about 100 inside one window
 ```
 
+## Pin the exact sliding boundary
+
+For a ten-second window ending at time twelve, the interval is open at two and closed at twelve. Evict events at or before the cutoff. Equal timestamps still represent distinct arrivals.
+
+```python
+from collections import deque
+events = deque([1, 2, 3, 12, 12])
+now, width = 12, 10
+while events and events[0] <= now - width:
+    events.popleft()
+print(list(events))
+```
+
+```text
+[3, 12, 12]
+```
+
 ## Common Interview Questions
 
 - Explain the boundary burst problem with fixed window rate limiting. How does the sliding window approach solve it?
@@ -135,6 +152,16 @@ if __name__ == "__main__":
 - **Cloudflare**: Uses the sliding window counter algorithm for their global rate limiting product, processing millions of rate limit checks per second across their edge network.
 - **Stripe**: Implements sliding window rate limiting for their payment API, using the counter approach for efficiency while providing clear rate limit headers to clients.
 - **Discord**: Uses Redis-backed rate limiting with sliding windows to enforce per-user, per-channel, and per-guild rate limits across their real-time messaging platform.
+
+## Review questions
+
+**1. Why avoid a plain set of timestamps?**
+
+It would merge the two arrivals at twelve and undercount usage.
+
+**2. What must be serialized for strict enforcement?**
+
+Expiry, checking the current count and recording an admitted event need a single atomic decision per key.
 
 ## Useful Links
 

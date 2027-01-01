@@ -110,6 +110,24 @@ def resume(key: str, upload_id: str) -> list[int]:
     return [p["PartNumber"] for p in done]
 ```
 
+## Resume only missing parts
+
+For a 130 MiB video and 32 MiB parts, the last part is shorter. Compare a saved upload manifest with confirmed part numbers from the same upload. See the [S3 multipart overview](https://docs.aws.amazon.com/AmazonS3/latest/userguide/mpuoverview.html).
+
+```python
+from math import ceil
+total, size = 130, 32
+done = {1, 2, 4}
+for part in range(1, ceil(total / size) + 1):
+    if part not in done:
+        print(part, min(size, total - (part - 1) * size))
+```
+
+```text
+3 32
+5 2
+```
+
 ## Common Interview Questions
 
 - How would you design a video upload system that supports resumable uploads for files up to 10 GB over unreliable mobile networks?
@@ -123,6 +141,16 @@ def resume(key: str, upload_id: str) -> list[int]:
 - **YouTube** -- Handles billions of video uploads, supporting resumable uploads through Google's proprietary resumable upload protocol. Users can pause and resume uploads, and the system is designed to handle everything from 30-second clips on mobile to multi-hour 4K recordings from professional creators.
 - **Vimeo** -- Uses the tus protocol for resumable video uploads. Their open-source client libraries handle chunking, parallel upload, and resume, and the backend stitches chunks into the final file in object storage before kicking off the transcoding pipeline.
 - **TikTok** -- Optimizes for mobile-first video uploads, typically shorter clips but from millions of concurrent users worldwide. Their upload system uses regional upload endpoints and aggressive connection pooling to minimize latency, with multipart upload for larger files.
+
+## Review questions
+
+**1. How many MiB need resending?**
+
+Part three needs 32 and part five needs two, for 34 total.
+
+**2. What should completion verify?**
+
+Match the expected ordered part list and returned identifiers against the upload manifest and verify object integrity.
 
 ## Useful Links
 

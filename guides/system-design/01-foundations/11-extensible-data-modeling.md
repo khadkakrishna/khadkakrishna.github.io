@@ -106,6 +106,19 @@ CREATE TABLE product_attributes (
 );
 ```
 
+## Promote a frequently queried attribute
+
+A flexible attribute bag contains strings, numbers and missing fields. Before promoting size into an indexed integer column, count incompatible rows and define a conversion policy.
+
+```python
+items = [{"size": 9}, {"size": "9"}, {}, {"size": True}]
+print([i for i, row in enumerate(items) if type(row.get("size")) is not int])
+```
+
+```text
+[1, 2, 3]
+```
+
 ## Common Interview Questions
 
 - How would you design a schema for a product catalog where different product categories have different attributes?
@@ -119,6 +132,16 @@ CREATE TABLE product_attributes (
 - **Shopify's product catalog:** Shopify uses a form of EAV (metafields) to allow merchants to add custom attributes to products, orders, and customers without schema changes. Each custom attribute is stored as a row in a metafields table with type validation at the application layer.
 - **WordPress post meta:** WordPress stores extensible post metadata in a key-value `postmeta` table, allowing plugins to add arbitrary data to posts without modifying the core schema. This EAV approach is central to WordPress's extensibility.
 - **Stripe's API:** Stripe allows a `metadata` field (a JSON key-value map) on most API objects, letting customers attach arbitrary data without Stripe needing to model every possible business use case in their schema.
+
+## Review questions
+
+**1. Why reject True?**
+
+Python treats booleans as integer subclasses. A product size should obey the domain contract.
+
+**2. How do old writers coexist?**
+
+Derive the typed field during ingestion, backfill, compare reads and retire the legacy attribute only after migration.
 
 ## Useful Links
 

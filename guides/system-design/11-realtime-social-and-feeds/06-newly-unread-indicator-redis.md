@@ -97,6 +97,23 @@ def unread_flags(user_id: int, channels: list[str]) -> dict[str, bool]:
     return flags
 ```
 
+## Avoid clearing a concurrent notification
+
+The client renders feed sequence 50 while sequence 51 arrives. Mark only what the client actually saw. A delayed acknowledgment from another device must never decrease the read position.
+
+```python
+latest, read = 51, 45
+for displayed in (50, 48, 51):
+    read = max(read, displayed)
+    print(read, latest > read)
+```
+
+```text
+50 True
+50 True
+51 False
+```
+
 ## Common Interview Questions
 
 - How would you design the unread indicator to handle a user who is in 500+ channels and needs to see the sidebar load in under 100ms?
@@ -110,6 +127,16 @@ def unread_flags(user_id: int, channels: list[str]) -> dict[str, bool]:
 - **Slack** -- Uses Redis-backed read cursors per (user, channel) pair to power unread counts and bold-channel indicators. Their system handles billions of cursor updates daily and synchronizes across desktop, mobile, and web clients in near real time.
 - **Discord** -- Maintains per-user, per-channel read state to drive unread indicators and mention badges across servers. Given that users can be members of many servers with many channels each, Discord uses aggressive batching and caching to keep the channel list responsive.
 - **WhatsApp** -- Uses dual-check-mark indicators (delivered vs. read) that require per-message read receipts, a more granular variant of the read cursor pattern where the cursor is effectively per-message rather than per-channel.
+
+## Review questions
+
+**1. Why avoid a single resettable Boolean?**
+
+A late clear can erase the signal for an item the user never saw.
+
+**2. How should the update behave across clients?**
+
+Apply the maximum atomically in the shared store. Define whether read state is per device or per account.
 
 ## Useful Links
 

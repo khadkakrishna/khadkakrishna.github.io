@@ -104,6 +104,22 @@ def pick_cdn() -> str:
     return random.choices(names, [weights[n] for n in names])[0]
 ```
 
+## Forecast stalls from download time
+
+A four-second segment encoded at 6 Mbps contains roughly 24 megabits. On a 4 Mbps path it needs six seconds to arrive. Compare download time against three seconds of buffered playback before choosing a rendition.
+
+```python
+for bitrate in (2, 4, 6):
+    download = 4 * bitrate / 4
+    print(bitrate, max(0, download - 3))
+```
+
+```text
+2 0
+4 1.0
+6 3.0
+```
+
 ## Common Interview Questions
 
 - How does adaptive bitrate streaming work end to end, from the manifest file to the player's quality selection algorithm?
@@ -117,6 +133,16 @@ def pick_cdn() -> str:
 - **Netflix** -- Operates the Open Connect CDN, a global network of dedicated appliances placed inside ISP networks, alongside third-party CDNs. Their CDN steering system uses real-time telemetry from player clients (throughput, error rates, startup times) to route new sessions to the best-performing CDN for that viewer's network. Their ABR algorithm is tuned to maximize average bitrate while keeping rebuffering under 0.1%.
 - **YouTube** -- Uses Google's global network infrastructure for video delivery, with ABR logic in their custom player that handles everything from 144p on feature phones to 8K on high-end displays. They implement sophisticated bandwidth estimation that accounts for shared network connections and cross-device variability, and use server-side quality hints when the server has better information than the client.
 - **Disney+** -- Runs a multi-CDN strategy across Akamai, AWS CloudFront, and other providers. During major launch events (like Marvel premieres that draw tens of millions of concurrent viewers), their CDN decider dynamically rebalances traffic across providers to prevent any single CDN from becoming overloaded, while their ABR algorithm starts conservatively to ensure fast startup during traffic spikes.
+
+## Review questions
+
+**1. Why can a 4 Mbps rendition still stall?**
+
+Matching sustained bandwidth leaves no room for a short buffer, startup or network variation.
+
+**2. What should influence CDN selection besides throughput?**
+
+Consider startup delay, recent failures, regional performance and available segment replicas.
 
 ## Useful Links
 

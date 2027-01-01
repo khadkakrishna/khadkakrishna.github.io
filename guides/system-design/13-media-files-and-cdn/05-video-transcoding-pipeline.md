@@ -107,6 +107,25 @@ def transcode(src: str, out_dir: str) -> None:
         subprocess.run(ffmpeg_cmd(src, out_dir, r), check=True)
 ```
 
+## Publish a playable rendition set
+
+A retry can report the same rendition twice. Counting successful events can make the video appear ready before a required resolution exists. Check the set of verified outputs per source generation.
+
+```python
+required = {360, 720, 1080}
+ready = set()
+for height in [360, 720, 720, 1080]:
+    ready.add(height)
+    print(height, required <= ready)
+```
+
+```text
+360 False
+720 False
+720 False
+1080 True
+```
+
 ## Common Interview Questions
 
 - How would you design a video processing pipeline that can handle 1000 video uploads per minute with each video needing 8 different renditions?
@@ -120,6 +139,16 @@ def transcode(src: str, out_dir: str) -> None:
 - **Netflix** -- Pioneered per-title encoding optimization, analyzing each piece of content to generate a custom bitrate ladder that minimizes bandwidth while maximizing perceptual quality. Their pipeline processes thousands of hours of content using a distributed encoding fleet, producing renditions in H.264, H.265, VP9, and AV1 depending on device support.
 - **YouTube** -- Operates one of the world's largest transcoding pipelines, processing over 500 hours of video uploaded every minute. They use a combination of software and hardware encoders, with a priority system that quickly generates lower-quality renditions for immediate playback and produces higher-quality versions (VP9, AV1) asynchronously over hours.
 - **Twitch** -- Handles both live transcoding (real-time encoding of live streams into multiple quality levels) and VOD transcoding (re-encoding recorded streams for later playback). Their live pipeline must encode segments in less than the segment duration to maintain real-time delivery, using dedicated GPU-accelerated encoder fleets.
+
+## Review questions
+
+**1. When can the manifest appear earlier?**
+
+A progressive policy may publish a verified subset if every listed segment is available and references align.
+
+**2. Why include the source generation?**
+
+An obsolete job could complete after replacement and mix two different videos in one manifest.
 
 ## Useful Links
 

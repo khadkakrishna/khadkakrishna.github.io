@@ -110,6 +110,20 @@ UPDATE users SET follower_count = follower_count + 1 WHERE id = 202;
 COMMIT;
 ```
 
+## Store one friendship without losing direction
+
+An accepted friendship is symmetric. Sort the endpoint IDs for storage so simultaneous requests converge on the same pair. Keep the initiator elsewhere if the application needs request history.
+
+```python
+requests = [(7, 2), (2, 7), (4, 4)]
+friendships = {tuple(sorted(pair)) for pair in requests if pair[0] != pair[1]}
+print(sorted(friendships))
+```
+
+```text
+[(2, 7)]
+```
+
 ## Common Interview Questions
 
 - How would you design the database schema for a social network like Instagram, supporting users, posts, follows, likes, and comments?
@@ -123,6 +137,16 @@ COMMIT;
 - **Meta (Facebook) TAO** -- Meta built TAO (The Associations and Objects store), a distributed graph-aware data store layered on top of MySQL. TAO stores objects (users, posts, comments) and associations (friendships, likes) with aggressive caching, serving billions of reads per second with a cache hit rate above 99%. It replaced direct MySQL access to provide a unified, graph-aware API optimized for the social network access pattern.
 - **Instagram** -- Uses PostgreSQL with a custom sharding strategy based on their Snowflake-like ID scheme. Each post ID encodes the timestamp and shard ID, enabling both chronological ordering and deterministic shard routing. This approach supports billions of posts while keeping the system operationally simple compared to a polyglot architecture.
 - **LinkedIn** -- Uses a combination of Espresso (a document store) for profile data, a custom graph database for the professional network graph, and Kafka for event-driven feed generation. Their "People You May Know" feature relies heavily on graph traversals across the second-degree network.
+
+## Review questions
+
+**1. Why exclude equal endpoints?**
+
+The model forbids self-friendship. Enforce the same invariant at the storage boundary.
+
+**2. Why can this representation slow neighbor reads?**
+
+A user may occupy either column. Index each side or maintain derived adjacency lists.
 
 ## Useful Links
 

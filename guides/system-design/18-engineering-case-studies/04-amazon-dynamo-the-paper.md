@@ -103,6 +103,22 @@ print(ring.preference_list("cart:42"))
 print(compare({"A": 2, "B": 1}, {"A": 1, "C": 1}))  # concurrent
 ```
 
+## Reconcile divergent shopping carts
+
+In this exercise inspired by the [Dynamo paper](https://www.allthingsdistributed.com/files/amazon-dynamo-sosp2007.pdf), a shopper removes tea on one replica and adds milk on another. A union preserves additions but can resurrect removed items. Compare it with a merge that also knows the common base.
+
+```python
+base = {"tea", "bread"}
+left, right = {"bread"}, {"tea", "bread", "milk"}
+combined = left.union(right)
+removed = base - left
+print(sorted(combined), sorted(combined - removed))
+```
+
+```text
+['bread', 'milk', 'tea'] ['bread', 'milk']
+```
+
 ## Common Interview Questions
 
 - Explain the CAP theorem and how Dynamo's design reflects Amazon's priorities among consistency, availability, and partition tolerance.
@@ -116,6 +132,16 @@ print(compare({"A": 2, "B": 1}, {"A": 1, "C": 1}))  # concurrent
 - **Amazon (Dynamo)**: The system described in the paper, used internally at Amazon for the shopping cart and other services requiring always-writable key-value storage.
 - **Apache Cassandra**: Directly inspired by Dynamo's partitioning and replication model (consistent hashing, tunable consistency) combined with Google Bigtable's data model (column families, sorted strings).
 - **Riak**: An open-source implementation that closely follows the Dynamo paper's design, including vector clocks, sloppy quorums, and Merkle tree anti-entropy, used by companies like Bet365 and NHS.
+
+## Review questions
+
+**1. Why can a version vector fail to resolve the final contents?**
+
+It identifies concurrent histories. It cannot decide whether a removal should defeat another action.
+
+**2. What if tea was deliberately added again on the right?**
+
+A set of final values cannot distinguish a new addition from an untouched item. Preserve operation identities and define concurrent add and remove semantics.
 
 ## Useful Links
 

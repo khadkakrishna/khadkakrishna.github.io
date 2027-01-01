@@ -97,6 +97,24 @@ if __name__ == "__main__":
     print(recommend(Workload(needs_multi_row_acid=True)))       # relational
 ```
 
+## Count cross-record invariants
+
+A key-value store can update one account atomically. A transfer changes two accounts, and interruption after one update violates conservation. Choose a transaction boundary before estimating lookup throughput.
+
+```python
+balance = {"A": 80, "B": 20}
+before = sum(balance.values())
+balance["A"] -= 30
+print(sum(balance.values()) == before)
+balance["B"] += 30
+print(sum(balance.values()) == before)
+```
+
+```text
+False
+True
+```
+
 ## Common Interview Questions
 
 - **When would you choose a NoSQL database over a relational one?** Focus on access patterns (key-based lookups, hierarchical data), scale requirements (horizontal write scaling), schema flexibility needs, and latency requirements. Emphasize that it is not about NoSQL being "better" but about matching the tool to the problem.
@@ -116,6 +134,16 @@ if __name__ == "__main__":
 - **Airbnb adopted a polyglot persistence architecture** using MySQL for core booking transactions (where ACID guarantees are essential), Elasticsearch for search and discovery (where full-text search and faceted filtering are needed), and Redis for session caching and real-time pricing (where sub-millisecond latency is critical). Each database serves the access pattern it handles best.
 
 - **Uber migrated from PostgreSQL to a custom datastore built on top of MySQL** (called Schemaless, and later Docstore) because their relational model could not keep up with the write volume and schema change frequency demanded by their rapidly growing ride-matching and trip-tracking systems. The migration was driven by concrete scalability and operational pain points, not by abstract preference.
+
+## Review questions
+
+**1. What capability would simplify this transfer?**
+
+A transaction covering both balances and a unique transfer receipt.
+
+**2. When would a single-key store fit?**
+
+Independent preferences read and replaced as a unit need no cross-account coordination.
 
 ## Useful Links
 

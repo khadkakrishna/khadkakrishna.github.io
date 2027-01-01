@@ -105,6 +105,21 @@ print(call_with_retries(server, 10))
 print("final balance:", server.balance)    # always 90, never 80 or 70
 ```
 
+## Reason about an ambiguous timeout
+
+A client observes no reply. The server may have missed the request or committed and lost the acknowledgment. Retrying a bare increment produces two possible balances from the same observation.
+
+```python
+for committed in (False, True):
+    value = 10 + int(committed)
+    print(value + 1)
+```
+
+```text
+11
+12
+```
+
 ## Common Interview Questions
 
 - **What are the main challenges of building a distributed system compared to a single-machine system?** Expect discussion of partial failures, network unreliability, lack of shared memory and global clock, and the difficulty of maintaining consistency across nodes.
@@ -124,6 +139,16 @@ print("final balance:", server.balance)    # always 90, never 80 or 70
 - **Google Spanner**: Google's globally distributed database explicitly addresses the challenges of distributed clocks and partial failures. Spanner uses GPS and atomic clocks (TrueTime) to bound clock uncertainty, demonstrating how understanding foundational issues like clock synchronization and network assumptions directly influences system architecture.
 
 - **Netflix Chaos Engineering**: Netflix's Chaos Monkey and related tools (the "Simian Army") were created specifically to test how their distributed systems respond to partial failures. By randomly killing instances, introducing network latency, and simulating region outages, Netflix validates that their systems embody the foundational principle that failures are inevitable and must be handled gracefully.
+
+## Review questions
+
+**1. Can a longer timeout eliminate ambiguity?**
+
+It can reduce how often timeouts occur. A lost acknowledgment still leaves the outcome unknown.
+
+**2. How can the client recover?**
+
+Reuse a stable operation identity and query or retry against a durable result record.
 
 ## Useful Links
 

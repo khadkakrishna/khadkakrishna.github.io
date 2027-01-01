@@ -1,5 +1,7 @@
 # Module 05 — Performance Tuning
 
+> **TLDR:** Find the slow stage, attribute its time to shuffle, skew, spill, GC or scan, then fix it in order of leverage: avoid work, balance work, make work cheaper, and only then add hardware.
+
 ## What you'll be able to do
 
 - Read a physical plan and the Spark UI and attribute time to shuffle, skew, spill, GC, scan or serialization.
@@ -10,38 +12,9 @@
 - Explain Catalyst (rules and CBO), Tungsten (whole-stage codegen, `UnsafeRow`, off-heap), AQE, DPP and speculative execution.
 - Tune the unified memory model, GC, and serialization, and produce a defensible configuration for a given workload.
 
-**Prerequisites:** Modules 01-04 (especially stage/task model, Exchange operators, caching).
+**Prerequisites:** [Module 01](01-spark-fundamentals.md) to [Module 04](04-transformations-and-actions.md), especially the stage/task model, `Exchange` operators and caching. Storage-layout tuning (Z-order, liquid clustering, `OPTIMIZE`) continues in [Module 06](06-delta-lake.md); deeper engine internals are in [Module 15](15-advanced-spark-internals.md).
 
 ---
-
-## Table of contents
-
-1. [Shuffle overview](#1-shuffle-overview)
-2. [Partitioning strategy](#2-partitioning-strategy)
-3. [Skew handling](#3-skew-handling)
-4. [Broadcast join](#4-broadcast-join)
-5. [Join strategies compared](#5-sort-merge-join-vs-broadcast-join-vs-shuffle-hash-join)
-6. [Predicate pushdown](#6-predicate-pushdown)
-7. [Projection pushdown](#7-projection-pushdown)
-8. [Catalyst optimizer](#8-catalyst-optimizer)
-9. [Tungsten execution engine](#9-tungsten-execution-engine)
-10. [Adaptive Query Execution](#10-adaptive-query-execution-aqe)
-11. [Dynamic partition pruning](#11-dynamic-partition-pruning)
-12. [Speculative execution](#12-speculative-execution)
-13. [Memory management](#13-memory-management)
-14. [GC tuning](#14-gc-tuning-for-spark)
-15. [Serialization](#15-serialization)
-16. [Configuration reference](#16-spark-configuration-reference)
-17. [Deep-dive Q&A](#deep-dive-qa)
-18. [Worked examples](#worked-examples)
-19. [Cheat sheet](#cheat-sheet)
-20. [Quiz](#quiz)
-21. [Scenario-based problems](#scenario-based-problems)
-22. [References](#references)
-
----
-
-# Core concepts
 
 ## A tuning method before any knobs
 
@@ -62,6 +35,29 @@
 ```
 
 Always change one thing at a time and compare the **same** metric (stage time, shuffle bytes, spill) rather than wall-clock alone, since cluster noise and caching confound results.
+
+Why this order? Each step down the list multiplies the gain of the steps after it. Skipping 90% of the input through partition pruning makes every later operator 10x cheaper. Tuning serializers on a job that reads 10x more data than it needs speeds up the wrong thing. Adding executors to a skewed stage leaves the one long task exactly as long as before, because a single task runs on a single core whatever the cluster size.
+
+### Measuring a change reproducibly
+
+`count()` is a poor benchmark: Catalyst can prune columns, skip whole operators, or answer it from metadata. Use the `noop` sink (Spark 3.0+), which runs the full plan, writes nothing, and keeps one job per run that you can find in the UI by its description.
+
+```python
+import time
+
+def bench(df, label):
+    spark.sparkContext.setJobDescription(label)       # shows up in the Jobs/SQL tabs
+    t0 = time.perf_counter()
+    df.write.format("noop").mode("overwrite").save()   # executes everything, writes nothing
+    print(f"{label}: {time.perf_counter() - t0:.1f}s")
+
+spark.conf.set("spark.sql.adaptive.enabled", "false")
+bench(query(), "aqe-off")
+spark.conf.set("spark.sql.adaptive.enabled", "true")
+bench(query(), "aqe-on")
+```
+
+Run each variant at least twice and discard the first run. The first run warms the JIT, the OS page cache and (on Databricks) the disk cache, so it is usually the slowest. Then compare stage-level metrics in the SQL tab, not only the printed seconds.
 
 ---
 
@@ -99,7 +95,23 @@ Costs, roughly in order of how often they dominate: (1) disk write + read of all
 1. **Eliminate it:** broadcast the small side; pre-partition/bucket tables on the join key (`bucketBy`); reuse partitioning (`repartition(n, key)` once, then several key-based operations); use `mapValues` / avoid `map` that drops partitioners on RDDs.
 2. **Shrink it:** filter and project before the shuffle (Catalyst usually does, but UDFs and `cache()` can block it); use algebraic aggregates (map-side combine); avoid `collect_list` over wide structs; select only needed columns before `distinct`.
 3. **Tune it:** right-size partitions (Section 2), keep AQE on, `spark.shuffle.compress=true`, `spark.io.compression.codec` (`lz4` default; `zstd` often smaller, more CPU), `spark.shuffle.file.buffer` (default `32k`), `spark.reducer.maxSizeInFlight` (`48m`), `spark.shuffle.io.maxRetries` (`3`) / `spark.shuffle.io.retryWait` (`5s`) for flaky nodes.
-4. **Move it off the executors:** external shuffle service, or Databricks' / cloud push-based shuffle (`spark.shuffle.push.enabled` for YARN push-based shuffle, Spark 3.2+, default `false`), graceful decommissioning with fallback storage on Kubernetes (`spark.storage.decommission.fallbackStorage.path`).
+4. **Move it off the executors:** use the external shuffle service, or push-based shuffle (`spark.shuffle.push.enabled`, Spark 3.2+, YARN only, default `false`), or graceful decommissioning with fallback storage on Kubernetes (`spark.storage.decommission.fallbackStorage.path`). These keep shuffle files available when executors are removed. Without them, losing an executor also loses its map outputs, and the parent stage has to be recomputed (`FetchFailedException` followed by a stage retry).
+
+### Why "eliminate" beats "tune"
+
+A shuffle is a full barrier. Every map task must finish writing before reducers can do useful work, so a slow map task delays the whole next stage. The shuffled bytes also hit local disk twice (write, then read) and cross the network once. Tuning knobs like buffer sizes or codecs make those steps somewhat cheaper. Removing the `Exchange` (broadcast, bucketing, reusing an existing partitioning) removes the barrier, the disk I/O and the network transfer all at once. Count the `Exchange` nodes in `explain()` before and after a change. That count is the most direct measure of shuffle work.
+
+```python
+# Reuse one hash partitioning for two key-based operations: one Exchange instead of two
+from pyspark.sql import functions as F
+orders = spark.range(1_000_000).selectExpr("id % 5000 AS customer_id", "id AS amount")
+p = orders.repartition(400, "customer_id")
+per_cust = p.groupBy("customer_id").agg(F.sum("amount").alias("total"))
+ranked = p.join(per_cust, "customer_id")      # both children already hash-partitioned on customer_id
+ranked.explain()
+# expect exactly one shuffle: Exchange hashpartitioning(customer_id, 400), REPARTITION_BY_NUM
+# (a BroadcastExchange may also appear if the small aggregate side gets broadcast)
+```
 
 ### Shuffle files and disk
 
@@ -200,7 +212,7 @@ from pyspark.sql import functions as F
    .show())
 ```
 
-### Pitfalls
+### Partitioning pitfalls
 
 - Changing `spark.sql.shuffle.partitions` mid-session in Structured Streaming does **not** change existing stateful queries (state partition count is fixed in the checkpoint).
 - `repartition(n)` explicit `n` is honoured by AQE (not coalesced); only Exchanges whose `n` came from `spark.sql.shuffle.partitions` are candidates.
@@ -233,7 +245,7 @@ Typical hot keys: `NULL`, empty string, `-1`/`unknown`, default tenants, bot use
 | `groupByKey`/`collect_list` | hot key must fit in memory -> OOM |
 | `repartition(key)` / `partitionBy` writes | giant files from hot partitions |
 
-### Technique 1 — AQE skew join (default on, SMJ only)
+### Technique 1: AQE skew join
 
 ```python
 spark.conf.set("spark.sql.adaptive.enabled", "true")
@@ -252,13 +264,22 @@ A reduce partition is **skewed** iff `size > skewedPartitionFactor * median part
 ```
 
 Limits and gotchas:
-- Works for **sort-merge joins** only (inner, cross-ish, left outer/semi/anti with the skew on the *left*; right outer with skew on the right; **not** for full outer, and the replicated side must be the "other" side of what can be split). Splitting skew on the non-preserved side of an outer join is not allowed (it would produce duplicates of unmatched rows).
-- Does not help if skew is one *single key* whose rows are all in one map-output file chunk... it splits by map output ranges, so a single giant key that arrives from many map tasks splits fine; a hot key whose rows come from one map task cannot be split below that granularity.
+- Works for **sort-merge joins** (and, in recent versions, shuffled hash joins), and only on the side that is safe to split for the join type:
+
+  | Join type | Side AQE may split |
+  |---|---|
+  | Inner, cross | either side |
+  | Left outer, left semi, left anti | left only |
+  | Right outer | right only |
+  | Full outer | neither |
+
+  The rule follows from correctness. If AQE split the *non-preserved* side of an outer join, every sub-task would see only part of the matches, and each would emit the same preserved row as "unmatched" with nulls. That produces wrong, duplicated output.
+- AQE splits a partition along **map-output boundaries**: each sub-partition is a contiguous range of map tasks' blocks for that reducer. A hot key whose rows come from many map tasks splits well. If almost all of a hot key's rows come from a single map task (for example, input that was already sorted or clustered by that key), the partition cannot be cut finer than that one block.
 - Does **not** handle skew in `groupBy`/window/`distinct`; there partial aggregation mitigates algebraic aggregates, but windows need manual treatment.
 - Skew thresholds are based on *shuffle bytes*, not row counts; a key with many tiny rows may fall below 256 MB while still being slow.
 - Databricks runtimes include additional skew optimizations (e.g. in Photon and `spark.databricks.adaptive.*` settings), plus skew hints.
 
-### Technique 2 — Skew hint (Databricks Runtime only)
+### Technique 2: SKEW hint (Databricks)
 
 ```sql
 SELECT /*+ SKEW('orders', 'customer_id') */ *
@@ -267,7 +288,7 @@ FROM orders o JOIN customers c ON o.customer_id = c.customer_id;
 
 The `SKEW` hint is a **Databricks Runtime** feature (documented in the Databricks SQL hints reference). It is not part of open-source Apache Spark 3.5 SQL hints (which are `BROADCAST`, `MERGE`, `SHUFFLE_HASH`, `SHUFFLE_REPLICATE_NL`, `COALESCE`, `REPARTITION`, `REPARTITION_BY_RANGE`, `REBALANCE`). Prefer AQE where possible; the hint is mainly useful where skew is known in advance and AQE statistics are unavailable. Check current Databricks docs for support status on your runtime.
 
-### Technique 3 — Salting (manual; works for joins and aggregations)
+### Technique 3: Salting
 
 **Aggregation salting (two-phase):**
 
@@ -308,15 +329,15 @@ res = (big_cold.join(small_cold, "k")
 ```
 Better still: broadcast `small_hot` and join `big_hot` with a **broadcast join** (no salt) when the hot-key slice of the small side is small.
 
-### Technique 4 — Isolate hot keys / NULLs
+### Technique 4: Isolate hot keys and NULLs
 
 Process `NULL`/default keys separately (they usually do not match in an inner join anyway), broadcast the hot slice, union results.
 
-### Technique 5 — Avoid the shuffle altogether
+### Technique 5: Avoid the shuffle
 
 Broadcast join, bucketing, or pre-aggregating the large side before the join (reduce to one row per key).
 
-### Technique 6 — Range/skew-aware partitioning for writes and windows
+### Technique 6: Skew in windows and writes
 
 For windows, add an extra partition column (e.g. a bucket of `rand()` for associative running totals computed in two phases) or compute per-chunk partial results then combine.
 
@@ -330,6 +351,31 @@ For windows, add an extra partition column (e.g. a bucket of `rand()` for associ
 | Skew in window | Manual: split hot keys, pre-aggregate, two-phase |
 | NULL/sentinel keys | Filter/split before join |
 | Full outer join skew | AQE can't help; split keys manually or restructure as two left joins + union |
+
+### Reproducing skew to practise on
+
+The fastest way to learn the UI signatures is to build a skewed join on purpose and look at it with AQE skew handling off and on. The thresholds are lowered so that a laptop-sized dataset counts as skewed.
+
+```python
+from pyspark.sql import functions as F
+
+spark.conf.set("spark.sql.autoBroadcastJoinThreshold", "-1")      # force a sort-merge join
+spark.conf.set("spark.sql.adaptive.enabled", "true")
+spark.conf.set("spark.sql.adaptive.skewJoin.skewedPartitionThresholdInBytes", "4MB")
+spark.conf.set("spark.sql.adaptive.advisoryPartitionSizeInBytes", "4MB")
+
+# 80% of rows share key 0; the rest are spread over 10k keys
+facts = spark.range(20_000_000).select(
+    F.when(F.rand(1) < 0.8, F.lit(0)).otherwise((F.col("id") % 10_000) + 1).alias("k"),
+    F.col("id").alias("v"))
+dims = spark.range(10_001).select(F.col("id").alias("k"), (F.col("id") * 2).alias("attr"))
+
+for enabled in ["false", "true"]:
+    spark.conf.set("spark.sql.adaptive.skewJoin.enabled", enabled)
+    facts.join(dims, "k").write.format("noop").mode("overwrite").save()
+```
+
+With `skewJoin.enabled=false`, the join stage's task summary shows one task with most of the shuffle read. With it on, the SQL tab's `AQEShuffleRead` node reports "number of skewed partitions: 1" and a count of skewed splits, and the task durations even out. The dimension partition for key 0 is read once per split, which is the replication cost AQE pays for balance.
 
 ---
 
@@ -411,7 +457,7 @@ def tag(k): return lookup.value.get(k, "unknown")
 
 ---
 
-## 5. Sort-merge join vs broadcast join vs shuffle hash join
+## 5. Join strategies compared
 
 ### Strategy selection (`JoinSelection`, equi-joins)
 
@@ -429,6 +475,21 @@ Order of consideration (with no hints):
 
 Hints override: `BROADCAST` > `MERGE` > `SHUFFLE_HASH` > `SHUFFLE_REPLICATE_NL`.
 
+```mermaid
+flowchart TD
+    A["Join with equi-keys?"] -->|no| N["Broadcast nested loop join if one side is small, else cartesian product"]
+    A -->|yes| H{"Join hint present?"}
+    H -->|yes| HS["Use hinted strategy if valid for the join type"]
+    H -->|no| B{"Buildable side under broadcast threshold?"}
+    B -->|yes| BHJ["Broadcast hash join"]
+    B -->|no| P{"preferSortMergeJoin = false and one side much smaller?"}
+    P -->|yes| SHJ["Shuffle hash join"]
+    P -->|no| SMJ["Sort-merge join"]
+    SMJ -.->|"AQE: actual size small"| BHJ
+```
+
+The dotted edge matters in practice. The static choice uses *estimates*, while AQE revisits it after the shuffle stages run, using *measured* sizes. So the plan you see before execution (`isFinalPlan=false`) can differ from the plan that actually ran.
+
 ### Comparison
 
 | | Broadcast hash join | Shuffle hash join | Sort-merge join |
@@ -445,7 +506,7 @@ Hints override: `BROADCAST` > `MERGE` > `SHUFFLE_HASH` > `SHUFFLE_REPLICATE_NL`.
 
 1. Exchange both sides by `hashpartitioning(joinKeys, N)`.
 2. `Sort` each side's partition by key (`UnsafeExternalSorter`, spillable).
-3. Merge with a two-pointer scan; for duplicate keys, buffered matches from one side are held in a `ExternalAppendOnlyUnsafeRowArray` which **spills** to disk beyond `spark.sql.sortMergeJoinExec.buffer.in.memory.threshold` (default `4096` rows; a hot duplicate key on both sides makes this buffer large).
+3. Merge with a two-pointer scan. For duplicate keys, the buffered side's matching rows are held in an `ExternalAppendOnlyUnsafeRowArray`, which switches to a spillable sorter beyond `spark.sql.sortMergeJoinExec.buffer.in.memory.threshold` and spills per `spark.sql.sortMergeJoinExec.buffer.spill.threshold`. A key that is hot on *both* sides makes this buffer huge and the output explosive (n x m rows for that key). No join algorithm fixes that; deduplicate or pre-aggregate one side.
 4. Interaction with sort-order reuse: if inputs are already sorted/bucketed on the key, the `Sort` and `Exchange` are elided.
 
 ### SHJ notes
@@ -528,7 +589,7 @@ Look for `PartitionFilters` (directory pruning), `PushedFilters` (reader-level),
 | `LIKE 'abc%'` (as `StartsWith`) | `LIKE '%abc%'` on some sources; regex |
 | join-derived filters via `InferFiltersFromConstraints` (e.g. `a.k = b.k AND a.k > 5` -> also `b.k > 5`) | filters that depend on another table's values (unless DPP/runtime filters) |
 
-Configs: `spark.sql.parquet.filterPushdown` (`true`), `spark.sql.orc.filterPushdown` (`true`), `spark.sql.parquet.pushdown.inFilterThreshold` (default `10`), `spark.sql.optimizer.inSetConversionThreshold` (default `10`), `spark.sql.parquet.aggregatePushdown` (default `false`, 3.3+: MIN/MAX/COUNT from footer stats), `spark.sql.parquet.recordLevelFilter.enabled` (default `false`; enables record-level filtering with the page index).
+Configs: `spark.sql.parquet.filterPushdown` (`true`), `spark.sql.orc.filterPushdown` (`true`), `spark.sql.parquet.pushdown.inFilterThreshold` (default `10`), `spark.sql.optimizer.inSetConversionThreshold` (default `10`), `spark.sql.parquet.aggregatePushdown` (default `false`, 3.3+: MIN/MAX/COUNT from footer stats), `spark.sql.parquet.recordLevelFilter.enabled` (default `false`; lets the parquet-mr reader drop non-matching records itself, and only takes effect when the vectorized reader is off, so it is rarely worth enabling).
 
 ### Pitfalls and fixes
 
@@ -550,7 +611,7 @@ Configs: `spark.sql.parquet.filterPushdown` (`true`), `spark.sql.orc.filterPushd
 ### Runtime filters (beyond static pushdown)
 
 - **Dynamic partition pruning** (Section 11): runtime-derived partition filter from the other side of a join.
-- **Bloom filter / runtime row-level filter join** (Spark 3.3+: `spark.sql.optimizer.runtime.bloomFilter.enabled`, default `false` in OSS; applies a Bloom filter built from the small side to the large side's scan/shuffle). Databricks has comparable "dynamic file pruning" for Delta (non-partition columns, using file statistics).
+- **Runtime Bloom filter join** (Spark 3.3+: `spark.sql.optimizer.runtime.bloomFilter.enabled`, off by default in 3.3 and on by default from 3.4). It builds a Bloom filter from the selective side's join keys and applies it to the large side *before* the shuffle, so non-matching rows are never shuffled. Unlike DPP it works on non-partition columns, but it filters rows after they are read rather than skipping files. Databricks has comparable "dynamic file pruning" for Delta (non-partition columns, using file statistics).
 
 ---
 
@@ -678,9 +739,9 @@ Project Tungsten (since 1.4/1.5, matured in 2.0) targets CPU/memory efficiency:
 
 ### Whole-stage codegen details
 
-- Plan nodes with `*(n)` are in codegen stage n. Operators supporting codegen implement `CodegenSupport` (`produce`/`consume`): scan, filter, project, hash aggregate, broadcast hash join, sort (partially), `Range`, limit, expand. **Not** included: `Exchange`, `SortMergeJoin` is codegen-capable in 3.x (since 2.x) but with limits, Python UDF eval (`BatchEvalPython`), generators in some forms, and subtrees with wide expressions.
+- Plan nodes with `*(n)` are in codegen stage n. Operators supporting codegen implement `CodegenSupport` (`produce`/`consume`): scans (columnar input), filter, project, hash aggregate, broadcast hash join, sort-merge join (with limits), sort, `Range`, limit, expand. Codegen stages always end at an `Exchange` (data must be materialised to cross the network), and some operators break the fused loop: Python UDF evaluation (`BatchEvalPython`/`ArrowEvalPython`), `ObjectHashAggregate`, some generators, and subtrees whose expressions are too large.
 - Configs: `spark.sql.codegen.wholeStage` (`true`), `spark.sql.codegen.maxFields` (`100`: more than this many fields in schema disables WSCG for that subtree), `spark.sql.codegen.hugeMethodLimit` (`65535` bytes: methods beyond JVM's 64KB limit fall back; the JIT also refuses to compile methods > 8000 bytes of bytecode (`-XX:-DontCompileHugeMethods` workaround, but test)), `spark.sql.codegen.fallback` (`true`; fall back to interpretation on codegen failure), `spark.sql.codegen.factoryMode`.
-- Wide tables (hundreds of columns, deeply nested `withColumn` chains of CASE WHEN) can exceed method size limits => WSCG disabled => 2-10x slowdowns. Symptoms: plan shows no `*` for the node, or logs: "Whole-stage codegen disabled for plan". Mitigations: reduce column count in the stage, break into stages via an intermediate write/`cache`, raise nothing blindly; use `EXPLAIN CODEGEN` (Module 03) to inspect.
+- Wide tables (hundreds of columns, deeply nested `withColumn` chains of CASE WHEN) can exceed method size limits, WSCG is disabled for that subtree, and CPU-bound stages can slow down several-fold. Symptoms: plan shows no `*` for the node, or logs: "Whole-stage codegen disabled for plan". Mitigations: reduce column count in the stage, break into stages via an intermediate write/`cache`, raise nothing blindly; use `EXPLAIN CODEGEN` (Module 03) to inspect.
 - Debug generated code: `df.explain("codegen")`; in Scala `import org.apache.spark.sql.execution.debug._; df.debugCodegen()`.
 
 ```
@@ -724,6 +785,18 @@ initial physical plan (static estimates)
    v   re-optimise the *remaining* logical plan with the real statistics, re-plan physical -> submit next stages
    repeat until all stages done
 ```
+
+```mermaid
+flowchart LR
+    P["Static physical plan"] --> S["Split at Exchange boundaries into query stages"]
+    S --> R["Run stages whose inputs are ready"]
+    R --> M["Collect map output statistics"]
+    M --> O["Re-optimise remaining plan: coalesce, switch join, split skew"]
+    O -->|"more stages"| R
+    O -->|"done"| F["Final plan (isFinalPlan=true)"]
+```
+
+The key idea is that a shuffle boundary is a natural checkpoint. Once the map side of an `Exchange` has run, Spark knows the exact byte count of every reduce partition. AQE uses that ground truth to fix the decisions that static estimates got wrong. It never changes work that has already run, which is why it cannot fix the first scan stage.
 
 The UI SQL tab shows `AdaptiveSparkPlan` and, once finished, `isFinalPlan=true` with the executed plan; `AQEShuffleRead` (3.2+ name; earlier `CustomShuffleReader`) nodes annotate coalesced/skewed/local reads.
 
@@ -812,7 +885,7 @@ q.explain()
 ```
 SQL tab: "number of partitions read" much lower than the table's total; `partition pruning time` / "dynamic partition pruning" metrics.
 
-### Pitfalls
+### DPP pitfalls
 
 - **Not a partitioned fact table** -> no DPP (non-partitioned files can't be pruned by directory). On Delta/Databricks, **dynamic file pruning** applies the same idea to data files using min/max stats on non-partition columns (Databricks feature; enabled by default for supported Delta operations, check docs for runtime requirements).
 - Join key cast mismatch (`int` partition col vs `string` dim key) prevents DPP.
@@ -883,6 +956,7 @@ Defaults: `spark.memory.fraction=0.6`, `spark.memory.storageFraction=0.5`, `spar
 
 - Execution and storage share one region. **Execution may borrow** free storage memory and *evict cached blocks* (LRU) to reclaim space, but only down to the storage floor (`storageFraction` of the unified region). **Storage may borrow** free execution memory but **cannot evict execution** memory; it waits/spills.
 - Within execution, memory is divided **fairly among active tasks** in an executor: each task gets between `1/(2N)` and `1/N` of execution memory where N = number of running tasks in the executor (`ExecutionMemoryPool`). Hence **more cores per executor = less memory per task**: executor with 8 GB execution space and 16 cores gives each task ~0.25-0.5 GB.
+- The number that matters is **heap per concurrent task**, roughly `spark.executor.memory / spark.executor.cores`. A common misconception is that splitting one 16-core, 64 GB executor into four 4-core, 16 GB executors gives each task more memory. It does not: both layouts give about 4 GB of heap per task slot. Smaller executors help GC pause times and reduce the blast radius when one executor dies. To give each task *more* memory, raise memory per core (`executor.memory` up, or `executor.cores` down with the same memory, accepting fewer slots), or make each task's input smaller (more partitions).
 - When a task's operator (sorter, hash map) cannot acquire memory it **spills to disk** (`UnsafeExternalSorter`, `ExternalAppendOnlyMap`, hash aggregate fallback). Spill is visible in the stage's "Spill (Memory)" and "Spill (Disk)" columns. Spill is not an error but is costly; the "memory" figure is the deserialised size, the "disk" figure is compressed serialised size.
 - OOMs happen when something *cannot* spill: a huge single record, a hash map in SHJ/broadcast build, `collect_list` buffers, a Python worker exceeding limits, a `groupByKey` value iterator, or user-memory structures.
 
@@ -922,7 +996,7 @@ On Databricks, instance type selection (memory-optimised vs compute-optimised) r
 ### Practical heuristics
 
 - Prefer **more, smaller tasks** over more memory: halve partition size by doubling partitions before raising memory.
-- For wide tables / big shuffles, **fewer cores per executor with the same total heap** improves memory per task.
+- For wide tables / big shuffles, **fewer cores per executor while keeping the same executor heap** improves memory per task (at the cost of fewer concurrent tasks). Splitting a node into more, smaller executors with proportionally smaller heaps does not.
 - Do not cache by default in ETL; set `storageFraction` low if you never cache.
 - Python UDF/pandas UDF jobs: budget overhead for Python processes (they live outside the JVM heap; `spark.executor.pyspark.memory`) and keep `spark.sql.execution.arrow.maxRecordsPerBatch` modest for wide rows.
 
@@ -938,11 +1012,11 @@ Spark creates many short-lived objects (deserialised rows in non-codegen paths, 
 
 | Collector | Use |
 |---|---|
-| **G1GC** (default on JDK 9+; Spark 3.x on JDK 11/17, Spark 4 requires JDK 17+ with default 17/21) | Recommended for heaps 4-64+ GB; low pause targets |
+| **G1GC** (default collector on JDK 9+) | Recommended for heaps 4-64+ GB; low pause targets |
 | ParallelGC (default on JDK 8) | Higher throughput, longer pauses; legacy |
 | ZGC / Generational ZGC (JDK 21) | Low pause for very large heaps; experimentally used with Spark; validate before production |
 
-Spark 3.5 supports JDK 8/11/17 (and 21 from 3.5); Spark 4.0 drops JDK 8 and 11 (JDK 17 and 21). Databricks Runtimes ship tuned JDK settings; manual `-XX` tuning is rarely required and some flags may be overridden.
+Spark 3.5 runs on JDK 8, 11 and 17; Spark 4.0 drops JDK 8 and 11 and runs on JDK 17 or 21. Databricks Runtimes ship tuned JDK settings; manual `-XX` tuning is rarely required and some flags may be overridden.
 
 ### Example executor options
 
@@ -1032,7 +1106,7 @@ Gotchas:
 
 ---
 
-## 16. Spark Configuration Reference
+## 16. Configuration reference
 
 Only configs with well-established semantics are listed; verify defaults against the docs for your exact version (Spark 3.5 / 4.x, Databricks Runtime). Databricks may override defaults (e.g. AQE and Photon settings).
 
@@ -1053,7 +1127,7 @@ Only configs with well-established semantics are listed; verify defaults against
 | `spark.dynamicAllocation.enabled` | `false` | scale executors |
 | `spark.dynamicAllocation.minExecutors` / `maxExecutors` / `initialExecutors` | `0` / `infinity` / `minExecutors` | bounds |
 | `spark.dynamicAllocation.executorIdleTimeout` | `60s` | release idle executors |
-| `spark.dynamicAllocation.shuffleTracking.enabled` | `false` (3.x) | allow DA without ext. shuffle service |
+| `spark.dynamicAllocation.shuffleTracking.enabled` | version-dependent (check your release's docs) | allow DA without ext. shuffle service |
 | `spark.local.dir` | `/tmp` | scratch / shuffle spill dir |
 
 ### SQL & shuffle
@@ -1114,131 +1188,9 @@ Setting configs: `SparkSession.builder.config(...)`, `spark.conf.set(...)` (runt
 
 ---
 
-# Deep-dive Q&A
+## Worked examples
 
-**Q1 (Intermediate). A stage has 200 tasks; 199 finish in 20 s and one takes 25 minutes. List the possible causes and how you distinguish them.**
-
-Compare the slow task's metrics with the median: (a) *Input/shuffle-read size* much larger -> data skew (hot key or giant partition); (b) similar size but longer *GC time* -> memory pressure on that executor; (c) similar size, high *scheduler delay / fetch wait* on one host -> bad node/disk/network (speculation or exclusion fits); (d) high *spill* only on that task -> skew-related memory pressure; (e) it processes a different *locality level* (e.g. remote read) -> storage issue. Group by executor/host in the Stage page's task table. Fix skew by AQE/broadcast/salting; fix node issues by speculation or `excludeOnFailure`.
-
----
-
-**Q2 (Advanced). Explain exactly when AQE considers a partition skewed and what it does. Why might your obviously skewed join not be split?**
-
-Partition is skewed if `size > skewedPartitionFactor (5) * median` AND `size > skewedPartitionThresholdInBytes (256MB)`. AQE splits it into sub-partitions by map-output ranges (~`advisoryPartitionSizeInBytes`) and duplicates the matching partition of the other side. Not split when: (1) the join isn't an SMJ (e.g. already BHJ, or full outer); (2) the skewed side is the non-splittable side for the join type (e.g. the right side of a left outer join); (3) the partition is below 256 MB (lower the threshold, e.g. 64MB, for mid-size data) or below 5x median (when *many* partitions are large the median is large, so the factor isn't met); (4) skew is in an aggregation/window, not a join; (5) the hot key's rows originate from a single map task, so there is nothing to split by; (6) AQE disabled or the plan contains an extra `Exchange` that makes `OptimizeSkewedJoin` not applicable (it needs the SMJ children to be shuffle stages directly; an extra shuffle between can disable it unless `forceOptimizeSkewedJoin=true`).
-
----
-
-**Q3 (Advanced). You join a 5 TB fact with a 3 GB dimension. Broadcast would be ideal but fails. Why, and what are your alternatives?**
-
-3 GB compressed Parquet can be tens of GB as a hash table; the driver must collect it (`maxResultSize`, driver heap), serialise, and broadcast to each executor, hitting the 300 s timeout or OOM, and near the ~8 GB cap. Alternatives: (1) filter/project the dimension to only needed columns/rows (often reduces by 10x), then broadcast; (2) shuffle hash join with the dimension as the build side (`SHUFFLE_HASH` hint) and many partitions so each build partition fits memory; (3) SMJ + AQE skew handling; (4) bucket both sides on the key; (5) semi-join pre-filter: derive the distinct keys present in the fact (or its filtered slice), semi-join the dimension to those keys, then broadcast; (6) DPP/dynamic file pruning if the fact is partitioned/clustered on the join key; (7) on Databricks, Photon's hash joins and larger instances.
-
----
-
-**Q4 (Intermediate). What is the difference between `spark.sql.shuffle.partitions` and `spark.default.parallelism`? Which applies to `df.groupBy`?**
-
-`spark.sql.shuffle.partitions` (200) applies to DataFrame/SQL shuffles (joins, aggregations, window). `spark.default.parallelism` applies to RDD shuffles without an explicit count and `parallelize`. `df.groupBy` uses the SQL one (and AQE may coalesce it).
-
----
-
-**Q5 (Advanced). Why does executor core count affect OOM likelihood even though total memory stays the same?**
-
-Execution memory is shared by concurrently running tasks (each gets between 1/2N and 1/N of the pool). With 16 cores each task gets ~1/16 of the pool; doubling cores halves per-task memory, so sorts/hash maps spill earlier and non-spillable structures (build-side hash maps, `collect_list`) OOM. Option: fewer cores per executor (more executors), same total memory per node.
-
----
-
-**Q6 (Intermediate). `Container killed by YARN for exceeding memory limits` appears but heap usage looks fine. What do you change?**
-
-The JVM heap is within limits; the container exceeded heap + overhead because of off-heap/native memory: Netty direct buffers (shuffle), Python workers, Arrow buffers, off-heap Tungsten, thread stacks, Parquet native buffers. Raise `spark.executor.memoryOverhead` (and `spark.executor.pyspark.memory` for PySpark), reduce `spark.sql.execution.arrow.maxRecordsPerBatch`, reduce cores per executor (fewer concurrent Python workers/native buffers), reduce `spark.reducer.maxSizeInFlight` if fetch buffers are the cause. On K8s the same appears as `OOMKilled` / exit code 137.
-
----
-
-**Q7 (Advanced). A query filters on `WHERE to_date(ts) = '2025-06-01'` over a Delta table clustered by `ts`; scan reads 100% of files. Why, and what is the fix?**
-
-The predicate wraps the column in a function, so it is not pushed as a column-versus-literal comparison and file statistics (min/max of `ts`) can't be used (Databricks can derive some date expressions on generated columns, but a plain function call is not enough). Rewrite as a range: `ts >= '2025-06-01' AND ts < '2025-06-02'`, or define a generated column `ts_date = CAST(ts AS DATE)` on the table and filter on it (Delta can use generated-column partition filters). Verify `PushedFilters` / "files pruned" afterwards.
-
----
-
-**Q8 (Advanced). Describe whole-stage codegen's failure modes in production and how to detect them.**
-
-Detection: plan nodes lack the `*(n)` prefix, `EXPLAIN CODEGEN` shows no generated subtree, or the logs show "Whole-stage codegen disabled for plan (id=...)" / "Code of method grows beyond 64 KB" followed by fallback to interpreted execution. Causes: schema with > `spark.sql.codegen.maxFields` (100) fields, very large expressions (huge `CASE WHEN`, hundreds of `withColumn`), many nested struct accessors. Impact: 2-10x CPU slowdown, no cross-operator fusion. Fixes: narrow schemas before heavy projections, split the transformation across stages (write intermediate or insert an `Exchange`/cache), simplify expression trees, move logic to joins with lookup tables, or on Databricks use Photon which has its own execution model (though unsupported expressions fall back to Spark JVM execution).
-
----
-
-**Q9 (Advanced). When is shuffle hash join better than sort-merge join and what is its risk?**
-
-When one side is much smaller (about 3x) but too large to broadcast, per-partition build hash tables fit memory, and you want to avoid sorting both sides (CPU saved). Risk: the hash map isn't spillable in OSS Spark SHJ; a hot key or too few partitions leads to `OutOfMemoryError`/"Unable to acquire memory" for the build partition. SMJ spills and is robust. AQE can pick SHJ when `maxShuffledHashJoinLocalMapThreshold` allows it; the `SHUFFLE_HASH` hint forces it.
-
----
-
-**Q10 (Intermediate). What is the `NULL` join key problem in skew?**
-
-Rows with `NULL` keys all hash to the same shuffle partition because the hash of null is a constant; an inner/semi join never matches them but they still travel to that single partition on both sides (for outer joins they must be preserved anyway). Filter them out before an inner join (`isNotNull`; Catalyst usually inserts `IsNotNull` filters via `InferFiltersFromConstraints` for inner equi-joins, but not for outer joins), or process them separately for outer joins (null-keyed rows from the preserved side are output with nulls, no shuffle needed).
-
----
-
-**Q11 (Advanced). Explain dynamic partition pruning's `reuseBroadcastOnly` and why DPP sometimes doesn't kick in for SMJ.**
-
-`spark.sql.optimizer.dynamicPartitionPruning.reuseBroadcastOnly=true` (default) means the pruning subquery is only added if the dimension side's result is already going to be broadcast (so the keys come for free from `BroadcastExchange` reuse). With SMJ (dim side too big to broadcast), DPP would need to run an extra subquery, which Spark skips by default. Set to `false` to allow an extra aggregate-based subquery (compute cost vs partition savings) or ensure the filtered dimension is small enough to broadcast (hint it).
-
----
-
-**Q12 (Intermediate). Compare Kryo and Java serialization and say when it matters for DataFrame jobs.**
-
-Kryo is faster/smaller but needs configuration; for DataFrames, shuffle/cache data is in `UnsafeRow`/columnar bytes, so Kryo mostly matters for RDD-API code, closures-adjacent objects (broadcast of JVM objects), `Encoders.kryo`, and some internal objects. Closures themselves always use Java serialization. If you run pure Spark SQL/DataFrame with built-in functions, switching to Kryo yields little.
-
----
-
-**Q13 (Advanced). You set `spark.sql.shuffle.partitions=5000` and AQE is on. The job still has 5000 tasks in a join stage. Why?**
-
-(1) The Exchange was created by an explicit `repartition(5000, ...)`/`REPARTITION` hint, which AQE doesn't coalesce; (2) AQE coalescing is limited by `parallelismFirst=true` and the min partition size (default behaviour tries to keep parallelism at the cluster's default parallelism, so 5000 partitions that are each >1MB aren't merged below the target parallelism); (3) bucketed or already-partitioned inputs bypass the exchange; (4) streaming query (no AQE); (5) coalescing doesn't apply to stages without shuffle statistics yet (first stage reading input); (6) on Databricks, check the runtime's own auto-sizing.
-
----
-
-**Q14 (Advanced). Why can `cache()` slow down a selective query on a Delta table?**
-
-Cached data loses file-level data skipping and partition pruning of the source (filter runs over all cached batches, with only batch-level min/max pruning), the whole table's columns present at cache time are in memory (projection pushdown reduced beforehand only if you selected columns), and the cache competes with execution memory. See Module 04.
-
----
-
-**Q15 (Advanced). A job with speculation enabled writes via `foreachPartition` to a REST API and sometimes produces duplicate records. Explain and fix.**
-
-Speculative attempts run the same partition code concurrently; both can send their requests before one is killed. Spark only coordinates file output commit, not external side effects. Fix: disable speculation for that job, or make the writes idempotent (idempotency keys, upserts keyed by `(partition_id, batch_id, row_id)`), or write to a Delta staging table and push from there.
-
----
-
-**Q16 (Intermediate). How can you check whether Spark used a broadcast join and why would it not, given a small table?**
-
-`explain()` shows `BroadcastHashJoin` / `BroadcastExchange`. Reasons for not broadcasting: estimated size (not actual) > threshold (e.g. Parquet file size small but estimated after join/aggregate with no stats, or a subquery with unknown stats = defaults to huge), the table is on the preserved side of an outer join, the threshold was set to -1, the join is non-equi without a hint (nested loop), or stats from a view/cached relation are missing. Use a hint, run `ANALYZE TABLE`, or rely on AQE which uses real sizes.
-
----
-
-**Q17 (Advanced). What is the unified memory model's eviction asymmetry and what does it mean for caching in a heavy ETL job?**
-
-Execution can evict storage blocks down to the protected storage floor (`storageFraction` * unified region), but storage can never evict execution. So cached data is only guaranteed up to the floor; beyond it, big shuffles or sorts will push cached blocks out (LRU) and `MEMORY_ONLY` data is recomputed. Conversely a job that caches heavily while executing large sorts starves *execution* only to the extent execution is not currently using memory, avoiding deadlock. Practical: when you rely on a cache, use `MEMORY_AND_DISK` (spill instead of drop) and keep `storageFraction` high enough; for ETL without caching set it low.
-
----
-
-**Q18 (Advanced). Explain what changes in the plan when you add `/*+ REBALANCE */` and when it's preferable to `repartition(n)`.**
-
-It inserts a `RebalancePartitions` node that becomes an Exchange whose partitioning AQE can *adjust at runtime*: it coalesces small partitions and splits skewed ones toward the advisory size. `repartition(n)` is a fixed count. Prefer REBALANCE before writes when the output size per task is unknown. It requires AQE; without AQE it behaves like a plain round-robin/hash exchange.
-
----
-
-**Q19 (Advanced). What is the effect of `spark.sql.autoBroadcastJoinThreshold` on AQE, and why might you set `spark.sql.adaptive.autoBroadcastJoinThreshold` higher than the static one?**
-
-The static threshold is compared against *estimates* at planning time; since estimates are conservative or unavailable, you keep it low to avoid broadcasting something large by mistake (an OOM risk with little recovery). AQE compares the threshold with *actual* materialised shuffle sizes of the stage, which are reliable, so you can allow a larger value (e.g. 100-200 MB) with less risk, still bounded by driver/executor memory. Note the actual size is the serialised shuffle size, not hash-table size.
-
----
-
-**Q20 (Intermediate). How do you decide between more executors vs bigger executors?**
-
-Prefer a moderate size (e.g. 4-8 cores, 16-64 GB heap): enough cores to share broadcast/ cached data and reduce per-executor overheads, small enough for G1 GC and for failure blast radius. Very large executors suffer GC pauses and, in HDFS, throughput limits; very small ones duplicate broadcast variables and waste overhead memory, increase shuffle connections. On Databricks choose the instance family (memory-optimised for joins/caching, compute-optimised for CPU-bound, storage-optimised/NVMe for shuffle/disk-cache-heavy) and scale workers, not executor flags.
-
----
-
-# Worked examples
-
-## Example 1 — Diagnosing and fixing a skewed join
+### Example 1: Fixing a skewed join
 
 **Situation.** `clicks` (4 TB, 90B rows) join `campaigns` (20 GB) on `campaign_id`. A single campaign ("house ads") accounts for 18% of clicks (~16B rows). The join stage runs 1,500 tasks; 1,499 finish in 3 min; one runs 70 min and spills 400 GB.
 
@@ -1261,7 +1213,7 @@ res.write.format("delta").mode("overwrite").save(out)
 ```
 In the SQL tab check `AQEShuffleRead skewed` and "number of skewed partitions". If the hot partition was split into ~60 sub-partitions of ~128 MB each and the campaign partition replicated 60 times (small, 20 GB / 1500 ~ 13 MB), the long tail disappears.
 
-**Step 3 — if still slow (e.g. the join is a left outer join with the skew on the right side, so AQE can't split), isolate the hot key.**
+**Step 3 — if AQE does not split it (for example the hot key's rows arrive in very few map blocks, or an extra `Exchange` between the scan and the join prevents `OptimizeSkewedJoin`), isolate the hot key.**
 
 ```python
 HOT = ["house_ads"]
@@ -1276,23 +1228,25 @@ res = (clicks_cold.join(camp_cold, "campaign_id")
        .unionByName(clicks_hot.join(camp_hot, "campaign_id")))
 ```
 
-**Under the hood.** The hot slice joins against a 1-row broadcast relation: no shuffle, runs entirely in the scan stage across all input splits. The cold slice shuffles with a balanced distribution. `unionByName` is narrow. Cost: scanning `clicks` twice (twice the I/O, but both are filtered and scans are cheap relative to the shuffle); to avoid double scan, `cache()` is rarely worth it at 4 TB — prefer the DPP/filters or read once through a single plan using `CASE` salting instead.
+**Under the hood.** The hot slice joins against a 1-row broadcast relation: no shuffle, runs entirely in the scan stage across all input splits. The cold slice shuffles with a balanced distribution. `unionByName` is narrow. Cost: `clicks` is scanned twice (once per branch). That is usually acceptable because a scan is far cheaper than a skewed shuffle. Caching 4 TB to avoid the second scan is rarely worth it. If the double scan matters, use a single plan instead: salt only the hot key (`CASE WHEN campaign_id IN (...) THEN rand-based salt ELSE 0 END`) and explode the matching campaign row across the salt values.
 
-## Example 2 — Sizing a heavy aggregation job from scratch
+### Example 2: Sizing a heavy aggregation job
 
-**Situation.** Nightly rollup over 6 TB Parquet (Snappy) input, ~1.8 TB after projecting/filtering and ~600 GB shuffle write (compressed, after partial aggregation). Cluster: 40 workers x 16 cores x 128 GB. The job spills and shows 4% of tasks OOM.
+**Situation.** Nightly rollup over 6 TB Parquet (Snappy) input, ~1.8 TB after projecting/filtering and ~600 GB shuffle write (compressed, after partial aggregation). Cluster: 40 workers x 16 cores x 128 GB, currently one 16-core, 112 GB-heap executor per node, `spark.sql.shuffle.partitions=200`, AQE on with defaults. The job spills heavily and 4% of tasks OOM.
 
 **Calculations.**
 
 - Input partitions: 6 TB / 128 MB ≈ 48k tasks (scan stage). 640 cores -> 75 waves; fine.
-- Shuffle: 600 GB / 150 MB = 4,000 partitions. 4,000 / 640 ≈ 6 waves.
-- Memory per task: choose executors of 4 cores / 32 GB heap + 6 GB overhead (160 executors... 40 nodes x 4 executors = 160 executors, 640 cores total). Unified region ≈ (32 GB-300 MB) * 0.6 ≈ 19 GB; per task ≈ 19 / 4 ≈ 4.7 GB (between 2.4 and 4.7 GB). A 150 MB shuffle partition (compressed; maybe 500 MB-1 GB uncompressed) fits comfortably without spill.
+- Shuffle: 600 GB / 150 MB = 4,000 partitions. 4,000 / 640 ≈ 6 waves. Start AQE higher (8,000) and let it coalesce toward the advisory size.
+- Current per-partition size: 600 GB / 200 ≈ 3 GB compressed, several times that once deserialised. That alone explains the spill and OOMs. AQE coalescing only *merges* partitions; it cannot split 200 large ones into more.
+- Memory per task: unified region ≈ (112 GB - 300 MB) x 0.6 ≈ 67 GB shared by 16 tasks, so each task gets ≈ 2.1-4.2 GB. That is plenty for a 150-250 MB partition and hopeless for a 3 GB one.
+- Executor layout: 40 nodes x 4 executors of 4 cores / 24 GB heap + 4 GB overhead = 160 executors, 640 cores. Per task this is roughly the *same* memory as before ((24 GB - 0.3) x 0.6 / 4 ≈ 3.6 GB max). The reason to re-slice is shorter G1 pauses on 24 GB heaps and a smaller blast radius per lost executor, not more memory per task.
 
 ```python
 conf = {
  "spark.executor.cores": "4",
- "spark.executor.memory": "32g",
- "spark.executor.memoryOverhead": "6g",
+ "spark.executor.memory": "24g",
+ "spark.executor.memoryOverhead": "4g",
  "spark.memory.storageFraction": "0.2",                 # no caching in this job
  "spark.sql.shuffle.partitions": "6000",                # upper bound; AQE will coalesce
  "spark.sql.adaptive.coalescePartitions.initialPartitionNum": "8000",
@@ -1302,9 +1256,9 @@ conf = {
 }
 ```
 
-**Result reasoning.** The original setup (1 executor/node x 16 cores x 120 GB) gave ~4.2 GB per task max but each task *shared* 8 GB-ish effective execution memory in practice with 16 concurrent tasks (about 0.3-0.5 GB each) -> spill/OOM. Splitting into 4-core executors raises per-task memory ~4x with the same hardware. AQE coalescing then sets partition sizes near 256 MB for the actual shuffle sizes, and G1 handles the 32 GB heaps well.
+**Result reasoning.** The fix that removes spill is the partition count: starting from 8,000 shuffle partitions and letting AQE coalesce toward 256 MB gives roughly 2,500-4,000 reduce tasks of a size that fits in each task's ~2-4 GB share. The executor re-slicing does not change memory per task. It shortens GC pauses and reduces lost work when an executor dies. A lower `storageFraction` lets execution use the memory the job would otherwise reserve for caching. Verify afterwards: spill columns near zero, max task shuffle read within ~2x of the median, GC time under ~10% of task time.
 
-## Example 3 — Making a pruning-unfriendly query prune
+### Example 3: Making a query prune
 
 **Situation.** Dashboard query on a 40 TB Delta table partitioned by `event_date`, with `customer_id` data-skipping. Typical query:
 
@@ -1334,7 +1288,7 @@ GROUP BY customer_id
 
 ---
 
-# Cheat sheet
+## Cheat sheet
 
 | Need | Setting / API | Default | Note |
 |---|---|---|---|
@@ -1367,7 +1321,7 @@ GROUP BY customer_id
 
 ---
 
-# Quiz
+## Quiz
 
 **1.** A stage's slowest task reads 40x more shuffle data than the median. Which is the most direct fix for a skewed sort-merge inner join in Spark 3.5?
 - A. Increase `spark.executor.memory`
@@ -1426,9 +1380,9 @@ GROUP BY customer_id
 - C. `spark.memory.fraction`
 - D. `spark.sql.adaptive.enabled`
 
-## Answers
+### Quiz answers
 
-<details>
+<details markdown="1">
 <summary>Show answers</summary>
 
 1. **B** — AQE splits skewed SMJ partitions at runtime; more memory/speculation do not rebalance the work.
@@ -1446,20 +1400,20 @@ GROUP BY customer_id
 
 ---
 
-# Scenario-based problems
+## Scenario-based problems
 
-## Scenario 1 — Nightly aggregation spills and loses executors (Tuning)
+### Scenario 1: Aggregation spills and loses executors
 
 **Symptoms.** 5 TB input, groupBy on `(tenant_id, day)` with `count(distinct user_id)` and `percentile_approx`. The stage after the shuffle shows 200 tasks, each ~6 GB of shuffle read, huge spill (disk 3 TB), executors dying with `OutOfMemoryError: Java heap space`. Cluster: 30 nodes x 16 cores x 64 GB; one executor per node with 56 GB heap.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
-Root cause: 200 shuffle partitions for a ~1.2 TB shuffle (6 GB per partition), and 16 concurrent tasks per executor each with only ~1.5-3 GB of the unified region; `count(distinct)` + `percentile_approx` use `ObjectHashAggregate`/Expand-based plans (large buffers).
+Root cause: 200 shuffle partitions for a ~1.2 TB shuffle (6 GB per partition), and 16 concurrent tasks per executor each with only ~1-2 GB of the unified region (a 6 GB partition cannot fit in that, so it spills or OOMs); `count(distinct)` + `percentile_approx` use `ObjectHashAggregate`/Expand-based plans (large buffers).
 
 Plan:
 1. Partitions: 1.2 TB / ~150 MB = 8,000. Set `spark.sql.shuffle.partitions=8000` (or `initialPartitionNum=8000` with AQE, advisory 128m).
-2. Executors: 4 per node (4 cores, 13 GB heap + 3 GB overhead) -> ~2.5-5 GB execution memory per task... recalc: unified = (13 GB - 0.3) * 0.6 ≈ 7.6 GB / 4 tasks ≈ 1.9-3.8 GB per task: fits a 150 MB partition.
+2. Executors: per-task memory today is (56 GB - 0.3) x 0.6 / 16 ≈ 2.1 GB max (≈ 1 GB min). That is enough for a 150 MB partition, so the partition count, not the executor layout, is the main fix. Optionally re-slice into 4 executors per node (4 cores, 12 GB heap + 3 GB overhead; per task ≈ 1.75 GB max, about the same) for shorter GC pauses. If the aggregation buffers still spill, lower cores per executor while keeping the heap to raise memory per task.
 3. Reduce per-key state: replace `count(distinct user_id)` with `approx_count_distinct` (HLL, `rsd` 0.01-0.05) if exactness isn't required; or do a two-step exact count: `dropDuplicates(["tenant_id","day","user_id"])` (shuffle) then `count`.
 4. `spark.memory.storageFraction=0.2` (no caching), keep AQE.
 
@@ -1473,11 +1427,11 @@ agg = (events.groupBy("tenant_id", "day")
 Verify: spill metrics near zero; no task with shuffle read > ~300 MB; check for tenant skew (one giant tenant): if present, salt `(tenant_id, day, salt)` with two-phase aggregation for the decomposable parts (HLL sketches can be merged: use `hll_sketch_agg`/`hll_union_agg` in Spark 3.5+; percentile needs t-digest/approx-merge alternatives or accept single-stage).
 </details>
 
-## Scenario 2 — Join that "used to be fast" (Debugging)
+### Scenario 2: A join that used to be fast
 
 **Symptoms.** A daily join of `orders` (2 TB) and `customers` (400 MB Parquet) was a broadcast join taking 8 min. After a pipeline change that wrapped `customers` in a view computing `SELECT *, md5(email) AS email_hash FROM raw.customers`, it takes 70 min and shows `SortMergeJoin`. `autoBroadcastJoinThreshold` is the default.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 Even before the change, 400 MB exceeded the 10 MB threshold, so the broadcast came from either an explicit hint, a raised threshold, or AQE converting at runtime using actual sizes after filters. The view adds a `Project` with an expression; the size estimate becomes `sizeInBytes` scaled by schema width (an added string column increases the estimate beyond the previously-just-under threshold) and loses hint propagation if the hint was applied to the table name inside a different query block.
@@ -1494,7 +1448,7 @@ res = orders.join(broadcast(spark.table("customers_v").select("customer_id", "se
 Also (1) project only the needed columns before broadcasting (400 MB -> maybe 40 MB), (2) set `spark.sql.adaptive.autoBroadcastJoinThreshold=200MB` so AQE converts at runtime, (3) verify driver memory/`maxResultSize` can hold the build side, (4) compute `md5` after the join if only needed on a few rows.
 </details>
 
-## Scenario 3 — Coding: choose and configure the right join (Coding)
+### Scenario 3: Choose and configure the joins
 
 **Problem.** `events` (3 TB, partitioned by `event_date`, ~1,000 days) joins to `dim_date` (3,650 rows) filtered to a fiscal quarter, then to `devices` (80 GB) on `device_id`, and finally `dim_country` (250 rows). The query currently reads all partitions and runs two SMJs. Write the optimised PySpark and explain the plan expectations.
 
@@ -1509,7 +1463,7 @@ q = (events
      .groupBy("country_name", "device_type").agg(F.count("*").alias("n")))
 ```
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 ```python
@@ -1535,7 +1489,7 @@ q.explain("formatted")
 Expected plan notes: (1) `PartitionFilters: [dynamicpruningexpression(event_date IN ...)]` or, since `dd` is tiny and literal, a collected filter, reading ~90 partitions instead of ~1,000; (2) `BroadcastHashJoin` for `dd` and `dim_country`; (3) `devices` projected to 2 columns — `ReadSchema` shows only `device_id`, `device_type`; if its in-memory size is under the AQE threshold the final plan converts to `BroadcastHashJoin`, otherwise SMJ/SHJ (hint `SHUFFLE_HASH` on `dev` if it is 3x+ smaller than the 90-partition event slice and partitions fit memory); (4) two-phase aggregation with a tiny final shuffle (country x device_type). Reorder the filter before joins (Catalyst would push it, but making it explicit also fixes the cast issue that blocks DPP).
 </details>
 
-## Scenario 4 — Coding: salt a skewed aggregation and window (Coding)
+### Scenario 4: Salt a skewed window
 
 **Problem.** `pageviews` (60B rows) has a hot `site_id` (35% of rows). Required: (a) hourly distinct-visitor-agnostic view counts per `site_id`, and (b) for each site, the top 3 pages by views per hour. Current code OOMs on the hot site's window partition. Fix it.
 
@@ -1547,7 +1501,7 @@ w = Window.partitionBy("site_id", "hour").orderBy(F.desc("views"))
 top3 = agg.withColumn("rk", F.row_number().over(w)).filter("rk <= 3")
 ```
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 Analysis: the `groupBy(site_id, hour, page)` is fine (key cardinality is high across `page`, partial aggregation helps). The OOM is in the *window*: one `(site_id, hour)` partition lists all pages for the hot site-hour. After the aggregation, that partition has at most `#distinct pages` rows (not 35% of 60B), so the issue may be the aggregation's skew in `site_id` (not at `site_id, hour, page` level). Check numbers first: rows per `(site_id, hour)` after `agg`.
@@ -1573,11 +1527,11 @@ top3 = (local
 Reasoning: the global top-N of a partition is contained in the union of the per-bucket top-Ns (pages are disjoint across buckets since the salt is a function of `page`). The first window works on `1/S` of the hot partition per task; the second window sees at most `S * N` rows per `(site, hour)`. Using `hash(page)` rather than `rand()` makes the plan deterministic across retries (a `rand()` salt could assign the same page to different buckets across recomputes and break the "disjoint" guarantee for pre-aggregated pages, though since `agg` already has one row per page it would still be correct; hash is safer for any un-aggregated variant). Add a tiebreak (`"page"`) for deterministic ordering. Also set `spark.sql.shuffle.partitions` high / rely on AQE.
 </details>
 
-## Scenario 5 — Executors get OOMKilled on Kubernetes with PySpark pandas UDFs (Debugging)
+### Scenario 5: OOMKilled pandas UDF executors on K8s
 
 **Symptoms.** Spark on K8s, PySpark job with `applyInPandas` over groups; pods are `OOMKilled` (exit code 137) while the Spark UI shows low JVM heap usage. `spark.executor.memory=16g`, overhead default; 8 cores per executor; groups are ~1.5 GB each in memory; a few groups are 6 GB.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 The Python workers (one per concurrent task: 8 per executor) each materialise a group as a pandas DataFrame plus Arrow buffers plus copies during processing (often 2-3x group size) — all *outside* the JVM heap, counted against the container limit through overhead. With default overhead (10% / 40% factor for PySpark on K8s ≈ 6.4 GB), 8 workers x several GB blow the pod limit.
@@ -1591,14 +1545,14 @@ Fixes:
 6. Reduce JVM heap if mostly idle so the pod has more room: heap 16g -> 8g, overhead 16g.
 </details>
 
-## Scenario 6 — Small-file read amplification (Design)
+### Scenario 6: Small-file read amplification
 
-**Symptoms.** A table of 2.5M Parquet files averaging 4 MB (10 TB) is read daily. Driver spends 15 min listing before any task starts; the scan stage has 1.2M tasks, most under 1 s; scheduler delay dominates. Cluster is idle.
+**Symptoms.** A table of 2.5M Parquet files averaging 4 MB (10 TB) is read daily. Driver spends 15 min listing before any task starts; the scan stage has ~160k tasks, most under 1 s; scheduler delay dominates. Cluster is mostly idle.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
-Problems: listing/metadata cost (driver), one task per ~32 files (`openCostInBytes`-driven packing yields ~1.2M... tasks), per-task fixed overhead.
+Problems: listing/metadata cost on the driver, plus per-file and per-task fixed overhead. With default settings each file "costs" its size plus `openCostInBytes`: 4 MB + 4 MB = 8 MB, so about 16 files fit in a 128 MB split. That gives 2.5M / 16 ≈ 156k tasks, each spending more time opening files and reading footers than reading data.
 
 Short term:
 - `spark.sql.files.maxPartitionBytes=512m` (fewer, larger tasks), `spark.sql.files.openCostInBytes` unchanged or bigger; parallel listing `spark.sql.sources.parallelPartitionDiscovery.threshold` (default `32`) is already parallel but still slow at this scale. For Delta tables listing isn't needed (the transaction log provides the file list) — checkpoint files make this fast; verify the table is Delta rather than raw Parquet.
@@ -1610,7 +1564,109 @@ Verification: files count, average size, scan task count (target ~ total_bytes /
 
 ---
 
-# References
+## Review questions
+
+The first twenty are deep-dive interview questions on the topics above; the last few check common misconceptions.
+
+**1. (Intermediate) A stage has 200 tasks; 199 finish in 20 s and one takes 25 minutes. List the possible causes and how you distinguish them.**
+
+Compare the slow task's metrics with the median: (a) *Input/shuffle-read size* much larger -> data skew (hot key or giant partition); (b) similar size but longer *GC time* -> memory pressure on that executor; (c) similar size, high *scheduler delay / fetch wait* on one host -> bad node/disk/network (speculation or exclusion fits); (d) high *spill* only on that task -> skew-related memory pressure; (e) it processes a different *locality level* (e.g. remote read) -> storage issue. Group by executor/host in the Stage page's task table. Fix skew by AQE/broadcast/salting; fix node issues by speculation or `excludeOnFailure`.
+
+**2. (Advanced) Explain exactly when AQE considers a partition skewed and what it does. Why might your obviously skewed join not be split?**
+
+Partition is skewed if `size > skewedPartitionFactor (5) * median` AND `size > skewedPartitionThresholdInBytes (256MB)`. AQE splits it into sub-partitions by map-output ranges (~`advisoryPartitionSizeInBytes`) and duplicates the matching partition of the other side. Not split when: (1) the join isn't an SMJ (e.g. already BHJ, or full outer); (2) the skewed side is the non-splittable side for the join type (e.g. the right side of a left outer join); (3) the partition is below 256 MB (lower the threshold, e.g. 64MB, for mid-size data) or below 5x median (when *many* partitions are large the median is large, so the factor isn't met); (4) skew is in an aggregation/window, not a join; (5) the hot key's rows originate from a single map task, so there is nothing to split by; (6) AQE disabled or the plan contains an extra `Exchange` that makes `OptimizeSkewedJoin` not applicable (it needs the SMJ children to be shuffle stages directly; an extra shuffle between can disable it unless `forceOptimizeSkewedJoin=true`).
+
+**3. (Advanced) You join a 5 TB fact with a 3 GB dimension. Broadcast would be ideal but fails. Why, and what are your alternatives?**
+
+3 GB compressed Parquet can be tens of GB as a hash table; the driver must collect it (`maxResultSize`, driver heap), serialise, and broadcast to each executor, hitting the 300 s timeout or OOM, and near the ~8 GB cap. Alternatives: (1) filter/project the dimension to only needed columns/rows (often reduces by 10x), then broadcast; (2) shuffle hash join with the dimension as the build side (`SHUFFLE_HASH` hint) and many partitions so each build partition fits memory; (3) SMJ + AQE skew handling; (4) bucket both sides on the key; (5) semi-join pre-filter: derive the distinct keys present in the fact (or its filtered slice), semi-join the dimension to those keys, then broadcast; (6) DPP/dynamic file pruning if the fact is partitioned/clustered on the join key; (7) on Databricks, Photon's hash joins and larger instances.
+
+**4. (Intermediate) What is the difference between `spark.sql.shuffle.partitions` and `spark.default.parallelism`? Which applies to `df.groupBy`?**
+
+`spark.sql.shuffle.partitions` (200) applies to DataFrame/SQL shuffles (joins, aggregations, window). `spark.default.parallelism` applies to RDD shuffles without an explicit count and `parallelize`. `df.groupBy` uses the SQL one (and AQE may coalesce it).
+
+**5. (Advanced) Why does executor core count affect OOM likelihood even though total memory stays the same?**
+
+Execution memory is shared by concurrently running tasks (each gets between 1/2N and 1/N of the pool). With 16 cores each task gets ~1/16 of the pool; doubling cores with the same heap halves per-task memory, so sorts/hash maps spill earlier and non-spillable structures (build-side hash maps, `collect_list`) OOM. The fix is to raise the heap-per-core ratio: lower `spark.executor.cores` while keeping `spark.executor.memory`, or raise memory. Note the trap: re-slicing a node into more executors with proportionally smaller heaps keeps heap-per-task constant and does not reduce OOMs (it mainly helps GC).
+
+**6. (Intermediate) `Container killed by YARN for exceeding memory limits` appears but heap usage looks fine. What do you change?**
+
+The JVM heap is within limits; the container exceeded heap + overhead because of off-heap/native memory: Netty direct buffers (shuffle), Python workers, Arrow buffers, off-heap Tungsten, thread stacks, Parquet native buffers. Raise `spark.executor.memoryOverhead` (and `spark.executor.pyspark.memory` for PySpark), reduce `spark.sql.execution.arrow.maxRecordsPerBatch`, reduce cores per executor (fewer concurrent Python workers/native buffers), reduce `spark.reducer.maxSizeInFlight` if fetch buffers are the cause. On K8s the same appears as `OOMKilled` / exit code 137.
+
+**7. (Advanced) A query filters on `WHERE to_date(ts) = '2025-06-01'` over a Delta table clustered by `ts`; scan reads 100% of files. Why, and what is the fix?**
+
+The predicate wraps the column in a function, so it is not pushed as a column-versus-literal comparison and file statistics (min/max of `ts`) can't be used (Databricks can derive some date expressions on generated columns, but a plain function call is not enough). Rewrite as a range: `ts >= '2025-06-01' AND ts < '2025-06-02'`, or define a generated column `ts_date = CAST(ts AS DATE)` on the table and filter on it (Delta can use generated-column partition filters). Verify `PushedFilters` / "files pruned" afterwards.
+
+**8. (Advanced) Describe whole-stage codegen's failure modes in production and how to detect them.**
+
+Detection: plan nodes lack the `*(n)` prefix, `EXPLAIN CODEGEN` shows no generated subtree, or the logs show "Whole-stage codegen disabled for plan (id=...)" / "Code of method grows beyond 64 KB" followed by fallback to interpreted execution. Causes: schema with > `spark.sql.codegen.maxFields` (100) fields, very large expressions (huge `CASE WHEN`, hundreds of `withColumn`), many nested struct accessors. Impact: 2-10x CPU slowdown, no cross-operator fusion. Fixes: narrow schemas before heavy projections, split the transformation across stages (write intermediate or insert an `Exchange`/cache), simplify expression trees, move logic to joins with lookup tables, or on Databricks use Photon which has its own execution model (though unsupported expressions fall back to Spark JVM execution).
+
+**9. (Advanced) When is shuffle hash join better than sort-merge join and what is its risk?**
+
+When one side is much smaller (about 3x) but too large to broadcast, per-partition build hash tables fit memory, and you want to avoid sorting both sides (CPU saved). Risk: the hash map isn't spillable in OSS Spark SHJ; a hot key or too few partitions leads to `OutOfMemoryError`/"Unable to acquire memory" for the build partition. SMJ spills and is robust. AQE can pick SHJ when `maxShuffledHashJoinLocalMapThreshold` allows it; the `SHUFFLE_HASH` hint forces it.
+
+**10. (Intermediate) What is the `NULL` join key problem in skew?**
+
+Rows with `NULL` keys all hash to the same shuffle partition because the hash of null is a constant; an inner/semi join never matches them but they still travel to that single partition on both sides (for outer joins they must be preserved anyway). Filter them out before an inner join (`isNotNull`; Catalyst usually inserts `IsNotNull` filters via `InferFiltersFromConstraints` for inner equi-joins, but not for outer joins), or process them separately for outer joins (null-keyed rows from the preserved side are output with nulls, no shuffle needed).
+
+**11. (Advanced) Explain dynamic partition pruning's `reuseBroadcastOnly` and why DPP sometimes doesn't kick in for SMJ.**
+
+`spark.sql.optimizer.dynamicPartitionPruning.reuseBroadcastOnly=true` (default) means the pruning subquery is only added if the dimension side's result is already going to be broadcast (so the keys come for free from `BroadcastExchange` reuse). With SMJ (dim side too big to broadcast), DPP would need to run an extra subquery, which Spark skips by default. Set to `false` to allow an extra aggregate-based subquery (compute cost vs partition savings) or ensure the filtered dimension is small enough to broadcast (hint it).
+
+**12. (Intermediate) Compare Kryo and Java serialization and say when it matters for DataFrame jobs.**
+
+Kryo is faster/smaller but needs configuration; for DataFrames, shuffle/cache data is in `UnsafeRow`/columnar bytes, so Kryo mostly matters for RDD-API code, closures-adjacent objects (broadcast of JVM objects), `Encoders.kryo`, and some internal objects. Closures themselves always use Java serialization. If you run pure Spark SQL/DataFrame with built-in functions, switching to Kryo yields little.
+
+**13. (Advanced) You set `spark.sql.shuffle.partitions=5000` and AQE is on. The job still has 5000 tasks in a join stage. Why?**
+
+(1) The Exchange was created by an explicit `repartition(5000, ...)`/`REPARTITION` hint, which AQE doesn't coalesce; (2) AQE coalescing is limited by `parallelismFirst=true` and the min partition size (default behaviour tries to keep parallelism at the cluster's default parallelism, so 5000 partitions that are each >1MB aren't merged below the target parallelism); (3) bucketed or already-partitioned inputs bypass the exchange; (4) streaming query (no AQE); (5) coalescing doesn't apply to stages without shuffle statistics yet (first stage reading input); (6) on Databricks, check the runtime's own auto-sizing.
+
+**14. (Advanced) Why can `cache()` slow down a selective query on a Delta table?**
+
+Cached data loses file-level data skipping and partition pruning of the source (filter runs over all cached batches, with only batch-level min/max pruning), the whole table's columns present at cache time are in memory (projection pushdown reduced beforehand only if you selected columns), and the cache competes with execution memory. See Module 04.
+
+**15. (Advanced) A job with speculation enabled writes via `foreachPartition` to a REST API and sometimes produces duplicate records. Explain and fix.**
+
+Speculative attempts run the same partition code concurrently; both can send their requests before one is killed. Spark only coordinates file output commit, not external side effects. Fix: disable speculation for that job, or make the writes idempotent (idempotency keys, upserts keyed by `(partition_id, batch_id, row_id)`), or write to a Delta staging table and push from there.
+
+**16. (Intermediate) How can you check whether Spark used a broadcast join and why would it not, given a small table?**
+
+`explain()` shows `BroadcastHashJoin` / `BroadcastExchange`. Reasons for not broadcasting: estimated size (not actual) > threshold (e.g. Parquet file size small but estimated after join/aggregate with no stats, or a subquery with unknown stats = defaults to huge), the table is on the preserved side of an outer join, the threshold was set to -1, the join is non-equi without a hint (nested loop), or stats from a view/cached relation are missing. Use a hint, run `ANALYZE TABLE`, or rely on AQE which uses real sizes.
+
+**17. (Advanced) What is the unified memory model's eviction asymmetry and what does it mean for caching in a heavy ETL job?**
+
+Execution can evict storage blocks down to the protected storage floor (`storageFraction` * unified region), but storage can never evict execution. So cached data is only guaranteed up to the floor; beyond it, big shuffles or sorts will push cached blocks out (LRU) and `MEMORY_ONLY` data is recomputed. Conversely a job that caches heavily while executing large sorts starves *execution* only to the extent execution is not currently using memory, avoiding deadlock. Practical: when you rely on a cache, use `MEMORY_AND_DISK` (spill instead of drop) and keep `storageFraction` high enough; for ETL without caching set it low.
+
+**18. (Advanced) Explain what changes in the plan when you add `/*+ REBALANCE */` and when it's preferable to `repartition(n)`.**
+
+It inserts a `RebalancePartitions` node that becomes an Exchange whose partitioning AQE can *adjust at runtime*: it coalesces small partitions and splits skewed ones toward the advisory size. `repartition(n)` is a fixed count. Prefer REBALANCE before writes when the output size per task is unknown. It requires AQE; without AQE it behaves like a plain round-robin/hash exchange.
+
+**19. (Advanced) What is the effect of `spark.sql.autoBroadcastJoinThreshold` on AQE, and why might you set `spark.sql.adaptive.autoBroadcastJoinThreshold` higher than the static one?**
+
+The static threshold is compared against *estimates* at planning time; since estimates are conservative or unavailable, you keep it low to avoid broadcasting something large by mistake (an OOM risk with little recovery). AQE compares the threshold with *actual* materialised shuffle sizes of the stage, which are reliable, so you can allow a larger value (e.g. 100-200 MB) with less risk, still bounded by driver/executor memory. Note the actual size is the serialised shuffle size, not hash-table size.
+
+**20. (Intermediate) How do you decide between more executors vs bigger executors?**
+
+Prefer a moderate size (e.g. 4-8 cores, 16-64 GB heap): enough cores to share broadcast/ cached data and reduce per-executor overheads, small enough for G1 GC and for failure blast radius. Very large executors suffer GC pauses and, in HDFS, throughput limits; very small ones duplicate broadcast variables and waste overhead memory, increase shuffle connections. On Databricks choose the instance family (memory-optimised for joins/caching, compute-optimised for CPU-bound, storage-optimised/NVMe for shuffle/disk-cache-heavy) and scale workers, not executor flags.
+
+**21. (Intermediate) A colleague splits each 16-core, 64 GB executor into four 4-core, 16 GB executors to "give each task more memory". Does it work?**
+
+No. Execution memory is shared by the tasks running concurrently in one executor, so what matters is heap per task slot: 64 GB / 16 = 4 GB before and 16 GB / 4 = 4 GB after. The change can still help, through shorter GC pauses on smaller heaps and less lost work when one executor dies. But it adds per-executor overhead and duplicates every broadcast four times per node. To give tasks more memory, raise memory per core or shrink each task's input with more partitions.
+
+**22. (Intermediate) Why is `df.count()` a misleading way to benchmark a tuning change?**
+
+Catalyst optimises the plan for the action you call. For `count()` it prunes every column it doesn't need. Parquet and Delta can answer parts of it from footer or log statistics, and projections or UDFs that do not affect the row count may be removed. The timing then reflects a different, cheaper plan from the one your real job runs. Use `df.write.format("noop").mode("overwrite").save()` to execute the full plan without writing output, and compare stage metrics rather than one wall-clock number.
+
+**23. (Advanced) How do dynamic partition pruning and the runtime Bloom filter join differ?**
+
+Both use a selective join side to reduce the large side at runtime. DPP turns the selective side's keys into a *partition filter*, so whole directories or files are never listed or read, but it only works on partition columns (on Databricks, dynamic file pruning extends the idea to Delta file statistics). The runtime Bloom filter works on any join key. It is applied to rows after they are scanned and before the shuffle, so it saves shuffle and join work but not scan I/O. False positives are harmless because the join still checks every match.
+
+**24. (Advanced) Your job's scan stage is slow, and AQE settings make no difference. Why, and where do you look instead?**
+
+AQE re-plans only at shuffle boundaries, using map-output statistics. The first stage reads input splits whose sizes come from `spark.sql.files.maxPartitionBytes`, `openCostInBytes` and file layout, so AQE never sees them. Look at the scan node instead: files read vs pruned, `PartitionFilters` and `PushedFilters`, `ReadSchema` width, file count and average file size. Fix it with partition or file pruning (filter rewrites, DPP), narrower projections, compaction (`OPTIMIZE`), clustering on filter columns, or a different split size.
+
+---
+
+## References
 
 - Spark SQL Performance Tuning (caching, join hints, AQE, coalescing): https://spark.apache.org/docs/latest/sql-performance-tuning.html
 - Spark Tuning Guide (memory, GC, serialization): https://spark.apache.org/docs/latest/tuning.html

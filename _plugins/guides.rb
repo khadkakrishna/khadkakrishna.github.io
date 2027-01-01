@@ -41,7 +41,7 @@ module Guides
 
       slugs.each do |slug|
         ccfg = categories_cfg[slug] || {}
-        if ccfg['url'] # standalone page that lives outside the generator (e.g. the SQL quiz)
+        if ccfg['url'] # standalone page that lives outside the generator
           categories[slug] = standalone(slug, ccfg)
           next
         end
@@ -54,7 +54,7 @@ module Guides
       site.data['guide_tree'] = { 'sections' => sections, 'categories' => categories }
 
       categories.each_value do |cat|
-        next if cat['external']
+        next unless cat['items']
 
         link_neighbours(cat)
         add_category_page(site, cat)
@@ -69,8 +69,8 @@ module Guides
     def standalone(slug, ccfg)
       {
         'slug' => slug, 'title' => ccfg['title'] || titleize(slug), 'label' => ccfg['label'],
-        'description' => ccfg['description'], 'url' => ccfg['url'], 'external' => true,
-        'count' => 1
+        'description' => ccfg['description'], 'url' => ccfg['url'], 'external' => ccfg.fetch('external', false),
+        'count' => ccfg.fetch('count', 1)
       }
     end
 
@@ -234,14 +234,65 @@ module Guides
   end
 end
 
-# Outline for the "On this page" box: the h2 headings with their generated ids.
+# Wrap tables so wide ones scroll sideways instead of squeezing their columns.
 Jekyll::Hooks.register :pages, :post_convert do |page|
   next unless page.data['guide_page']
 
-  # Wrap tables so wide ones scroll sideways instead of squeezing their columns.
   page.content = page.content.gsub('<table', '<div class="table-wrap"><table').gsub('</table>', '</table></div>')
+end
 
-  page.data['toc'] = page.content.scan(%r{<h2 id="([^"]+)">(.*?)</h2>}m).map do |id, html|
-    { 'id' => id, 'title' => html.gsub(/<[^>]+>/, '').strip }
+# Table of contents. Built from the final HTML (data set after conversion is not visible to
+# layouts), then dropped into the placeholders left by _includes/guide-toc.html and guide.html:
+#   <!--guide-toc-->         the sticky side panel
+#   <!--guide-toc-inline-->  the collapsible box shown on small screens
+module Guides
+  module Toc
+    module_function
+
+    # h2 entries, each with its h3 headings as children (h3s before the first h2 are skipped).
+    def outline(html)
+      toc = []
+      html.scan(%r{<h([23]) id="([^"]+)">(.*?)</h\1>}m) do |level, id, inner|
+        entry = { id: id, title: inner.gsub(/<[^>]+>/, '').strip, children: [] }
+        if level == '2'
+          toc << entry
+        elsif toc.any?
+          toc.last[:children] << entry
+        end
+      end
+      toc
+    end
+
+    def side_panel(toc)
+      return '' if toc.empty?
+
+      items = toc.map do |h|
+        sub = h[:children].map { |c| "<li>#{link(c)}</li>" }.join
+        sub = sub.empty? ? '' : "<ol>#{sub}</ol>"
+        "<li>#{link(h)}#{sub}</li>"
+      end
+      %(<p class="guide-toc-title">On this page</p><ol class="guide-toc-list">#{items.join}</ol>)
+    end
+
+    def inline_box(toc)
+      return '' if toc.size < 3
+
+      items = toc.map { |h| %(<li><a href="##{h[:id]}">#{h[:title]}</a></li>) }.join
+      %(<details class="toc toc--inline"><summary>On this page</summary><ol>#{items}</ol></details>)
+    end
+
+    def link(h)
+      %(<a href="##{h[:id]}" data-toc-id="#{h[:id]}">#{h[:title]}</a>)
+    end
   end
+end
+
+Jekyll::Hooks.register :pages, :post_render do |page|
+  next unless page.data['guide_page'] && page.output.include?('<!--guide-toc')
+
+  main = page.output[%r{<article class="prose guide-body">.*</article>}m] || ''
+  toc = Guides::Toc.outline(main)
+  page.output = page.output
+                    .sub('<!--guide-toc-->') { Guides::Toc.side_panel(toc) }
+                    .sub('<!--guide-toc-inline-->') { Guides::Toc.inline_box(toc) }
 end

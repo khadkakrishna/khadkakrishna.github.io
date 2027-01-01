@@ -88,6 +88,21 @@ if __name__ == "__main__":
     print(read_keys("celebrity_42", hot=True))
 ```
 
+## Find overload hidden by a low mean
+
+A four-partition system has capacity for 300 writes per partition. One campaign supplies most traffic. Spare capacity elsewhere cannot process writes addressed to its partition without rerouting.
+
+```python
+load = [690, 110, 100, 100]
+print(sum(load) / len(load))
+print([max(0, x - 300) for x in load])
+```
+
+```text
+250.0
+[390, 0, 0, 0]
+```
+
 ## Common Interview Questions
 
 - **How would you handle a "celebrity problem" in a social media system?** When a celebrity with millions of followers posts, the read and write load on their partition spikes enormously. Solution: shard their data across multiple partitions using key salting (e.g., `user_123#shard_0` through `user_123#shard_15`), cache their content aggressively in Redis/CDN, use fan-out-on-write to pre-distribute their posts to follower timelines, and implement request coalescing to batch identical read requests.
@@ -105,6 +120,16 @@ if __name__ == "__main__":
 - **DynamoDB Adaptive Capacity** was introduced by AWS to automatically mitigate hot partitions. When one partition receives more traffic than its allocated throughput, DynamoDB borrows unused capacity from other partitions on the same table, effectively redistributing capacity to where it is needed. This reduced (but did not eliminate) the need for careful partition key design. In extreme cases, DynamoDB will also automatically split hot partitions into smaller ones.
 
 - **Google Bigtable's tablet splitting** provides automatic hot partition remediation. When Bigtable detects that a tablet (partition) is receiving disproportionate load, it automatically splits the tablet into two smaller tablets and redistributes them across tablet servers. This happens transparently to the application. However, Bigtable's documentation still emphasizes the importance of good row key design because rapid splitting and rebalancing consume resources and cause temporary latency increases.
+
+## Review questions
+
+**1. How many writes queue each second?**
+
+The first partition accumulates 390 while the others stay under capacity.
+
+**2. Why can salting change correctness?**
+
+Writes for one logical key lose a single order. Use mergeable partial counts or preserve a separate sequencer.
 
 ## Useful Links
 

@@ -109,6 +109,22 @@ def main(enqueue):
         time.sleep(1)          # standbys keep polling so failover takes about one second
 ```
 
+## Deduplicate scheduled occurrences
+
+Two scheduler replicas wake up after a pause. Both discover the same missed run and the next valid run. Identify each occurrence by job and intended fire time so a recovery attempt does not collapse distinct runs.
+
+```python
+claims = set()
+for job, slot in [("daily", 10), ("daily", 10), ("daily", 11)]:
+    if (job, slot) not in claims:
+        claims.add((job, slot))
+print(sorted(claims))
+```
+
+```text
+[('daily', 10), ('daily', 11)]
+```
+
 ## Common Interview Questions
 
 - How would you design a distributed task scheduler that ensures each job runs exactly once?
@@ -122,6 +138,16 @@ def main(enqueue):
 - **Uber (Cadence/Temporal)**: Uber built Cadence (later open-sourced as Temporal) for durable workflow execution. It schedules and executes millions of workflows per day, from trip management to driver onboarding, with strong guarantees about execution completion even through service failures.
 - **Apache Airflow (Airbnb)**: Originally built by Airbnb for scheduling data pipelines, Airflow has become the de facto standard for DAG-based workflow orchestration. It schedules thousands of DAGs daily, managing dependencies, retries, and backfills for ETL and ML pipelines.
 - **Stripe (async job scheduling)**: Stripe uses a distributed task scheduler for payment processing workflows, subscription billing, and webhook delivery. Each scheduled task (charge a card, send a reminder, retry a failed webhook) must execute reliably with exactly-once semantics.
+
+## Review questions
+
+**1. Why avoid using actual start time?**
+
+Replicas can start milliseconds apart while handling the same scheduled occurrence.
+
+**2. What if the winner dies after claiming?**
+
+Use an expiring claim and recover unfinished work with the original occurrence key.
 
 ## Useful Links
 

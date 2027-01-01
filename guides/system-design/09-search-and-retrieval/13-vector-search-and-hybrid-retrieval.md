@@ -93,6 +93,23 @@ print(dense_ranking)
 print(rrf([bm25_ranking, dense_ranking]))               # d1 and d3 rise thanks to both signals
 ```
 
+## Fuse rankings with different score scales
+
+A keyword engine and an embedding model disagree on the winner but both rank b second. [Reciprocal rank fusion](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/reciprocal-rank-fusion) accumulates evidence from rank positions without comparing raw scores.
+
+```python
+from collections import Counter
+scores = Counter()
+for ranking in ["abc", "dbe"]:
+    for rank, doc in enumerate(ranking, 1):
+        scores[doc] += 1 / (60 + rank)
+print(scores.most_common(1))
+```
+
+```text
+[('b', 0.03225806451612903)]
+```
+
 ## Common Interview Questions
 
 - What is the vocabulary mismatch problem, and how does vector search solve it?
@@ -106,6 +123,16 @@ print(rrf([bm25_ranking, dense_ranking]))               # d1 and d3 rise thanks 
 - **Google Search**: Uses a hybrid approach where traditional inverted index retrieval is combined with neural embeddings (through systems like the Neural Matching model and MUM) to understand semantic intent behind queries.
 - **Spotify**: Uses vector search for podcast and music discovery, encoding audio features and metadata into embeddings to find semantically similar content for recommendations.
 - **Notion AI / ChatGPT Retrieval**: Modern RAG-powered applications use hybrid retrieval (BM25 + vector search) to find relevant documents from a user's knowledge base before generating answers with an LLM.
+
+## Review questions
+
+**1. Why does b win?**
+
+Two contributions of 1/62 exceed a single contribution of 1/61.
+
+**2. What if the two indexes use different IDs?**
+
+Map both to a canonical document identity before fusion or shared evidence will split.
 
 ## Useful Links
 

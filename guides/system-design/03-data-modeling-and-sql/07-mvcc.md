@@ -97,6 +97,22 @@ WHERE xact_start IS NOT NULL
 ORDER BY duration DESC LIMIT 5;
 ```
 
+## Keep a snapshot alive
+
+Represent each committed version by an inclusive start and exclusive end. An older reader can still see a value that has already been replaced for new readers. This model omits in-progress transactions.
+
+```python
+versions = [(2, 6, "old"), (6, float("inf"), "new")]
+for snap in (4, 6, 9):
+    print([v for start, end, v in versions if start <= snap < end])
+```
+
+```text
+['old']
+['new']
+['new']
+```
+
 ## Common Interview Questions
 
 - How does MVCC allow reads and writes to occur concurrently without blocking?
@@ -110,6 +126,16 @@ ORDER BY duration DESC LIMIT 5;
 - **Instagram's VACUUM challenges:** Instagram's massive PostgreSQL deployment requires carefully tuned autovacuum settings because their high-write tables generate millions of dead tuples per hour. They monitor dead tuple ratios and vacuum lag as key operational metrics.
 - **Crunchy Data's MVCC monitoring:** Crunchy Data (a PostgreSQL managed service provider) provides tools and dashboards that visualize MVCC health metrics: dead tuple counts, vacuum progress, XID age, and table bloat. These metrics are the foundation of proactive PostgreSQL operations.
 - **GitLab's XID wraparound incident:** GitLab publicly documented a near-miss with XID wraparound where a long-running transaction prevented VACUUM from reclaiming old XIDs. The incident led to improved monitoring and operational procedures that they shared with the community.
+
+## Review questions
+
+**1. Why retain the old row after commit six?**
+
+Snapshot four still needs it. Reclaiming it early changes an existing reader’s view.
+
+**2. Does snapshot visibility prevent write skew?**
+
+No. Two transactions can update different rows based on a shared predicate. Protect the invariant separately.
 
 ## Useful Links
 

@@ -96,6 +96,21 @@ if __name__ == "__main__":
     print(t.closed_windows(), "late:", t.late)
 ```
 
+## Bound the error at a window edge
+
+Query the interval from second 15 inclusive to 75 exclusive. Whole-minute summaries overlap both ends. Including both buckets gives an upper bound for nonnegative counts while exact filtering removes outside events.
+
+```python
+events = [2, 14, 15, 60, 74, 75, 90]
+print(sum(15 <= t < 75 for t in events))
+print(sum(0 <= t < 120 for t in events))
+```
+
+```text
+3
+7
+```
+
 ## Common Interview Questions
 
 - What is the difference between event time and processing time, and why does it matter for windowed aggregation?
@@ -109,6 +124,16 @@ if __name__ == "__main__":
 - **Apache Flink at Uber** -- Uber uses Flink's windowed aggregation for real-time surge pricing, computing ride demand per geohash cell in tumbling windows to detect supply-demand imbalances and trigger surge multipliers within seconds.
 - **Prometheus** -- Uses fixed-size scrape intervals and recording rules to compute time-bucketed aggregates (rate, increase, histogram_quantile) for infrastructure monitoring and alerting, with configurable evaluation windows for alert rules.
 - **Datadog** -- Aggregates billions of metric data points into time buckets at multiple resolutions (10s, 60s, 300s, 3600s), using roll-up hierarchies to serve dashboards and alerts at any zoom level with sub-second query latency.
+
+## Review questions
+
+**1. Does a one-minute time error bound imply a small count error?**
+
+No. A burst inside the partial bucket can dominate the entire window.
+
+**2. How can you recover exact boundaries?**
+
+Use summaries for fully covered buckets and raw events for the partial edges.
 
 ## Useful Links
 

@@ -107,6 +107,23 @@ def store_file(store: BlockStore, path: str) -> list[str]:
     return blocks  # the blocklist is the file's recipe
 ```
 
+## Measure boundary drift after insertion
+
+A one-byte insertion at the front shifts every downstream fixed block. Use the bytes themselves as exact identities in this toy example to isolate the chunking effect from content fingerprinting.
+
+```python
+def chunks(data):
+    return [data[i:i+4] for i in range(0, len(data), 4)]
+old = chunks(b"abcdefghijkl")
+for change in [b"abcdEfghijkl", b"Xabcdefghijkl"]:
+    print(sum(chunk in old for chunk in chunks(change)))
+```
+
+```text
+2
+0
+```
+
 ## Common Interview Questions
 
 - What is the difference between fixed-size chunking and content-defined chunking? When would you choose each?
@@ -120,6 +137,16 @@ def store_file(store: BlockStore, path: str) -> list[str]:
 - **Dropbox** -- Uses content-defined chunking with a proprietary rolling hash to split files into variable-sized blocks. Cross-user deduplication means that if a million users upload the same installer file, it is stored only once. Dropbox's sync engine sends only the changed blocks when a file is modified, reducing sync time for large files from minutes to seconds.
 - **Git** -- Uses content addressing to store every file version (blob), directory tree, and commit as an object identified by its SHA-1 hash. This makes Git's object store a content-addressed DAG, enabling efficient branching, merging, and integrity verification. Git is migrating to SHA-256 for stronger collision resistance.
 - **IPFS (InterPlanetary File System)** -- A distributed file system built entirely on content addressing and Merkle DAGs. Every piece of content has a unique Content Identifier (CID) derived from its hash. Nodes in the network retrieve content by CID from any peer that has it, enabling decentralized, censorship-resistant content distribution.
+
+## Review questions
+
+**1. Why does replacement reuse two blocks?**
+
+It preserves alignment. Only the middle four bytes contain the change.
+
+**2. How could variable boundaries help?**
+
+Boundaries selected from local content can resynchronize after the insertion and recover later matches.
 
 ## Useful Links
 

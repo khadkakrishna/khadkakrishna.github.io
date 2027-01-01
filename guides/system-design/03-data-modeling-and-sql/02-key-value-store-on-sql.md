@@ -97,6 +97,25 @@ SELECT cron.schedule('kv-purge', '* * * * *',
     $$DELETE FROM kv WHERE expires_at < now()$$);
 ```
 
+## Reject an outdated write
+
+Two writers read revision seven. A conditional update compares the revision and increments it in the same statement. Inspect the affected row count before reporting success.
+
+```python
+import sqlite3
+db = sqlite3.connect(":memory:")
+db.execute("CREATE TABLE kv(k TEXT PRIMARY KEY, v TEXT, rev INT)")
+db.execute("INSERT INTO kv VALUES ('x', 'old', 7)")
+for value in ["red", "blue"]:
+    sql = "UPDATE kv SET v=?, rev=rev+1 WHERE k='x' AND rev=7"
+    print(db.execute(sql, (value,)).rowcount)
+```
+
+```text
+1
+0
+```
+
 ## Common Interview Questions
 
 - When would you use PostgreSQL as a key-value store instead of Redis or DynamoDB?
@@ -110,6 +129,16 @@ SELECT cron.schedule('kv-purge', '* * * * *',
 - **Stripe's use of PostgreSQL:** Stripe uses PostgreSQL extensively, including for key-value-like access patterns where ACID transactions are needed alongside KV operations (e.g., storing idempotency key results in the same database as payment records).
 - **Feature flag stores:** Many companies store feature flag configurations in a PostgreSQL JSONB key-value table, leveraging the ability to query flag values and join with user/account data for targeted rollouts.
 - **Session storage:** Web applications commonly store sessions in PostgreSQL KV tables rather than Redis when they need session data to be durable, queryable (e.g., "find all active sessions for a user"), and part of the same transactional context as user data.
+
+## Review questions
+
+**1. What does zero mean?**
+
+No row matched both conditions. The key may have disappeared or advanced.
+
+**2. Why avoid blindly retrying with a fresh revision?**
+
+The newer value may need merging. Reload and reapply the original intent.
 
 ## Useful Links
 

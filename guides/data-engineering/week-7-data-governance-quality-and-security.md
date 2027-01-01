@@ -181,6 +181,23 @@
 
 ---
 
+## Distinguish late data from missing data
+
+A source supplies a manifest with expected partitions. Classify missing and incomplete deliveries before computing quality scores. Missing keys and present keys with zero records have different operational meanings.
+
+```python
+expected = {"A": 5, "B": 7, "C": 0}
+actual = {"A": 4, "C": 0}
+for key, n in expected.items():
+    print(key, "missing" if key not in actual else actual[key] - n)
+```
+
+```text
+A -1
+B missing
+C 0
+```
+
 ## Scenario-Based Interview Questions — Week 7
 
 ### Q1. A GDPR data subject access request (DSAR) comes in: a user wants to know all data your company stores about them and wants it deleted. Your data exists across PostgreSQL, Snowflake, S3 data lake, Redis cache, and Elasticsearch. How do you handle this?
@@ -262,6 +279,7 @@ def execute_erasure(user_id):
    - Is this data replicated to other systems? (dashboards, exports, ML training data)
 
 2. **Mask the PII immediately:**
+
    ```sql
    -- Create a masking policy in Snowflake
    CREATE MASKING POLICY email_mask AS (val STRING) RETURNS STRING ->
@@ -278,6 +296,7 @@ def execute_erasure(user_id):
 **Long-term fixes:**
 
 4. **PII detection scanning:**
+
    ```python
    # Automated PII scanner (run weekly)
    import re
@@ -298,6 +317,7 @@ def execute_erasure(user_id):
    ```
 
 5. **dbt meta tags for PII classification:**
+
    ```yaml
    models:
      - name: support_tickets
@@ -388,6 +408,7 @@ GRANT SELECT ON VIEW finance_orders TO ROLE FINANCE_ROLE;
 **Immediate response (first 2 hours):**
 
 1. **Contain the exposure:**
+
    ```bash
    # Block all access to the non-compliant bucket immediately
    aws s3api put-bucket-policy --bucket non-compliant-bucket --policy '{
@@ -407,6 +428,7 @@ GRANT SELECT ON VIEW finance_orders TO ROLE FINANCE_ROLE;
 **Within 24 hours:**
 
 4. **Move data to compliant storage:**
+
    ```bash
    # Copy to encrypted, compliant bucket
    aws s3 cp s3://non-compliant-bucket/phi-data/ s3://hipaa-compliant-bucket/phi-data/ \
@@ -425,6 +447,7 @@ GRANT SELECT ON VIEW finance_orders TO ROLE FINANCE_ROLE;
 **Prevention:**
 
 6. **S3 bucket compliance enforcement:**
+
    ```hcl
    # Terraform: all buckets in the healthcare environment MUST have encryption
    resource "aws_s3_bucket" "hipaa_bucket" {
@@ -442,6 +465,7 @@ GRANT SELECT ON VIEW finance_orders TO ROLE FINANCE_ROLE;
    ```
 
 7. **AWS Config rules to detect non-compliant buckets:**
+
    ```hcl
    resource "aws_config_config_rule" "s3_encryption" {
      name = "s3-bucket-server-side-encryption-enabled"
@@ -464,6 +488,7 @@ GRANT SELECT ON VIEW finance_orders TO ROLE FINANCE_ROLE;
 **Phase 1 — Automated documentation (quick wins):**
 
 1. **dbt auto-documentation:**
+
    ```yaml
    # dbt schema.yml — document models
    models:
@@ -479,11 +504,13 @@ GRANT SELECT ON VIEW finance_orders TO ROLE FINANCE_ROLE;
              - not_null
              - dbt_utils.accepted_range: {min_value: 0}
    ```
+
    ```bash
    dbt docs generate && dbt docs serve  # Auto-generates a searchable data catalog
    ```
 
 2. **Automated profiling for undocumented tables:**
+
    ```python
    # Generate basic documentation from metadata
    for table in undocumented_tables:
@@ -500,6 +527,7 @@ GRANT SELECT ON VIEW finance_orders TO ROLE FINANCE_ROLE;
 **Phase 2 — Governance process:**
 
 3. **Documentation-as-code (enforce in CI):**
+
    ```yaml
    # CI check: every new dbt model must have documentation
    - name: Check documentation
@@ -511,6 +539,7 @@ GRANT SELECT ON VIEW finance_orders TO ROLE FINANCE_ROLE;
    ```
 
 4. **Data stewardship — assign owners:**
+
    ```yaml
    models:
      - name: fct_orders
@@ -521,6 +550,7 @@ GRANT SELECT ON VIEW finance_orders TO ROLE FINANCE_ROLE;
    ```
 
 5. **Deprecation process for duplicate tables:**
+
    ```sql
    -- Tag duplicates
    COMMENT ON TABLE old_orders IS 'DEPRECATED: Use gold.fct_orders instead. Will be dropped on 2024-06-01.';
@@ -538,6 +568,7 @@ GRANT SELECT ON VIEW finance_orders TO ROLE FINANCE_ROLE;
 **Answer:**
 
 1. **Tier the tests by criticality:**
+
    ```yaml
    models:
      - name: fct_orders
@@ -560,6 +591,7 @@ GRANT SELECT ON VIEW finance_orders TO ROLE FINANCE_ROLE;
    ```
 
 2. **Run critical tests in CI, warning tests separately:**
+
    ```bash
    # Pipeline: only critical tests (fast, blocks deployment)
    dbt test --select tag:critical  # 5 minutes instead of 45
@@ -569,11 +601,13 @@ GRANT SELECT ON VIEW finance_orders TO ROLE FINANCE_ROLE;
    ```
 
 3. **Test only modified models:**
+
    ```bash
    dbt test --select state:modified+ --defer --state prod-artifacts/
    ```
 
 4. **Use dbt's `store_failures` for faster diagnosis:**
+
    ```yaml
    tests:
      +store_failures: true  # Store failing rows in a separate table
@@ -582,6 +616,7 @@ GRANT SELECT ON VIEW finance_orders TO ROLE FINANCE_ROLE;
    Instead of re-running the test to see failures, query the stored results.
 
 5. **Sample-based testing for large tables:**
+
    ```sql
    -- Custom test: check null rate on a sample (not full table scan)
    {% test null_rate_sample(model, column_name, max_rate=0.05) %}
@@ -604,6 +639,7 @@ GRANT SELECT ON VIEW finance_orders TO ROLE FINANCE_ROLE;
 **Common causes of metric discrepancy:**
 
 1. **Different filter logic:**
+
    ```sql
    -- Looker view: includes all orders
    SELECT SUM(amount) FROM fct_orders WHERE date = '2024-03-15'
@@ -614,6 +650,7 @@ GRANT SELECT ON VIEW finance_orders TO ROLE FINANCE_ROLE;
    The analyst sees "total revenue" in both but the underlying logic differs.
 
 2. **Different time zones:**
+
    ```sql
    -- Looker: uses UTC
    WHERE date = '2024-03-15'  -- UTC midnight to midnight
@@ -623,6 +660,7 @@ GRANT SELECT ON VIEW finance_orders TO ROLE FINANCE_ROLE;
    ```
 
 3. **Different aggregation granularity:**
+
    ```sql
    -- Looker: sums at the order level
    SELECT SUM(order_total) FROM fct_orders
@@ -670,6 +708,7 @@ Both Looker and Tableau should reference this metric definition — not write th
    - **Federated:** Each domain team owns their data products and is responsible for quality, documentation, and SLAs.
 
 2. **Data product interface contract:**
+
    ```yaml
    # Each domain publishes a data product spec
    data_product:
@@ -704,6 +743,7 @@ Both Looker and Tableau should reference this metric definition — not write th
    - Self-serve schema registry.
 
 4. **Cross-domain quality enforcement:**
+
    ```python
    # Automated contract validation (runs on every data product publish)
    def validate_data_product(product_name):
@@ -791,12 +831,14 @@ WHERE role = 'ACCOUNTADMIN';
 
 1. **dbt lineage (SQL transformation layer):**
    dbt automatically tracks model-to-model dependencies via `ref()` and `source()` functions.
+
    ```bash
    dbt docs generate  # Produces manifest.json with full lineage graph
    ```
    Lineage: `source('postgres', 'orders')` → `stg_orders` → `fct_orders` → `dim_customers`
 
 2. **Airflow lineage (orchestration layer):**
+
    ```python
    # Airflow Datasets (2.4+) provide data-aware lineage
    orders_dataset = Dataset("snowflake://analytics/silver/orders")
@@ -813,6 +855,7 @@ WHERE role = 'ACCOUNTADMIN';
    ```
 
 3. **Spark lineage (via OpenLineage):**
+
    ```python
    # Add OpenLineage listener to Spark
    spark.conf.set("spark.extraListeners", "io.openlineage.spark.agent.OpenLineageSparkListener")
@@ -822,6 +865,7 @@ WHERE role = 'ACCOUNTADMIN';
    OpenLineage automatically captures input/output datasets for every Spark job.
 
 4. **Centralized lineage platform:**
+
    ```
    dbt manifest.json ──┐
    Airflow Datasets ────┼── OpenMetadata / DataHub / Marquez → Lineage UI
@@ -829,6 +873,7 @@ WHERE role = 'ACCOUNTADMIN';
    ```
 
    **Setup with OpenMetadata:**
+
    ```yaml
    # Ingest dbt lineage
    - type: dbt
@@ -861,6 +906,7 @@ WHERE role = 'ACCOUNTADMIN';
 **Systematic debugging — trace through the pipeline:**
 
 1. **Check the source (Bronze layer):**
+
    ```sql
    SELECT COUNT(*) AS total, 
           SUM(CASE WHEN customer_id IS NULL THEN 1 ELSE 0 END) AS null_count
@@ -869,6 +915,7 @@ WHERE role = 'ACCOUNTADMIN';
    ```
 
 2. **Check the Silver layer (transformations):**
+
    ```sql
    SELECT COUNT(*) AS total,
           SUM(CASE WHEN customer_id IS NULL THEN 1 ELSE 0 END) AS null_count  
@@ -877,6 +924,7 @@ WHERE role = 'ACCOUNTADMIN';
    ```
 
 3. **Inspect the Silver model (dbt SQL):**
+
    ```sql
    -- stg_orders.sql
    SELECT
@@ -892,6 +940,7 @@ WHERE role = 'ACCOUNTADMIN';
    - **Option A:** Change load order — load customers before orders.
    - **Option B:** Use `COALESCE(c.customer_id, o.customer_id)` to preserve the original customer_id when the join doesn't match.
    - **Option C:** Add a data quality test that alerts on this specific issue:
+
      ```yaml
      - name: customer_id
        tests:
@@ -902,6 +951,7 @@ WHERE role = 'ACCOUNTADMIN';
      ```
 
 5. **Prevention:** Add a source freshness check before the join:
+
    ```sql
    {% if check_source_freshness('raw_customers') < minutes(30) %}
      -- Safe to proceed
@@ -919,6 +969,7 @@ WHERE role = 'ACCOUNTADMIN';
 **Phase 1 — Discovery and mapping (2-4 weeks):**
 
 1. **Schema comparison:**
+
    ```
    Your system:                    Acquired company:
    customers.customer_id (UUID)    clients.client_no (INTEGER)
@@ -928,6 +979,7 @@ WHERE role = 'ACCOUNTADMIN';
    ```
 
 2. **Data profiling:**
+
    ```python
    # Profile both systems to understand data distribution
    for table in acquired_tables:
@@ -941,6 +993,7 @@ WHERE role = 'ACCOUNTADMIN';
    ```
 
 3. **Create a mapping document:**
+
    ```yaml
    column_mappings:
      - source: acquired.clients.client_no
@@ -957,6 +1010,7 @@ WHERE role = 'ACCOUNTADMIN';
 **Phase 2 — Entity resolution (2-4 weeks):**
 
 4. **Customer deduplication:**
+
    ```sql
    -- Find overlapping customers (same email in both systems)
    SELECT a.customer_id AS our_id, b.client_no AS their_id, a.email
@@ -966,6 +1020,7 @@ WHERE role = 'ACCOUNTADMIN';
    Use fuzzy matching for name-based deduplication (see Week 4 Q10 on entity resolution).
 
 5. **Create a master customer ID mapping table:**
+
    ```sql
    CREATE TABLE customer_id_mapping (
      master_id UUID,
@@ -979,6 +1034,7 @@ WHERE role = 'ACCOUNTADMIN';
 **Phase 3 — Integration (4-8 weeks):**
 
 6. **Build integration dbt models:**
+
    ```sql
    -- int_merged_customers.sql
    SELECT master_id, COALESCE(our.email, acq.email) AS email, ...
@@ -996,6 +1052,7 @@ WHERE role = 'ACCOUNTADMIN';
 **Answer:**
 
 1. **Triage existing alerts — classify by impact:**
+
    ```
    Critical (page immediately): Revenue/finance data quality failures, pipeline SLA breaches
    Warning (Slack channel): Volume anomalies, freshness delays, schema changes
@@ -1004,6 +1061,7 @@ WHERE role = 'ACCOUNTADMIN';
    ```
 
 2. **Reduce noise:**
+
    ```yaml
    # Adjust sensitivity for noisy monitors
    monitors:
@@ -1020,6 +1078,7 @@ WHERE role = 'ACCOUNTADMIN';
    ```
 
 3. **Alert routing by severity:**
+
    ```python
    def route_alert(alert):
        if alert.severity == 'critical' and alert.table in REVENUE_TABLES:
@@ -1031,6 +1090,7 @@ WHERE role = 'ACCOUNTADMIN';
    ```
 
 4. **Suppress known patterns:**
+
    ```yaml
    # Weekend drop in transaction volume is expected
    suppress_rules:
@@ -1058,6 +1118,7 @@ WHERE role = 'ACCOUNTADMIN';
 **Evidence package for the auditor:**
 
 1. **Data classification inventory:**
+
    ```
    Table: silver.stg_customers
    ├── customer_id: Classification = Internal (non-PII)
@@ -1070,6 +1131,7 @@ WHERE role = 'ACCOUNTADMIN';
    ```
 
 2. **Access control evidence:**
+
    ```sql
    -- Who can access PII columns?
    SELECT grantee, privilege, table_name, column_name
@@ -1087,6 +1149,7 @@ WHERE role = 'ACCOUNTADMIN';
    ```
 
 3. **Encryption evidence:**
+
    ```bash
    # S3 encryption verification
    aws s3api head-object --bucket data-lake --key silver/customers/data.parquet
@@ -1098,6 +1161,7 @@ WHERE role = 'ACCOUNTADMIN';
    ```
 
 4. **Data retention policies:**
+
    ```
    - Raw PII: Retained for 3 years (regulatory requirement), then deleted.
    - Analytical PII: Masked/pseudonymized in Silver/Gold layers.
@@ -1123,6 +1187,7 @@ WHERE role = 'ACCOUNTADMIN';
    "Last month, you renamed a column from `user_id` to `userId`. This broke 3 dashboards, the ML recommendation pipeline, and the finance report. The data team spent 6 hours debugging. If we had a contract, our CI would have flagged this in your PR before it was merged."
 
 2. **Contracts make YOUR life easier:**
+
    ```yaml
    # Instead of: "Can the data team use our users table?"
    # Answer: "Here's the contract. Anything in the contract is stable. Anything NOT in the contract can change freely."
@@ -1142,6 +1207,7 @@ WHERE role = 'ACCOUNTADMIN';
    Currently, the data team files requests to add columns to the source system. With contracts and a self-serve schema, both teams agree on the interface upfront. Less back-and-forth.
 
 4. **Lightweight implementation:**
+
    ```yaml
    # It's just a YAML file in their repo
    # CI validates that the database schema matches the contract
@@ -1162,6 +1228,7 @@ WHERE role = 'ACCOUNTADMIN';
 **Snowflake access control architecture:**
 
 1. **Role hierarchy (RBAC):**
+
    ```
    ACCOUNTADMIN (2 named admins with MFA)
    ├── SECURITYADMIN (manages roles and grants)
@@ -1175,6 +1242,7 @@ WHERE role = 'ACCOUNTADMIN';
    ```
 
 2. **Demonstrate access grants:**
+
    ```sql
    -- Show role grants
    SHOW GRANTS TO ROLE ANALYST_ROLE;
@@ -1190,6 +1258,7 @@ WHERE role = 'ACCOUNTADMIN';
    ```
 
 3. **Authentication controls:**
+
    ```sql
    -- MFA required for privileged roles
    ALTER USER admin_user SET MINS_TO_BYPASS_MFA = 0;
@@ -1202,6 +1271,7 @@ WHERE role = 'ACCOUNTADMIN';
    ```
 
 4. **Network policies (IP restriction):**
+
    ```sql
    CREATE NETWORK POLICY prod_access 
      ALLOWED_IP_LIST = ('10.0.0.0/8', '172.16.0.0/12')  -- VPN/office IPs only
@@ -1210,6 +1280,7 @@ WHERE role = 'ACCOUNTADMIN';
    ```
 
 5. **Audit trail:**
+
    ```sql
    -- All logins
    SELECT * FROM SNOWFLAKE.ACCOUNT_USAGE.LOGIN_HISTORY ORDER BY event_timestamp DESC;
@@ -1236,6 +1307,7 @@ WHERE role = 'ACCOUNTADMIN';
 **Immediate containment:**
 1. Stop the replication pipeline.
 2. Delete the EU customer PII data from the US Snowflake account:
+
    ```sql
    DELETE FROM us_account.analytics.customers WHERE country IN ('DE', 'FR', 'IT', ...);
    -- Or truncate if all data in the table is EU-origin
@@ -1245,6 +1317,7 @@ WHERE role = 'ACCOUNTADMIN';
 **Architecture fix — multi-region data platform:**
 
 1. **Separate Snowflake accounts per region:**
+
    ```
    EU Snowflake (aws-eu-west-1):
    ├── bronze.eu_customers (PII)
@@ -1259,6 +1332,7 @@ WHERE role = 'ACCOUNTADMIN';
    ```
 
 2. **Share aggregated (non-PII) data cross-region:**
+
    ```sql
    -- EU account: create anonymized aggregate
    CREATE VIEW global_analytics AS
@@ -1274,6 +1348,7 @@ WHERE role = 'ACCOUNTADMIN';
    ```
 
 3. **Pipeline routing by data residency:**
+
    ```python
    def route_data(record):
        if record['country'] in EU_COUNTRIES:
@@ -1358,6 +1433,7 @@ FROM {{ ref('stg_customers') }}
 4. **Automated refresh:** Schedule weekly masking job to keep dev data fresh.
 
 5. **Validation:** Scan the dev environment for any PII that leaked through:
+
    ```python
    scan_for_pii(database='dev')  # Check for email patterns, SSN patterns, etc.
    ```
@@ -1369,6 +1445,7 @@ FROM {{ ref('stg_customers') }}
 **Answer:**
 
 1. **Sample-based validation:**
+
    ```python
    # Instead of validating all 2B rows, sample 100K
    batch = context.get_batch(
@@ -1381,6 +1458,7 @@ FROM {{ ref('stg_customers') }}
    Statistical properties (null rates, value distributions, ranges) are well-represented with 100K rows. Full-table scans are only needed for uniqueness/completeness checks.
 
 2. **Partition-based validation:**
+
    ```python
    # Only validate today's partition
    batch = context.get_batch(
@@ -1392,6 +1470,7 @@ FROM {{ ref('stg_customers') }}
    ```
 
 3. **Tier expectations by frequency:**
+
    ```python
    # Critical (every pipeline run): schema, not_null, uniqueness
    critical_suite = context.get_expectation_suite("orders_critical")
@@ -1405,6 +1484,7 @@ FROM {{ ref('stg_customers') }}
    ```
 
 4. **Push computation to the database:**
+
    ```python
    # Use SQL-based expectations (run as SQL queries in Snowflake, not Python)
    ExpectColumnValuesToBeBetween(column="amount", min_value=0, max_value=1000000)
@@ -1413,6 +1493,7 @@ FROM {{ ref('stg_customers') }}
    ```
 
 5. **Parallel execution:**
+
    ```python
    # Run expectation suites in parallel across tables
    from concurrent.futures import ThreadPoolExecutor
@@ -1432,6 +1513,7 @@ FROM {{ ref('stg_customers') }}
 **The ML team's data quality needs are different from BI's:**
 
 1. **Data quality profile for ML features:**
+
    ```python
    # Generate a data quality report specifically for ML consumption
    ml_profile = {
@@ -1445,6 +1527,7 @@ FROM {{ ref('stg_customers') }}
    ```
 
 2. **Dedicated ML feature store with quality gates:**
+
    ```sql
    -- dbt model: ml_features_customers
    {{ config(
@@ -1475,6 +1558,7 @@ FROM {{ ref('stg_customers') }}
    ```
 
 3. **dbt tests for ML feature tables:**
+
    ```yaml
    models:
      - name: ml_features_customers
@@ -1497,6 +1581,7 @@ FROM {{ ref('stg_customers') }}
    ```
 
 4. **Data drift monitoring:**
+
    ```python
    # Compare current feature distributions with training data distributions
    from evidently import ColumnMapping, Report
@@ -1518,12 +1603,14 @@ FROM {{ ref('stg_customers') }}
 **Approach — Immutable Bronze layer + transformation metadata:**
 
 1. **Bronze layer is immutable (never modified):**
+
    ```
    s3://data-lake/bronze/transactions/2024-03-15/raw_data.parquet
    ```
    Raw data is write-once, append-only. Every record can be traced back to its original source file.
 
 2. **Each transformation adds metadata columns:**
+
    ```sql
    -- Silver model: add transformation tracking
    SELECT
@@ -1540,6 +1627,7 @@ FROM {{ ref('stg_customers') }}
    ```
 
 3. **Delta Lake / Iceberg versioning:**
+
    ```sql
    -- Every change is versioned (time travel)
    SELECT * FROM silver.transactions VERSION AS OF 5;  -- Version 5
@@ -1550,6 +1638,7 @@ FROM {{ ref('stg_customers') }}
    ```
 
 4. **Audit log table:**
+
    ```sql
    CREATE TABLE audit.transformation_log (
      run_id VARCHAR,
@@ -1565,6 +1654,7 @@ FROM {{ ref('stg_customers') }}
    ```
 
 5. **For individual record auditing (financial compliance):**
+
    ```sql
    -- Trace a single transaction through all pipeline stages
    SELECT 'bronze' AS layer, * FROM bronze.raw_transactions WHERE transaction_id = 'TX001'
@@ -1629,6 +1719,7 @@ SELECT * FROM tenant_orders;
 **Solutions:**
 
 1. **Separate current and historical views:**
+
    ```sql
    -- Current customers (fast)
    CREATE VIEW current_customers AS
@@ -1642,12 +1733,14 @@ SELECT * FROM tenant_orders;
    ```
 
 2. **Cluster the snapshot table:**
+
    ```sql
    ALTER TABLE scd_customers CLUSTER BY (dbt_valid_to, customer_id);
    ```
    Clustering by `dbt_valid_to` puts all current records (NULL) together — queries for current state skip historical partitions.
 
 3. **Partition the snapshot table:**
+
    ```sql
    -- In Snowflake, clustering achieves similar effect
    -- In Delta Lake/Spark:
@@ -1656,6 +1749,7 @@ SELECT * FROM tenant_orders;
    ```
 
 4. **Archive old history:**
+
    ```sql
    -- Move changes older than 1 year to an archive table
    INSERT INTO scd_customers_archive
@@ -1667,6 +1761,7 @@ SELECT * FROM tenant_orders;
    ```
 
 5. **Materialized view for current state:**
+
    ```sql
    CREATE MATERIALIZED VIEW mv_current_customers AS
    SELECT * FROM scd_customers WHERE dbt_valid_to IS NULL;
@@ -1682,6 +1777,7 @@ SELECT * FROM tenant_orders;
 **Implementation — retention pipeline:**
 
 1. **Tag tables with retention policy:**
+
    ```yaml
    # dbt meta tags
    models:
@@ -1698,6 +1794,7 @@ SELECT * FROM tenant_orders;
    ```
 
 2. **Automated retention DAG:**
+
    ```python
    @dag(schedule='0 3 * * 0')  # Weekly on Sunday at 3 AM
    def data_retention():
@@ -1731,6 +1828,7 @@ SELECT * FROM tenant_orders;
    ```
 
 3. **For partitioned tables (most efficient):**
+
    ```sql
    -- Drop entire partitions instead of row-level deletes
    ALTER TABLE fct_page_views DROP PARTITION (event_date < '2023-03-15');
@@ -1738,6 +1836,7 @@ SELECT * FROM tenant_orders;
    Partition drops are instant (metadata operation), while row-level deletes require rewriting files.
 
 4. **For Snowflake:**
+
    ```sql
    -- Use Snowflake task for automated retention
    CREATE TASK retention_cleanup
@@ -1748,6 +1847,7 @@ SELECT * FROM tenant_orders;
    ```
 
 5. **Audit trail for compliance:**
+
    ```sql
    CREATE TABLE retention_audit_log (
        execution_date TIMESTAMP,
@@ -1760,6 +1860,7 @@ SELECT * FROM tenant_orders;
    ```
 
 6. **Backup considerations:** Retention must also apply to backups. S3 lifecycle policies expire old backups:
+
    ```hcl
    resource "aws_s3_bucket_lifecycle_configuration" "backup_retention" {
      rule {
@@ -1864,6 +1965,7 @@ Quality Score: 94.2 / 100 ✅
 **Diagnosis:**
 
 1. **Check the source:**
+
    ```sql
    -- Is the source empty for today?
    SELECT COUNT(*) FROM bronze.raw_orders WHERE date = CURRENT_DATE;
@@ -1932,6 +2034,7 @@ models:
 **Schema Registry with compatibility enforcement:**
 
 1. **Confluent Schema Registry setup:**
+
    ```bash
    # Set compatibility mode to BACKWARD (consumer-first safety)
    curl -X PUT http://schema-registry:8081/config/orders-value \
@@ -1948,6 +2051,7 @@ models:
    | NONE | No compatibility checking | Any change allowed (dangerous) |
 
 3. **Producer-side enforcement:**
+
    ```python
    from confluent_kafka.avro import AvroProducer
    
@@ -1963,6 +2067,7 @@ models:
    ```
 
 4. **CI/CD integration:**
+
    ```yaml
    # In the microservice CI pipeline:
    - name: Validate schema compatibility
@@ -1976,6 +2081,7 @@ models:
    ```
 
 5. **Consumer resilience (defense in depth):**
+
    ```python
    # Consumer uses schema-aware deserializer
    # Automatically handles schema evolution (new fields get defaults)
@@ -2001,6 +2107,7 @@ models:
 **Data usage analysis:**
 
 1. **Snowflake query history analysis:**
+
    ```sql
    -- Which tables are queried (and how often)?
    SELECT 
@@ -2016,6 +2123,7 @@ models:
    ```
 
 2. **Find unused tables:**
+
    ```sql
    -- Tables never queried in the last 90 days
    SELECT t.table_catalog, t.table_schema, t.table_name, 
@@ -2033,6 +2141,7 @@ models:
    ```
 
 3. **S3 data lake usage:**
+
    ```bash
    # S3 access logs: which prefixes are accessed?
    aws s3api get-bucket-logging --bucket data-lake
@@ -2048,6 +2157,7 @@ models:
    - Cost savings: deleting unused data at $23/TB/month (S3) + Snowflake storage → significant.
 
 5. **Action plan:**
+
    ```
    Tier 1 (< 90 days unused, no owner): Archive to S3 Glacier, notify team, delete after 30 days if no objection.
    Tier 2 (90-180 days unused): Tag as "candidate for deletion," require owner to justify retention.
@@ -2065,6 +2175,7 @@ models:
 **Tokenization — replace card numbers with non-reversible tokens:**
 
 1. **Tokenization at ingestion:**
+
    ```python
    import hashlib
    
@@ -2080,6 +2191,7 @@ models:
    ```
 
 2. **Storage structure:**
+
    ```sql
    -- Tokenized transaction table (analysts can query)
    transactions (
@@ -2101,6 +2213,7 @@ models:
    ```
 
 3. **Analyst queries work on tokens:**
+
    ```sql
    -- "Show all transactions for a specific card"
    -- Step 1: Analyst provides card number to a secure API
@@ -2114,6 +2227,7 @@ models:
    ```
 
 4. **Column-level masking for card_last_four:**
+
    ```sql
    CREATE MASKING POLICY mask_card_last_four AS (val VARCHAR) RETURNS VARCHAR ->
      CASE
@@ -2142,6 +2256,7 @@ models:
 **Detection strategies:**
 
 1. **Statistical anomaly detection (automated):**
+
    ```yaml
    # Elementary or Monte Carlo configuration
    monitors:
@@ -2158,6 +2273,7 @@ models:
    ```
 
 2. **Business rule validations:**
+
    ```sql
    -- Custom dbt test: revenue sanity checks
    -- tests/assert_revenue_sanity.sql
@@ -2183,6 +2299,7 @@ models:
    ```
 
 3. **Cross-system reconciliation:**
+
    ```python
    @task
    def reconcile_revenue():
@@ -2202,6 +2319,7 @@ models:
    ```
 
 4. **Trend-based monitoring:**
+
    ```python
    # Day-over-day, week-over-week comparisons
    today = query("SELECT SUM(revenue) FROM fct_daily_revenue WHERE date = CURRENT_DATE")
@@ -2219,3 +2337,17 @@ models:
    Common causes: duplicate records from a faulty join (fanout), a `UNION ALL` that should be `UNION`, a missing deduplication step, or a changed data source that now includes test/demo data.
 
 **Key principle:** Data observability must validate the DATA (not just the pipeline). A pipeline can succeed technically while producing garbage data. Build checks that validate business meaning, not just execution status.
+
+## Review questions
+
+**1. Why accept the empty C partition?**
+
+Its owner explicitly declared zero rows and delivered evidence of completion.
+
+**2. What does the deficit for A prove?**
+
+Only a count mismatch. Reconcile keys and rejected records before blaming the producer.
+
+**3. Who decides when to publish?**
+
+The data contract should state the deadline, escalation owner and whether consumers may receive partial results.

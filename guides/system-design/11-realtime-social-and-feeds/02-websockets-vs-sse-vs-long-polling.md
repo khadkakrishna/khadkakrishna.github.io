@@ -105,6 +105,22 @@ app.listen(3000);
 //   es.addEventListener("tick", (e) => console.log(JSON.parse(e.data)));
 ```
 
+## Estimate long-poll turnover
+
+An idle connection renews a long poll every 25 seconds. Even when no events arrive, a large population generates setup work. Compare with a persistent stream where renewals instead follow disconnects.
+
+```python
+clients = 50000
+for timeout in (10, 25, 50):
+    print(timeout, clients / timeout)
+```
+
+```text
+10 5000.0
+25 2000.0
+50 1000.0
+```
+
 ## Common Interview Questions
 
 - When would you choose SSE over WebSockets, and vice versa? What are the deciding factors?
@@ -118,6 +134,16 @@ app.listen(3000);
 - **Slack** -- Uses WebSockets for its real-time messaging interface, allowing bidirectional communication for sending and receiving messages, typing indicators, and presence updates. Falls back to long polling in restrictive network environments.
 - **GitHub** -- Uses SSE for its notification system and live-updating pull request pages. Since these are server-to-client updates (new comments, CI status changes), SSE's simplicity and HTTP compatibility make it a natural fit.
 - **Trello** -- Uses WebSockets (via Socket.IO) for real-time board updates. When one user moves a card, all other users viewing the same board see the change instantly without refreshing.
+
+## Review questions
+
+**1. Why can observed request rate be higher?**
+
+An event may finish a poll early and cause immediate renewal.
+
+**2. When would a one-way stream suffice?**
+
+A notification channel can use server-sent events with occasional independent client requests. Frequent bidirectional frames favor a duplex channel.
 
 ## Useful Links
 

@@ -98,6 +98,21 @@ available.version = 1
 print(available.write("v2"), available.read())
 ```
 
+## Locate the cost of coordination
+
+A write needs two acknowledgments from three fixed replicas. Use the second fastest response as the earliest completion time. A partition that isolates the caller from two replicas prevents completion under this rule.
+
+```python
+for replies in [[2, 40, 55], [2, 55], [2]]:
+    print(sorted(replies)[1] if len(replies) >= 2 else "blocked")
+```
+
+```text
+40
+55
+blocked
+```
+
 ## Common Interview Questions
 
 - **Explain the CAP theorem. Can a system be both consistent and available?** The expected answer: yes, during normal operation. During a network partition, the system must choose. Clarify that "consistency" in CAP means linearizability specifically, and "availability" means every non-failing node responds.
@@ -117,6 +132,16 @@ print(available.write("v2"), available.read())
 - **Google Spanner (PC/EC)**: Spanner uses synchronized clocks (TrueTime) and Paxos-based replication to provide externally consistent (linearizable) reads and writes across globally distributed data centers. During a partition, Paxos groups that lose quorum become unavailable, prioritizing consistency over availability. During normal operation, Spanner accepts the latency cost of consensus rounds for every write and clock-uncertainty wait times for consistent reads. This makes it ideal for use cases like financial systems where correctness is non-negotiable.
 
 - **Apache Cassandra (tunable)**: Cassandra allows per-query consistency levels, making its PACELC classification configurable. With consistency level ONE, it behaves as PA/EL (prioritizing availability and low latency). With consistency level QUORUM or ALL, it moves toward PC/EC (prioritizing consistency). This tunability allows a single Cassandra cluster to serve different consistency requirements for different parts of an application, making it a practical demonstration of the PACELC spectrum.
+
+## Review questions
+
+**1. Where does the ordinary latency tradeoff appear?**
+
+Even with every replica reachable the client waits 40 ms instead of accepting the local reply at 2 ms.
+
+**2. Does a write quorum alone ensure linearizable reads?**
+
+No. Read rules, version ordering and the handling of concurrent writes also matter.
 
 ## Useful Links
 

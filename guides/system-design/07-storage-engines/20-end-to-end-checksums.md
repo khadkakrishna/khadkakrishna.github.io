@@ -103,6 +103,23 @@ except IOError as e:
 print("scrub repaired", scrub(primary, replica), "block(s);", read_object(primary) == payload)
 ```
 
+## Verify bytes after reconstruction
+
+Each chunk can arrive intact while the reader concatenates chunks in the wrong order. Compare the reconstructed byte stream against a digest captured at ingestion using Python’s standard library.
+
+```python
+from hashlib import sha256
+parts = [b"first", b"second"]
+expected = sha256(b"firstsecond").digest()
+for order in [parts, parts[::-1]]:
+    print(sha256(b"".join(order)).digest() == expected)
+```
+
+```text
+True
+False
+```
+
 ## Common Interview Questions
 
 - What is the end-to-end argument, and how does it apply to data integrity?
@@ -116,6 +133,16 @@ print("scrub repaired", scrub(primary, replica), "block(s);", read_object(primar
 - **ZFS**: Computes a checksum (SHA-256 or Fletcher4) for every block (128 KB by default) and stores it in the parent block pointer (Merkle tree structure). Every read verifies the checksum, and ZFS can automatically repair corrupted blocks using redundant copies from mirrors or RAID-Z parity. ZFS's approach is the gold standard for end-to-end data integrity.
 - **Amazon S3**: Supports multiple checksum algorithms (CRC-32, CRC-32C, SHA-1, SHA-256) that clients can provide with uploads. S3 verifies the checksum on upload, stores it, and provides it on download for client-side verification. S3 also performs continuous background scrubbing to detect and repair bit rot.
 - **Apache Kafka**: Each message batch includes a CRC-32C checksum that is verified by brokers on receipt and by consumers on read. This end-to-end checksum protects against network corruption, disk corruption, and software bugs in the broker.
+
+## Review questions
+
+**1. What do per-part checks still buy?**
+
+They localize a damaged transfer so only the affected part needs to be fetched again.
+
+**2. Why preserve the original expected digest?**
+
+Recomputing both sides from the same reconstructed data would compare the output with itself.
 
 ## Useful Links
 

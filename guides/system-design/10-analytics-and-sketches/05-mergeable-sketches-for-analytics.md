@@ -102,6 +102,21 @@ if __name__ == "__main__":
     print(round(total.estimate()), "(true: 30000)")
 ```
 
+## Test whether replay changes a summary
+
+Mergeability lets workers combine summaries in a tree. Duplicate delivery is a separate property. Compare a frequency vector merged by addition with a register vector merged by maximum.
+
+```python
+v = [2, 4, 1]
+print([a + b for a, b in zip(v, v)])
+print(list(map(max, v, v)))
+```
+
+```text
+[4, 8, 2]
+[2, 4, 1]
+```
+
 ## Common Interview Questions
 
 - What does it mean for a data structure to be "mergeable," and why is that property essential for distributed analytics?
@@ -115,6 +130,16 @@ if __name__ == "__main__":
 - **Yahoo / Verizon Media** -- Built and open-sourced Apache DataSketches to power their advertising analytics platform, processing trillions of impressions and computing distinct reach, frequency distributions, and audience overlap using mergeable sketches across thousands of Hadoop nodes.
 - **Apache Druid** -- Uses mergeable sketches (HLL, Theta, quantile sketches) as first-class aggregation types, enabling sub-second analytical queries over billions of rows. Sketches are built at ingestion time and merged at query time, supporting arbitrary dimension filters and time ranges.
 - **Spotify** -- Uses mergeable HLL sketches for audience analytics, computing metrics like monthly unique listeners per artist by merging daily sketches. This allows flexible date-range queries without re-scanning the raw streaming event log.
+
+## Review questions
+
+**1. Which merge tolerates a duplicate shard here?**
+
+Maximum is idempotent. Repeating a vector under addition doubles its counts.
+
+**2. How do you correct a bad input window?**
+
+Keep versioned source summaries per window and recompute the affected merge when subtraction is unsupported.
 
 ## Useful Links
 

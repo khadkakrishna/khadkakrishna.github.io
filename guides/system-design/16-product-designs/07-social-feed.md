@@ -93,6 +93,21 @@ def read_feed(user_id: str, limit: int = 20) -> list[str]:
     return out[:limit]
 ```
 
+## Merge push and pull candidates
+
+A creator moves from push delivery to read-time fan-out. During migration the same post can arrive from both paths. Deduplicate by post identity before truncating the page, then apply a stable tie breaker.
+
+```python
+pushed = [(8, "a"), (7, "b")]
+pulled = [(8, "a"), (8, "c")]
+by_id = {post: t for t, post in pushed + pulled}
+print(sorted(by_id, key=lambda p: (-by_id[p], p))[:3])
+```
+
+```text
+['a', 'c', 'b']
+```
+
 ## Common Interview Questions
 
 - Design a news feed system that serves 1 billion daily active users. Walk through the fan-out strategy and caching layers.
@@ -106,6 +121,16 @@ def read_feed(user_id: str, limit: int = 20) -> list[str]:
 - **Facebook/Meta**: Pioneered the ranked News Feed, using a hybrid fan-out approach with a deep learning ranking model that considers thousands of features to personalize the feed for each of their billions of users.
 - **Twitter/X**: Originally used a pure fan-out on write architecture, pre-computing timelines for all users, but evolved to a hybrid approach for high-follower accounts after experiencing the celebrity problem at scale.
 - **Instagram**: Uses a ranking-based feed (replacing chronological in 2016) built on a hybrid fan-out architecture, with the ranking model optimizing for a combination of interest, timeliness, and relationship strength.
+
+## Review questions
+
+**1. Why deduplicate before taking three?**
+
+The duplicate could occupy a slot and leave only two distinct posts.
+
+**2. What else must happen before display?**
+
+Recheck visibility, deletion and blocking rules against current state regardless of which path provided a candidate.
 
 ## Useful Links
 

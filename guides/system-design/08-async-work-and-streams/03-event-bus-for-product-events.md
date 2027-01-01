@@ -98,6 +98,24 @@ while True:
     consumer.commit(msg)                             # commit offset only after handling
 ```
 
+## Distinguish a fan-out from a duplicate
+
+A purchase event must reach both a receipt sender and an analytics consumer. Global deduplication by event alone would suppress one subscriber. Scope the receipt to the subscriber performing the effect.
+
+```python
+seen = set()
+for consumer in ["mail", "stats", "mail"]:
+    receipt = (consumer, "order-9")
+    if receipt not in seen:
+        seen.add(receipt)
+        print(receipt)
+```
+
+```text
+('mail', 'order-9')
+('stats', 'order-9')
+```
+
 ## Common Interview Questions
 
 - What is the difference between an event bus and direct service-to-service calls?
@@ -111,6 +129,16 @@ while True:
 - **Uber**: Uses Kafka as its central event bus. Every ride request, driver location update, surge pricing change, and trip completion is published as an event. Dozens of services (pricing, matching, ETAs, analytics, fraud detection) consume these events independently, enabling Uber's complex real-time system.
 - **Netflix**: Uses an event-driven architecture with Kafka for broadcasting events like "user started watching," "playback quality changed," and "content added to catalog." These events feed recommendation engines, A/B testing platforms, content delivery optimization, and real-time analytics dashboards.
 - **Segment (Twilio)**: A customer data platform built entirely around an event bus. Customer events (page views, purchases, signups) are published to a central bus and fanned out to hundreds of integration destinations (analytics tools, marketing platforms, data warehouses).
+
+## Review questions
+
+**1. Where should the receipt live?**
+
+Persist it with each consumer’s effect or use a destination that accepts the same stable operation ID.
+
+**2. Can one consumer acknowledge for the others?**
+
+Only if it durably records their pending work. Otherwise an outage in one subscriber can lose delivery.
 
 ## Useful Links
 

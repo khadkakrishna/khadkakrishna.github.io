@@ -88,6 +88,22 @@ user = rng.normal(size=dim)
 print(recommend(user, seen={1, 2, 3}))
 ```
 
+## Show why greedy assignment can fail
+
+Two requests compete for two providers. Serving the first request with its nearest provider leaves an expensive match for the second. Enumerate all assignments as a tiny correctness oracle for an optimizer.
+
+```python
+from itertools import permutations
+cost = [[1, 2], [2, 20]]
+for match in permutations(range(2)):
+    print(match, sum(cost[i][j] for i, j in enumerate(match)))
+```
+
+```text
+(0, 1) 21
+(1, 0) 4
+```
+
 ## Common Interview Questions
 
 - Design a recommendation system for a video streaming platform like Netflix. Walk through the full architecture from candidate generation to ranking.
@@ -101,6 +117,16 @@ print(recommend(user, seen={1, 2, 3}))
 - **Netflix** -- uses a multi-stage recommendation pipeline with collaborative filtering (matrix factorization) for candidate generation and deep neural networks for ranking, personalized to each user's viewing history, ratings, and contextual signals like time of day and device type.
 - **Spotify (Discover Weekly)** -- combines collaborative filtering (analyzing listening patterns across 500+ million users) with content-based analysis (audio features extracted by convolutional neural networks) to generate a personalized 30-song playlist every Monday.
 - **Pinterest (PinSage)** -- uses a graph neural network operating on a bipartite graph of users and pins (billions of nodes) to generate pin embeddings for recommendation, demonstrating the graph-based approach to recommendation at massive scale.
+
+## Review questions
+
+**1. How much does the global solution save?**
+
+The greedy choice costs 21. Swapping providers costs four and saves 17 units.
+
+**2. Why avoid enumeration at production scale?**
+
+The number of assignments grows factorially. Use a matching algorithm over a bounded candidate graph.
 
 ## Useful Links
 

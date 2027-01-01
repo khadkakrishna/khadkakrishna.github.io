@@ -120,6 +120,25 @@ FROM orders o JOIN order_items i ON i.order_id = o.id
 GROUP BY o.id, o.customer_id;
 ```
 
+## Enforce the grain of enrollment
+
+A student may enroll in several courses, but only once per course. A composite key encodes that rule across concurrent callers. The fixture deliberately repeats one enrollment.
+
+```python
+import sqlite3
+db = sqlite3.connect(":memory:")
+db.execute("CREATE TABLE enrolled(student INT NOT NULL, course INT NOT NULL, PRIMARY KEY(student, course))")
+for pair in [(1, 2), (1, 3), (1, 2)]:
+    try:
+        db.execute("INSERT INTO enrolled VALUES (?, ?)", pair)
+    except sqlite3.IntegrityError:
+        print("duplicate", pair)
+```
+
+```text
+duplicate (1, 2)
+```
+
 ## Common Interview Questions
 
 - Explain the three normal forms with examples. When would you stop at 2NF instead of going to 3NF?
@@ -133,6 +152,16 @@ GROUP BY o.id, o.customer_id;
 - **Shopify's relational model:** Shopify uses MySQL (and increasingly PostgreSQL) with a carefully normalized schema for core entities (shops, products, orders, customers) and denormalized views for performance-critical read paths like the storefront.
 - **GitHub's database design:** GitHub stores repositories, issues, pull requests, and comments in a relational database (MySQL). Their schema evolved over years with careful attention to normalization for write correctness and denormalization for read-heavy pages.
 - **Instagram's PostgreSQL usage:** Instagram runs one of the largest PostgreSQL deployments, using features like JSONB for flexible metadata, partial indexes for efficient queries, and native table partitioning for scaling large tables.
+
+## Review questions
+
+**1. Why avoid uniqueness on student alone?**
+
+It would reject the second course.
+
+**2. How do retakes change the design?**
+
+Include a term or attempt ID in the key. Keep the enrollment distinct from the underlying course.
 
 ## Useful Links
 

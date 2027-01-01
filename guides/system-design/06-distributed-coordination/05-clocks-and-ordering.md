@@ -99,6 +99,23 @@ b.receive(ea)
 print(compare(ea, dict(b.v)))             # a happened-before b
 ```
 
+## Identify concurrent revisions
+
+Each coordinate counts observed writes from one origin. Compare vectors component by component. If each revision is ahead somewhere, neither contains all of the other’s history.
+
+```python
+def covers(a, b):
+    return all(x >= y for x, y in zip(a, b))
+a, b = (3, 1), (2, 2)
+print(covers(a, b), covers(b, a))
+print(tuple(map(max, a, b)))
+```
+
+```text
+False False
+(3, 2)
+```
+
 ## Common Interview Questions
 
 - **Why can't you use wall-clock timestamps to determine the order of events in a distributed system?** Discuss clock drift, NTP synchronization limits, and how even small clock skew can lead to incorrect ordering. Use the example of last-writer-wins conflict resolution producing wrong results due to clock skew.
@@ -118,6 +135,16 @@ print(compare(ea, dict(b.v)))             # a happened-before b
 - **Amazon DynamoDB (Dynamo paper)**: The original Dynamo design used vector clocks to track causality and detect conflicting writes to the same key. When a client reads a value and the system detects concurrent versions (divergent vector clocks), both versions are returned to the client, which is responsible for merging them. This approach enabled high availability at the cost of pushing conflict resolution to the application layer. Later versions of DynamoDB simplified this by using last-writer-wins in most cases.
 
 - **CockroachDB**: Uses Hybrid Logical Clocks (HLCs) to order transactions across its distributed nodes. HLCs allow CockroachDB to provide serializable isolation without requiring specialized clock hardware like Google's TrueTime. The trade-off is that CockroachDB must handle clock skew at the application level -- it enforces a maximum allowed clock offset between nodes and uses uncertainty intervals during reads to ensure consistency, which can occasionally require retrying transactions when clock skew is detected.
+
+## Review questions
+
+**1. What does the maximum vector tell us?**
+
+It records knowledge of both histories. Reconciling the actual values still requires a merge rule.
+
+**2. How do you represent a subsequent write?**
+
+After joining the histories, increment the coordinate for the writer performing the new update.
 
 ## Useful Links
 

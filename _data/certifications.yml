@@ -1,3 +1,11 @@
+- title: "AWS Certified Data Engineer – Associate"
+  issuer: "Amazon Web Services (AWS)"
+  issued: "Dec 2026"
+  credential_id: "a36f4c18-e593-4885-b56e-c85fbd45d636"
+  url: "https://www.credly.com/badges/a36f4c18-e593-4885-b56e-c85fbd45d636/public_url"
+  logo: "https://images.credly.com/size/340x340/images/a36f4c18-e593-4885-b56e-c85fbd45d636/blob"
+  skills: ["AWS", "Data Engineering"]
+
 - title: "Certified Kubernetes Application Developer"
   issuer: "Kubernetes (Official)"
   issued: "Apr 2026"

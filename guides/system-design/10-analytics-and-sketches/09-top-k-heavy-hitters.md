@@ -91,6 +91,23 @@ if __name__ == "__main__":
     print(ss.top(3))   # a, b, c with counts at or slightly above the truth
 ```
 
+## Lose the global winner in local rankings
+
+Each shard returns only its most frequent item. A common runner-up can beat both local winners when counts are added. Preserve a wider candidate set before calculating exact global counts.
+
+```python
+from collections import Counter
+a = Counter(x=9, z=8)
+b = Counter(y=9, z=8)
+print(a.most_common(1), b.most_common(1))
+print((a + b).most_common(1))
+```
+
+```text
+[('x', 9)] [('y', 9)]
+[('z', 16)]
+```
+
 ## Common Interview Questions
 
 - Design a system to show the top 10 trending hashtags on a social media platform in real time. What data structures and algorithms would you use?
@@ -104,6 +121,16 @@ if __name__ == "__main__":
 - **Twitter / X Trending Topics** -- Twitter's trending topics system uses a variant of heavy-hitter detection to identify hashtags and phrases that are experiencing a sudden surge in frequency relative to their baseline, combining frequency estimation with time-decay.
 - **Cloudflare DDoS Protection** -- Cloudflare's edge network uses heavy-hitter algorithms to rapidly identify source IPs or request patterns responsible for volumetric attacks, enabling automatic mitigation within seconds of attack onset.
 - **Redis Top-K (RedisBloom)** -- Redis provides a native Top-K probabilistic data structure via the RedisBloom module. It implements a variant of the Space-Saving algorithm, allowing developers to maintain a running top-k list with simple `TOPK.ADD` and `TOPK.LIST` commands.
+
+## Review questions
+
+**1. Why can a second counting pass still miss z?**
+
+It cannot count a candidate omitted by every shard unless it revisits candidate discovery.
+
+**2. What do larger candidate lists cost?**
+
+More memory and network traffic. Compare recall against exact counts on a representative sample.
 
 ## Useful Links
 

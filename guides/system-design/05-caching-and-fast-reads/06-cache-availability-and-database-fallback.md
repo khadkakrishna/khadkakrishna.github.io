@@ -115,6 +115,22 @@ def read(key, cache, load_db, soft_ttl=60, hard_ttl=600):
         db_slots.release()
 ```
 
+## Bound database fallback
+
+A cache outage exposes the origin to the full read stream. Reserve database slots for writes and interactive work before admitting fallback reads. Numbers represent sustainable operations per second.
+
+```python
+capacity, reserved = 1200, 450
+for offered in [400, 5000]:
+    admit = min(offered, capacity - reserved)
+    print(admit, offered - admit)
+```
+
+```text
+400 0
+750 4250
+```
+
 ## Common Interview Questions
 
 1. **Your Redis cluster goes down during peak traffic. Walk me through what happens and how your system should handle it.** Describe the cascade: all cache misses hit the database, connection pools exhaust, latency spikes, upstream timeouts. Then discuss defenses: circuit breaker trips, L1 cache absorbs some load, rate limiting protects the database, stale data is served where possible, and alerting pages the on-call engineer.
@@ -134,6 +150,16 @@ def read(key, cache, load_db, soft_ttl=60, hard_ttl=600):
 - **AWS ElastiCache Multi-AZ with automatic failover:** AWS ElastiCache for Redis supports Multi-AZ deployments where a replica in a different availability zone is automatically promoted to primary if the primary node fails. The failover typically completes within 30-60 seconds. During the failover window, applications experience cache misses that fall through to the database. AWS recommends combining ElastiCache with connection pooling and circuit breakers to ride through the failover period gracefully.
 
 - **E-commerce flash sale with cache warming:** Before a major flash sale event, an e-commerce platform runs a cache warming job that pre-loads product details, pricing, and inventory for all sale items into Redis. The warming job runs 15 minutes before the sale starts, ensuring a warm cache when traffic spikes. A circuit breaker protects the database during the sale: if Redis latency exceeds 50ms (indicating degradation), the circuit opens and the application serves cached responses from the L1 in-process cache with extended staleness tolerance.
+
+## Review questions
+
+**1. What happens to the 4,250 excess reads?**
+
+Serve permitted stale data or reject them explicitly. An unbounded queue postpones overload.
+
+**2. Why limit per-key loads too?**
+
+Concurrent misses for one hot value can exhaust the entire budget before any refill completes.
 
 ## Useful Links
 

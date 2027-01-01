@@ -91,6 +91,23 @@ print(gh, lo, hi)
 sql = "SELECT id FROM places WHERE geohash >= %s AND geohash < %s"
 ```
 
+## Test the two sides of a cell boundary
+
+Model a geohash boundary as a line at ten meters on a local axis. Points just centimeters apart can occupy separate cells. Matching only the query cell loses valid neighbors before distance filtering.
+
+```python
+points = [9.98, 10.02, 18.0]
+center = 9.99
+for x in points:
+    print(x, int(x // 10), abs(x - center) <= 0.05)
+```
+
+```text
+9.98 0 True
+10.02 1 True
+18.0 1 False
+```
+
 ## Common Interview Questions
 
 - How does a geohash encode a latitude/longitude pair into a string, and why does prefix sharing imply spatial proximity?
@@ -104,6 +121,16 @@ sql = "SELECT id FROM places WHERE geohash >= %s AND geohash < %s"
 - **Amazon DynamoDB** -- since DynamoDB only supports hash and range key indexes, geohash-based indexing is the standard approach for adding geospatial search capability, with libraries like `dynamodb-geo` encoding locations as geohash strings in the sort key.
 - **Redis GEO** -- internally stores geospatial data as 52-bit geohash integers in sorted sets, using the geohash as the score for efficient range scans via GEOSEARCH and GEORADIUS commands.
 - **Elasticsearch** -- uses geohash grid aggregations to bucket geo-points into cells at configurable precision levels, enabling spatial analytics like heatmaps and density visualizations.
+
+## Review questions
+
+**1. Which nearby point does a single-cell lookup miss?**
+
+The point at 10.02 lies in the next cell despite being only three centimeters away.
+
+**2. How many neighbors should you inspect?**
+
+Cover every cell intersecting the requested radius. A fixed neighbor count fails for radii larger than a cell.
 
 ## Useful Links
 

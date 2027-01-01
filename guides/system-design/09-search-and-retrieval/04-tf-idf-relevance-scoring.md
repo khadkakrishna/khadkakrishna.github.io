@@ -90,6 +90,22 @@ for i in ranked:
     print(round(cosine(query_vec, doc_vecs[i]), 3), DOCS[i])
 ```
 
+## Separate rarity from repetition
+
+Compare one occurrence of a rare term with five of a frequent term in equally long documents. This variant uses raw term counts and natural log inverse document frequency without smoothing.
+
+```python
+from math import log
+for count, docs in [(1, 10), (5, 900), (1, 1000)]:
+    print(round(count * log(1000 / docs), 3))
+```
+
+```text
+4.605
+0.527
+0.0
+```
+
 ## Common Interview Questions
 
 - Explain TF-IDF in simple terms. What does each component measure?
@@ -103,6 +119,16 @@ for i in ranked:
 - **Elasticsearch (pre-v5)**: Used TF-IDF as its default similarity model before switching to BM25 in version 5.0. Understanding TF-IDF remains essential because BM25 is a refinement of the same core ideas.
 - **scikit-learn TfidfVectorizer**: Widely used in machine learning pipelines for text feature extraction. TF-IDF vectors are used as input features for text classification, clustering, and similarity search in countless NLP applications.
 - **Apache Solr**: Supported TF-IDF as a pluggable similarity model alongside BM25, DFR (Divergence From Randomness), and other models. The TF-IDF implementation in Solr demonstrates how the theoretical model translates to production code.
+
+## Review questions
+
+**1. Why does the final term contribute zero?**
+
+Its document frequency equals the collection size, so the logarithm is zero.
+
+**2. What if an unseen term has frequency zero?**
+
+Skip out-of-vocabulary terms or adopt an explicitly smoothed formula. Never divide by zero.
 
 ## Useful Links
 

@@ -476,6 +476,22 @@ Given a simulated incident:
 
 ---
 
+## Preserve uncertainty in an incident timeline
+
+Two collectors have different clock error bounds. Treat a timestamp as an interval before claiming an order. Keep original timestamps and uncertainty estimates with the evidence. The [NIST incident response guide](https://csrc.nist.gov/pubs/sp/800/61/r3/final) provides the broader response framework.
+
+```python
+events = {"A": (10, 2), "B": (13, 2), "C": (20, 1)}
+for key in ["B", "C"]:
+    t, error = events[key]
+    print(key, 10 + 2 < t - error)
+```
+
+```text
+B False
+C True
+```
+
 ## Scenario-Based Interview Questions
 
 ### Question 1: Ransomware Investigation
@@ -494,6 +510,7 @@ Given a simulated incident:
   7. **Encryption start:** File system events showing mass rename — timestamp = 2 AM Saturday
   8. **Backup destruction:** File events on backup share showing encryption
 - **Data queries:**
+
   ```sql
   -- Find patient zero
   SELECT source_host, MIN(event_time) as first_beacon
@@ -524,6 +541,7 @@ Given a simulated incident:
 
 **Expected Answer Points:**
 - **Architecture:**
+
   ```
   Feed APIs ──► Scheduler (every 5 min) ──► Kafka ──► Processing ──► IOC DB ──► Distribution
   TAXII Feeds ──►                                         │              │          │
@@ -564,6 +582,7 @@ Given a simulated incident:
   - Use cloud compute (EC2/GCE) for burst capacity
   - Process artifacts in priority order: event logs first (fast, high value), then MFT, then full timeline
 - **Pipeline:**
+
   ```
   Disk Images (S3) ──► EC2 Workers (50 parallel) ──► Plaso Super-Timelines ──► Central Analysis DB
                                                                                       │
@@ -591,6 +610,7 @@ Given a simulated incident:
 
 **Expected Answer Points:**
 - **Long-term beaconing analysis (30-90 days):**
+
   ```sql
   -- Find connections with consistent intervals over weeks
   -- (APTs beacon reliably to maintain C2)
@@ -644,6 +664,7 @@ Given a simulated incident:
   6. **Response Actions** — containment and remediation steps taken
   7. **Recommendations** — auto-generated based on gaps identified
 - **Pipeline:**
+
   ```
   Incident Closed (trigger)
   → Aggregate data from all sources (API calls)
@@ -653,3 +674,17 @@ Given a simulated incident:
   → Generate report (Jinja2 template → PDF/HTML)
   → Distribute to stakeholders
   ```
+
+## Review questions
+
+**1. Can A be placed before B with certainty?**
+
+Their possible times overlap from eleven to twelve. Seek independent sequence records.
+
+**2. Does A preceding C prove causation?**
+
+No. Establish a relationship through correlated records and alternative explanations.
+
+**3. How should a correction be recorded?**
+
+Preserve the original observation and document the adjustment, source, analyst and rationale separately.

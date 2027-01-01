@@ -111,6 +111,23 @@ time.sleep(0.1)
 print("reaped:", cache.reap())   # reclaims memory for keys nobody read again
 ```
 
+## Separate expiry from reclamation
+
+A key expires at second ten, but a reaper runs at second fifteen. A read must enforce the deadline even while the stale entry still occupies memory.
+
+```python
+cache = {"x": (10, "answer")}
+for now in (9, 10, 14):
+    expires, value = cache["x"]
+    print(now, value if now < expires else None, len(cache))
+```
+
+```text
+9 answer 1
+10 None 1
+14 None 1
+```
+
 ## Common Interview Questions
 
 1. **How does Redis handle key expiration internally?** Describe the combination of lazy expiration on access and the active expiration cycle that samples keys probabilistically. Explain the `hz` parameter, the 25% threshold for adaptive effort, and the `EXPIRETIME` / `PEXPIRETIME` commands for inspecting TTLs.
@@ -130,6 +147,16 @@ print("reaped:", cache.reap())   # reclaims memory for keys nobody read again
 - **CDN cache with jittered fixed TTL:** A CDN caches API responses for a news feed with a base TTL of 60 seconds and a jitter range of 10 seconds (50-70 seconds effective TTL). During breaking news events, all users hit the endpoint simultaneously, but because each edge node cached the response at slightly different times with jittered TTLs, the origin server sees a smooth stream of refreshes rather than a thundering herd every 60 seconds.
 
 - **E-commerce pricing cache with tiered TTLs:** An e-commerce platform caches product prices with a 5-minute fixed TTL for the general catalog, a 30-second TTL for flash sale items (which change rapidly), and no TTL for static reference data like product categories. This tiered approach ensures that price-sensitive data is refreshed frequently while stable data stays cached for maximum efficiency.
+
+## Review questions
+
+**1. Why can allocated memory remain high?**
+
+Expired keys still take space until a reader or reaper removes them.
+
+**2. How can a slow reaper delete a refreshed value?**
+
+It may act on an old scan. Compare the observed version or deadline atomically before deleting.
 
 ## Useful Links
 

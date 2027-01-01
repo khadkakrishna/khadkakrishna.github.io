@@ -93,6 +93,21 @@ WHERE idx_scan = 0
 ORDER BY pg_relation_size(indexrelid) DESC;
 ```
 
+## Count candidates in a composite index
+
+Sort entries by tenant and creation time. Equal tenant values form one contiguous run, so two lower-bound searches isolate a half-open interval without scanning other tenants.
+
+```python
+from bisect import bisect_left
+keys = [(1, 3), (1, 5), (1, 9), (2, 5)]
+lo, hi = [bisect_left(keys, (1, t)) for t in (4, 9)]
+print(keys[lo:hi])
+```
+
+```text
+[(1, 5)]
+```
+
 ## Common Interview Questions
 
 - How would you decide which columns to index in a table with millions of rows?
@@ -106,6 +121,16 @@ ORDER BY pg_relation_size(indexrelid) DESC;
 - **Instagram's indexing strategy:** Instagram uses partial indexes extensively on their PostgreSQL deployment, indexing only active (non-deleted) rows to keep index sizes manageable as their tables grow to billions of rows.
 - **Discourse (forum software):** Discourse uses composite indexes with careful column ordering to serve the complex query patterns needed for topic lists, user profiles, and search, all backed by PostgreSQL.
 - **GitLab's database optimization:** GitLab publicly documents their indexing strategy, including how they use EXPLAIN ANALYZE to identify missing indexes and how they use partial indexes to handle their multi-tenant data model efficiently.
+
+## Review questions
+
+**1. Why is nine absent?**
+
+The upper bound is the position immediately before the first entry at nine.
+
+**2. Can this layout serve all tenants by time efficiently?**
+
+Matching times occupy multiple tenant runs. A time-leading index may better fit that workload, with extra write cost.
 
 ## Useful Links
 

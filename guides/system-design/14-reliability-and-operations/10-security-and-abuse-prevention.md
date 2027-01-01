@@ -113,6 +113,24 @@ def refund_order(actor: str, order_id: int, amount_cents: int):
     ...
 ```
 
+## Test a default-deny decision table
+
+An approved reader may access only their own tenant’s record. Exercise both the action and resource boundaries with synthetic identities. Use the [OWASP authorization guidance](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html) when translating this test into server-side checks.
+
+```python
+def allowed(tenant, action, resource):
+    return tenant is not None and tenant == resource and action == "read"
+for tenant, action in [("a", "read"), ("b", "read"), ("a", "edit"), (None, "read")]:
+    print(allowed(tenant, action, "a"))
+```
+
+```text
+True
+False
+False
+False
+```
+
 ## Common Interview Questions
 
 - How would you design an authentication and authorization system for a microservices architecture with hundreds of services?
@@ -126,6 +144,16 @@ def refund_order(actor: str, order_id: int, amount_cents: int):
 - **Cloudflare**: Operates a global WAF and DDoS protection service that handles billions of requests per day, using machine learning and threat intelligence to distinguish malicious traffic from legitimate users in real time.
 - **Stripe**: Implements defense in depth for payment security, including PCI-DSS compliance, tokenization of card data, and idempotency keys that prevent duplicate charges even under adversarial conditions.
 - **Google**: Developed BeyondCorp, a zero-trust security framework that eliminates the traditional network perimeter, requiring authentication and authorization for every request regardless of network location.
+
+## Review questions
+
+**1. Why check the resource as well as the action?**
+
+A reader entitlement alone says nothing about which tenant owns the requested data.
+
+**2. Where should the tenant identity come from?**
+
+Use verified server-side identity context and compare it to trusted resource metadata for each operation.
 
 ## Useful Links
 

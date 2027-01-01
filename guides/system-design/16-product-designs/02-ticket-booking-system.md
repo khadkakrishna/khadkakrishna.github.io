@@ -89,6 +89,23 @@ SET status = 'AVAILABLE', held_by = NULL, hold_expiry = NULL
 WHERE status = 'HELD' AND hold_expiry < now();
 ```
 
+## Resolve a hold at its deadline
+
+A hold expires at second 30. Define the validity interval explicitly. A payment confirmation at the exact boundary cannot silently displace a later buyer. Use a single authoritative clock and a conditional state transition.
+
+```python
+def confirm(owner, request, now, expires):
+    return owner == request and now < expires
+for who, now in [("A", 29), ("A", 30), ("B", 29)]:
+    print(confirm("A", who, now, 30))
+```
+
+```text
+True
+False
+False
+```
+
 ## Common Interview Questions
 
 - Design a ticket booking system that can handle 100,000 concurrent users trying to book seats for a popular concert.
@@ -102,6 +119,16 @@ WHERE status = 'HELD' AND hold_expiry < now();
 - **Ticketmaster**: Operates one of the world's largest ticket booking platforms, using virtual queue technology for high-demand events to manage millions of concurrent users during on-sales.
 - **BookMyShow**: India's largest ticket booking platform, handling extreme concurrency during Bollywood movie releases and cricket matches, using distributed locking and queue-based reservation processing.
 - **Uber**: Uses real-time inventory management for ride availability, solving similar concurrency challenges where multiple riders may request the same driver simultaneously.
+
+## Review questions
+
+**1. What if funds were already captured for an expired hold?**
+
+Reconcile the payment with the booking and initiate the defined compensation process without allocating a second seat.
+
+**2. How can an old expiry task harm a new hold?**
+
+It may release a reassigned seat. Guard the task with the original hold ID and version.
 
 ## Useful Links
 

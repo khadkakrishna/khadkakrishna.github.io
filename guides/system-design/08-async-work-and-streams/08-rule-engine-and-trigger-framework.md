@@ -104,6 +104,20 @@ engine = RuleEngine(json.loads(RULES_JSON))
 print(engine.evaluate({"total": 750, "country": "NG", "risk_score": 20}))
 ```
 
+## Resolve overlapping rules deterministically
+
+A discounted order qualifies for both a regional offer and a loyalty offer. Under a single-winner policy sort by descending priority and a stable ID for ties. Store the policy version for replay.
+
+```python
+rules = [(20, "region", True), (20, "loyalty", True), (30, "staff", False)]
+matches = [(-p, name) for p, name, ok in rules if ok]
+print(min(matches)[1])
+```
+
+```text
+loyalty
+```
+
 ## Common Interview Questions
 
 - When should you use a rule engine versus hardcoding business logic in application code?
@@ -117,6 +131,16 @@ print(engine.evaluate({"total": 750, "country": "NG", "risk_score": 20}))
 - **AWS EventBridge**: Provides a serverless event bus with rule-based routing. Rules are defined as JSON patterns that match event fields, and matching events are routed to targets (Lambda functions, SQS queues, Step Functions). This is a cloud-native trigger framework used by thousands of AWS customers.
 - **Shopify Flow**: A visual rule engine that allows Shopify merchants to create automation workflows without coding. Rules like "when inventory drops below 10 units, send a Slack notification and reorder from supplier" are defined through a drag-and-drop interface.
 - **Drools (Red Hat)**: A full-featured business rules management system used in banking, insurance, and healthcare. Banks use Drools to evaluate loan approval rules, fraud detection patterns, and regulatory compliance checks against incoming applications and transactions.
+
+## Review questions
+
+**1. What happens if rule loading order reverses?**
+
+The lexical tie breaker still selects loyalty. Document that choice or reject ambiguous priorities at publication.
+
+**2. What if nothing matches?**
+
+Define an explicit default before taking the minimum of an empty set.
 
 ## Useful Links
 

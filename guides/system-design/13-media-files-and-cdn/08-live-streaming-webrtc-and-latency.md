@@ -96,6 +96,22 @@ for p in PROTOCOLS:
           f"nodes for 1M viewers: {nodes_needed(p, 1_000_000):>5}")
 ```
 
+## Trade jitter tolerance for latency
+
+A receiver schedules playback a fixed time after capture. Larger buffers absorb more variation while pushing every frame later. Count arrivals past each deadline assuming the clocks have been aligned.
+
+```python
+delays = [40, 45, 92, 48, 155]
+for buffer_ms in (60, 100, 160):
+    print(buffer_ms, sum(d > buffer_ms for d in delays))
+```
+
+```text
+60 2
+100 1
+160 0
+```
+
 ## Common Interview Questions
 
 - How would you design a live streaming system that supports both a low-latency interactive mode and a broadcast mode for millions of viewers?
@@ -109,6 +125,16 @@ for p in PROTOCOLS:
 - **Twitch** -- Uses RTMP ingest from broadcasters, transcodes into multiple HLS renditions, and delivers via a global CDN. Twitch has invested heavily in reducing latency, offering a "Low Latency" mode that achieves approximately 2 seconds using proprietary optimizations on top of HLS.
 - **Zoom** -- Built on a global network of SFUs that forward WebRTC streams between participants. Zoom's architecture uses geographically distributed data centers with cascading relays to minimize latency for international calls, achieving sub-300ms glass-to-glass latency for most users.
 - **YouTube Live** -- Supports both traditional HLS delivery (10-15 second latency) and an ultra-low-latency mode (~2 seconds) using WebRTC-based delivery for smaller streams, demonstrating a hybrid architecture that adapts the protocol to the scale and latency needs of each stream.
+
+## Review questions
+
+**1. What does moving from 60 to 100 ms buy?**
+
+One fewer late frame at the cost of 40 ms extra scheduled delay for all frames.
+
+**2. When is retransmission useful?**
+
+Only if detection, feedback and delivery can finish before the playout deadline.
 
 ## Useful Links
 

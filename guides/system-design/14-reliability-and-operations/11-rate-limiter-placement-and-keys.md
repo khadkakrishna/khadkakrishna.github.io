@@ -106,6 +106,20 @@ def check(redis, user_id, ip, tier, endpoint, method) -> Decision:
     return Decision(True, headers)
 ```
 
+## Compare local and shared limits
+
+Three replicas each permit ten operations per minute for one tenant. A balanced request stream can consume three independent allowances. A shared counter enforces the intended aggregate budget at the cost of coordination.
+
+```python
+arrivals = [8, 9, 7]
+limit = 10
+print(sum(min(n, limit) for n in arrivals), min(sum(arrivals), limit))
+```
+
+```text
+24 10
+```
+
 ## Common Interview Questions
 
 - Where would you place a rate limiter in a system with an API gateway, multiple microservices, and a CDN? Why?
@@ -119,6 +133,16 @@ def check(redis, user_id, ip, tier, endpoint, method) -> Decision:
 - **Stripe**: Uses a sophisticated multi-tier rate limiting system with separate limits per API key and endpoint, with clear response headers that enable client-side backoff and retry logic.
 - **Cloudflare**: Implements rate limiting at the edge for millions of websites, using machine learning to distinguish between legitimate traffic spikes and abusive patterns.
 - **GitHub**: Applies different rate limits for authenticated versus unauthenticated API requests, with higher limits for authenticated users and even higher limits for GitHub Apps using installation tokens.
+
+## Review questions
+
+**1. Why might a per-IP limit be unfair?**
+
+Many unrelated users can share one network address. Use an authenticated tenant or account identity when that is the intended budget owner.
+
+**2. Where can a local limiter still help?**
+
+Protect each worker from overload while a shared policy controls total customer usage.
 
 ## Useful Links
 

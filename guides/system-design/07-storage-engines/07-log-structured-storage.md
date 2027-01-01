@@ -99,6 +99,20 @@ print(log.get("user:0"), log.get("user:2"))
 print("records before/after compaction:", log.compact())
 ```
 
+## Find reclaimable log space
+
+Every append consumes space even when it replaces an existing value. Keep the final offset for each key and sum only the latest record lengths to estimate live bytes.
+
+```python
+log = [("a", 40), ("b", 25), ("a", 10)]
+last = {k: i for i, (k, n) in enumerate(log)}
+print(sum(n for _, n in log), sum(log[i][1] for i in last.values()))
+```
+
+```text
+75 35
+```
+
 ## Common Interview Questions
 
 - Why does log-structured storage convert random writes to sequential writes, and why does that matter?
@@ -112,6 +126,16 @@ print("records before/after compaction:", log.compact())
 - **Apache Kafka**: Uses an append-only commit log as its core data structure. Producers append messages to partition logs; consumers read sequentially from offsets. Kafka's log retention (time-based or size-based) is a form of garbage collection, and log compaction retains only the latest value per key.
 - **RocksDB (Meta/Facebook)**: An LSM-tree engine that uses log-structured storage with sorted levels, bloom filters, and configurable compaction. It powers CockroachDB, TiKV, and many Meta internal services.
 - **Cassandra (Apache)**: Uses an LSM-tree storage engine internally where writes go to a memtable backed by a commit log, then are flushed to SSTables. Different compaction strategies (SizeTiered, Leveled, TimeWindow) offer different tradeoff points.
+
+## Review questions
+
+**1. Why is the first forty-byte record dead?**
+
+A later complete record supersedes it and this example has no historical snapshots.
+
+**2. Why reserve free space before cleaning?**
+
+Live records need a new durable destination before an old segment can be removed.
 
 ## Useful Links
 

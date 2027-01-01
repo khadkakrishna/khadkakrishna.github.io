@@ -117,6 +117,23 @@ print(db.get("a"), db.get("b"))  # 2 None
 db.compact()
 ```
 
+## Recover a dictionary from a partial tail
+
+A newline terminates each complete record in this toy format. A crash truncates the final append. Rebuild from complete records while retaining the last known value for each key.
+
+```python
+data = b"a=1\nb=2\na=3\na="
+state = {}
+for record in data.split(b"\n")[:-1]:
+    key, value = record.split(b"=", 1)
+    state[key] = value
+print(state)
+```
+
+```text
+{b'a': b'3', b'b': b'2'}
+```
+
 ## Common Interview Questions
 
 - How does an append-only log handle updates to existing keys?
@@ -130,6 +147,16 @@ db.compact()
 - **Bitcask (Riak)**: The storage backend for Riak KV is essentially a production-grade file-backed dictionary with segment rotation, hint files for fast crash recovery, and background merge processes. It was designed for workloads where keys fit in memory and low-latency access is paramount.
 - **Redis AOF (Append-Only File)**: Redis uses an append-only file for persistence, where every write command is appended to a log. Redis periodically rewrites the AOF to compact it, following the same compaction principle as a file-backed dictionary.
 - **Kafka Log Segments**: While not a key-value store, Kafka's log segments follow the same append-only pattern with offset-based indexing, demonstrating how the file-backed dictionary concept generalizes to event streaming.
+
+## Review questions
+
+**1. Why ignore the last fragment?**
+
+It lacks the commit delimiter. Treating it as an empty value would overwrite a valid record.
+
+**2. What if values contain newlines?**
+
+Use explicit lengths or an escaping scheme. Add integrity checks for damaged complete records.
 
 ## Useful Links
 

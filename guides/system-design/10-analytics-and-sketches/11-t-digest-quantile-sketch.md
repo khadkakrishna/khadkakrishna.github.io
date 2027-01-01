@@ -107,6 +107,21 @@ if __name__ == "__main__":
     print(round(td.quantile(0.5), 1), round(td.quantile(0.99), 1), len(td.centroids))
 ```
 
+## See what a centroid forgets
+
+A centroid records a mean and weight. Two different samples can yield the same centroid while having very different maxima. This illustrates the information lost by compression, independent of any particular [t-digest implementation](https://github.com/tdunning/t-digest).
+
+```python
+from statistics import mean
+for values in [[1, 2, 9], [3, 4, 5]]:
+    print((mean(values), len(values)), max(values))
+```
+
+```text
+(4, 3) 9
+(4, 3) 5
+```
+
 ## Common Interview Questions
 
 - You need to monitor p99 latency across 500 microservices, each handling 10,000 requests per second. How would you use t-digests to compute a global p99, and why can't you just average the per-service p99 values?
@@ -120,6 +135,16 @@ if __name__ == "__main__":
 - **Elasticsearch** -- Elasticsearch uses the t-digest as the default implementation for its `percentile` aggregation. When you query for percentiles over millions of documents, Elasticsearch builds a t-digest per shard and merges them at the coordinating node.
 - **Apache Spark** -- Spark's `approxQuantile` function uses a variant of the t-digest algorithm for computing approximate percentiles over DataFrames, enabling percentile computation on datasets too large to sort.
 - **Datadog** -- Datadog's distribution metrics feature uses the DDSketch (a relative-error quantile sketch inspired by similar principles to the t-digest) to compute global percentiles from metrics reported by thousands of agents, merging sketches at ingestion time.
+
+## Review questions
+
+**1. Why allocate smaller centroids near the tails?**
+
+A few extreme observations can determine a high percentile. Mixing them into a large average loses that detail.
+
+**2. How would you validate a compression setting?**
+
+Compare against exact quantiles on a retained sample, including skewed inputs and multiple merge orders.
 
 ## Useful Links
 

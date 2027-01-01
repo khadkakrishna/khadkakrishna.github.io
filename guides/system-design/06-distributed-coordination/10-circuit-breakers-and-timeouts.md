@@ -114,6 +114,23 @@ for _ in range(5):
     print(breaker.call(slow_dependency, fallback=lambda: "cached default"))
 ```
 
+## Limit half-open probes
+
+After a failure threshold the breaker suppresses ordinary calls. A cooldown enables one trial. If every caller probes at once, a recovering dependency can immediately overload again.
+
+```python
+next_probe = 10
+for now in [9, 10, 10, 11, 15]:
+    if now >= next_probe:
+        print("probe", now)
+        next_probe = now + 5
+```
+
+```text
+probe 10
+probe 15
+```
+
 ## Common Interview Questions
 
 - **Explain the circuit breaker pattern and its three states. Why is the Half-Open state important?** The circuit breaker monitors calls to a downstream service. In the Closed state, calls proceed normally. When failures exceed a threshold, the circuit Opens and all calls fail immediately. After a wait period, it enters Half-Open to test recovery with a few probe requests. The Half-Open state is critical because without it, the circuit would either stay open forever (requiring manual intervention) or transition directly to Closed (potentially overwhelming a still-recovering service).
@@ -133,6 +150,16 @@ for _ in range(5):
 - **AWS SDK retry and backoff**: The AWS SDKs implement exponential backoff with jitter for all API calls by default. When an API call to a service like DynamoDB or S3 returns a throttling error (HTTP 429) or a transient server error (HTTP 500/503), the SDK automatically retries with increasing delays. The jitter prevents thousands of clients from retrying simultaneously after a service blip. This is built into the SDK so that application developers get resilient behavior without explicit configuration.
 
 - **Istio service mesh circuit breaking**: Istio implements circuit breaking at the infrastructure layer, transparently wrapping service-to-service calls with configurable circuit breaker policies. This moves resilience logic out of application code and into the service mesh proxy (Envoy). Operators can configure connection pool limits (bulkheads), outlier detection (circuit breaking based on consecutive errors), and retry policies centrally, providing consistent resilience across services written in different languages and frameworks.
+
+## Review questions
+
+**1. Why does only one call at second ten pass?**
+
+The first advances the deadline. A concurrent implementation needs an atomic reservation.
+
+**2. What does a failed probe change?**
+
+Reopen the breaker and start a new cooldown. Bound the probe itself with a timeout.
 
 ## Useful Links
 

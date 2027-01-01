@@ -1,5 +1,7 @@
 # Module 06 — Delta Lake
 
+> **TLDR:** Delta Lake turns Parquet files on object storage into ACID tables with an ordered transaction log, and getting good results from it in production comes down to how you handle MERGE, retention, file layout and concurrent writers.
+
 ## What you'll be able to do
 
 - Explain how Delta provides ACID transactions on object storage using an ordered, atomic transaction log and optimistic concurrency control.
@@ -14,35 +16,6 @@
 > Version note: Delta Lake OSS releases (3.x, 4.x) and Databricks Runtime (DBR) evolve independently. Features such as liquid clustering, deletion vectors, row tracking, type widening and Unity Catalog managed tables are generally available earlier on Databricks than in OSS. Where behaviour differs, this page says so; always check the release notes of your exact version.
 
 ---
-
-## Table of contents
-
-1. [Delta Lake overview](#1-delta-lake-overview--acid-on-object-storage)
-2. [Delta table format and the transaction log](#2-delta-table-format--the-transaction-log)
-3. [Creating and reading Delta tables](#3-creating-and-reading-delta-tables)
-4. [DML: INSERT, UPDATE, DELETE, MERGE](#4-dml-operations)
-5. [Schema evolution](#5-schema-evolution)
-6. [Schema enforcement](#6-schema-enforcement)
-7. [Time travel](#7-time-travel)
-8. [VACUUM](#8-vacuum)
-9. [OPTIMIZE, Z-order](#9-optimize-file-compaction-and-z-order)
-10. [Table properties and configuration](#10-delta-table-properties-and-configuration)
-11. [Delta Live Tables](#11-delta-live-tables-dlt--declarative-pipelines)
-12. [Change Data Feed](#12-change-data-feed-cdf)
-13. [Deletion vectors](#13-deletion-vectors)
-14. [Liquid clustering](#14-liquid-clustering)
-15. [Delta Sharing](#15-delta-sharing)
-16. [Delta vs Iceberg vs Hudi](#16-delta-vs-iceberg-vs-hudi)
-17. [Deep-dive Q&A](#deep-dive-qa)
-18. [Worked examples](#worked-examples)
-19. [Cheat sheet](#cheat-sheet)
-20. [Quiz](#quiz)
-21. [Scenario-based problems](#scenario-based-problems)
-22. [References](#references)
-
----
-
-# Core concepts
 
 ## 1. Delta Lake overview — ACID on object storage
 
@@ -78,6 +51,10 @@ Delta Lake is an open table format and storage layer: Parquet data files plus a 
         |  part-0001.parquet ... | _delta_log/0000..0N.json,ckpt  |
         +--------------------------------------------------------+
 ```
+
+### The one-sentence mental model
+
+**A Delta table is its log, not its directory.** Each Parquet file is immutable. The table at version N is "the set of files the log says are live at N". Nearly everything else follows from this. Writes can be atomic because they only add one log file. Old versions can be read because the old files are still on disk. `VACUUM` is dangerous because it deletes files that old versions still need. `UPDATE` is expensive because it rewrites whole immutable files. Concurrency is optimistic because two writers race to create the same next log file. If you keep this model in mind, most Delta behaviour is predictable rather than something to memorise.
 
 ### Atomic commit on different stores
 
@@ -128,7 +105,7 @@ Each JSON commit file is newline-delimited JSON; each line is one **action**:
 Example commit (abridged):
 
 ```json
-{"commitInfo":{"timestamp":1750000000000,"operation":"MERGE","operationParameters":{"predicate":"[\"(t.id = s.id)\"]"},"readVersion":41,"isolationLevel":"Serializable","isBlindAppend":false,"operationMetrics":{"numTargetRowsUpdated":"120","numTargetRowsInserted":"30","numTargetFilesAdded":"4","numTargetFilesRemoved":"4"}}}
+{"commitInfo":{"timestamp":1750000000000,"operation":"MERGE","operationParameters":{"predicate":"[\"(t.id = s.id)\"]"},"readVersion":41,"isolationLevel":"WriteSerializable","isBlindAppend":false,"operationMetrics":{"numTargetRowsUpdated":"120","numTargetRowsInserted":"30","numTargetFilesAdded":"4","numTargetFilesRemoved":"4"}}}
 {"remove":{"path":"part-0007-aaa.snappy.parquet","deletionTimestamp":1750000000000,"dataChange":true}}
 {"add":{"path":"part-0012-bbb.snappy.parquet","partitionValues":{},"size":1048576,"modificationTime":1750000000000,"dataChange":true,"stats":"{\"numRecords\":5000,\"minValues\":{\"id\":1},\"maxValues\":{\"id\":9999},\"nullCount\":{\"id\":0}}"}}
 ```
@@ -151,6 +128,27 @@ Writer:  read snapshot @ version R  ->  compute changes  ->  write new data file
               no conflict  -> retry as latest+1 (automatic, transparent)
               conflict     -> throw ConcurrentModificationException subclass
 ```
+
+```mermaid
+sequenceDiagram
+    participant A as Writer A (append)
+    participant B as Writer B (MERGE)
+    participant L as _delta_log
+    A->>L: read snapshot v10
+    B->>L: read snapshot v10
+    A->>A: write new Parquet files
+    B->>B: scan files matching ON predicate, write rewritten files
+    A->>L: create 11.json (put-if-absent) succeeds
+    B->>L: create 11.json fails, already exists
+    B->>L: read 11.json and check conflicts
+    alt A added no files that match B's read predicate
+        B->>L: create 12.json succeeds
+    else A added files B should have read
+        B-->>B: ConcurrentAppendException
+    end
+```
+
+The key point is that **the conflict check is logical, not physical**. Losing the race for `11.json` is normal and harmless. Delta only aborts when the winning commit changed something the loser *depended on*: it added files that could match the loser's read predicate, or removed files the loser read or also removed. That is why narrow predicates matter so much. Delta can only prove two writers are independent if their predicates (partition values, or file min/max stats) show they touched disjoint data.
 
 Conflict exceptions (Delta OSS and Databricks): `ConcurrentAppendException`, `ConcurrentDeleteReadException`, `ConcurrentDeleteDeleteException`, `ConcurrentTransactionException`, `MetadataChangedException`, `ProtocolChangedException`.
 
@@ -230,7 +228,54 @@ CONVERT TO DELTA parquet.`/lake/legacy/orders` PARTITIONED BY (order_date DATE);
 ```
 This scans footers and writes an initial log; no data is rewritten. Do not run concurrently with writers to the Parquet directory.
 
-### Read
+### Local quickstart (OSS, runnable)
+
+You don't need a workspace to learn how the log behaves. This runs on a laptop with `pip install pyspark delta-spark`. Match the `delta-spark` version to your PySpark version: Delta 3.x pairs with Spark 3.5, Delta 4.x with Spark 4.
+
+```python
+from delta import configure_spark_with_delta_pip
+from delta.tables import DeltaTable
+from pyspark.sql import SparkSession
+
+builder = (SparkSession.builder.appName("delta-lab")
+    .config("spark.sql.extensions", "io.delta.sql.DeltaSparkSessionExtension")
+    .config("spark.sql.catalog.spark_catalog", "org.apache.spark.sql.delta.catalog.DeltaCatalog"))
+spark = configure_spark_with_delta_pip(builder).getOrCreate()   # adds the matching Delta jars
+
+path = "/tmp/delta/orders"
+spark.range(0, 5).selectExpr("id AS order_id", "id * 10 AS amount") \
+     .write.format("delta").mode("overwrite").save(path)                     # v0
+
+dt = DeltaTable.forPath(spark, path)
+dt.update("order_id = 2", {"amount": "999"})                                 # v1: rewrites one file
+dt.delete("order_id = 4")                                                     # v2
+dt.history().select("version", "operation").orderBy("version").show()
+spark.read.format("delta").option("versionAsOf", 0).load(path).orderBy("order_id").show()
+```
+
+```text
++-------+---------+
+|version|operation|
++-------+---------+
+|      0|    WRITE|
+|      1|   UPDATE|
+|      2|   DELETE|
++-------+---------+
+
++--------+------+
+|order_id|amount|
++--------+------+
+|       0|     0|
+|       1|    10|
+|       2|    20|
+|       3|    30|
+|       4|    40|
++--------+------+
+```
+
+Next, run `ls /tmp/delta/orders/_delta_log` and open `00000000000000000001.json`. You'll see a `remove` for the file that held `order_id = 2` and an `add` for its rewritten replacement, which is copy-on-write at work. (The `operation` for `mode("overwrite")` on a new path is `WRITE`. Some versions label table creation differently, so treat the exact string as illustrative.)
+
+### Reading tables and metadata
 
 ```python
 spark.read.format("delta").load("/lake/sales/orders")
@@ -272,14 +317,18 @@ SHOW TBLPROPERTIES main.sales.orders;
 
 SQL: `INSERT INTO t REPLACE WHERE <predicate> SELECT ...` and `INSERT OVERWRITE` (dynamic when table is partitioned and mode is dynamic). Prefer `replaceWhere` for idempotent daily reloads: it checks that all new rows satisfy the predicate (`spark.databricks.delta.replaceWhere.constraintCheck.enabled`, default `true`), preventing accidental data in other ranges.
 
-Idempotent writes for retry-prone writers (e.g. `foreachBatch`): `txnAppId` + `txnVersion` options make duplicate batches no-ops:
+Idempotent writes for retry-prone writers (e.g. `foreachBatch`): the `txnAppId` + `txnVersion` options make duplicate batches no-ops. Delta records a `txn` action `(appId, version)` in the commit. A later write that has the same `appId` and a version less than or equal to the recorded one is skipped silently. This matters because `foreachBatch` is at-least-once: if the driver dies after the Delta commit but before the streaming checkpoint is updated, the same `batch_id` is replayed.
 
 ```python
-def upsert_batch(batch_df, batch_id):
+APP_ID = "orders-stream-v1"     # stable per logical writer; change it if you reset the checkpoint
+
+def append_batch(batch_df, batch_id):
     (batch_df.write.format("delta").mode("append")
-       .option("txnAppId", "orders-stream-v1").option("txnVersion", batch_id)
+       .option("txnAppId", APP_ID).option("txnVersion", batch_id)
        .saveAsTable("main.sales.orders"))
 ```
+
+Pitfall: if you delete the checkpoint and restart, `batch_id` starts again at 0, which is below the recorded version, so **every new batch is silently skipped**. Use a new `txnAppId` whenever the checkpoint is reset.
 
 ### Python/SQL equivalents
 
@@ -352,7 +401,7 @@ WHEN NOT MATCHED BY SOURCE AND t.order_date >= '2025-06-01' THEN DELETE;   -- re
 #   .whenMatchedUpdateAll()  .whenNotMatchedInsertAll()
 ```
 
-Clauses are evaluated in order; up to 3 `WHEN MATCHED` (at most one unconditional, last) and any number of `NOT MATCHED` variants per documented limits (check docs; typical usage is far smaller). `WHEN NOT MATCHED BY SOURCE` (Delta 2.3+/DBR 12.2+) acts on target rows with no source match; **always bound it with a predicate** or you will delete everything the source doesn't contain.
+Clauses are evaluated **in order, first match wins** per row. Current Delta and Databricks versions allow multiple clauses of each kind (`WHEN MATCHED`, `WHEN NOT MATCHED`, `WHEN NOT MATCHED BY SOURCE`). Only the last clause of each kind may be unconditional. Older releases limited the number of `WHEN MATCHED` clauses, so check your version if a long clause list is rejected. A row that matches no clause condition is left unchanged (matched target rows) or ignored (unmatched source rows). `WHEN NOT MATCHED BY SOURCE` (Delta 2.3+/DBR 12.2+) acts on target rows with no source match; **always bound it with a predicate** or you will delete everything the source doesn't contain.
 
 ### How MERGE executes (two passes)
 
@@ -369,12 +418,12 @@ Consequences and tuning:
 1. **Multiple-match error:** if >1 source row matches a target row and an `UPDATE`/`DELETE` applies, the merge fails (non-deterministic otherwise). Deduplicate the source first (latest per key via `row_number()` or `max_by`). (Special case: a single unconditional `DELETE` clause permits multiple matches.)
 2. **Narrow the ON condition** with partition or clustering columns and literal range predicates so pass 1 prunes files:
    `ON t.id = s.id AND t.event_date >= '2025-06-01'` (literal bounds, because Delta cannot prune on a non-literal derived from the source unless via DPP-like dynamic file pruning on Databricks).
-3. **Shuffle:** pass 1 is a join (broadcast if the source is small: `spark.databricks.delta.merge.repartitionBeforeWrite.enabled` on DBR repartitions output by partition columns to avoid small files; in OSS `spark.databricks.delta.merge.repartitionBeforeWrite.enabled` default `true` since 2.x).
-4. **Low-shuffle merge (Databricks; also in OSS 3.x):** unmodified rows in touched files are copied without a shuffle, preserving existing clustering (e.g. Z-order); enabled by default on current DBR.
+3. **Shuffle:** both passes are joins. Keep the source small enough to broadcast where possible, either by filtering it or with a `broadcast(src)` hint, so the target side is not shuffled. `spark.databricks.delta.merge.repartitionBeforeWrite.enabled` repartitions merge output by partition columns before writing, which avoids a flood of small files on partitioned tables. Its default has changed across versions, so check the effective value.
+4. **Low-shuffle merge (Databricks):** unmodified rows in touched files are copied through without being shuffled, which preserves their existing Z-order/clustering. Only the modified rows go through the shuffle. It is on by default in current DBR.
 5. **Photon** accelerates merge pass 2 on Databricks.
 6. **Write amplification:** a merge touching 0.1% of rows scattered across all files rewrites all files. Mitigations: cluster/Z-order by the merge key, deletion vectors (Section 13), smaller target file size for heavy-update tables (`delta.tuneFileSizesForRewrites=true`), or `MERGE` only the affected partitions.
-7. **Idempotency:** `MERGE` is idempotent for the same source if keyed on a unique key and the clauses are deterministic; combine with `txnAppId`/`txnVersion` for blind appends.
-8. **`INSERT`-only merge optimisation:** if the only clause is `WHEN NOT MATCHED THEN INSERT`, Delta uses an optimised *insert-only merge* (single left-anti join, blind-append semantic, fewer conflicts). Use it for dedup-on-insert.
+7. **Idempotency:** re-running the same `MERGE` with the same source gives the same result only if it is keyed on a unique key and every `SET` is an **absolute assignment** (`amount = s.amount`). Relative updates (`amount = t.amount + s.delta`) double-apply on retry. Guard those with a version or sequence column (`WHEN MATCHED AND s.seq > t.seq`).
+8. **`INSERT`-only merge optimisation:** if the only clause is `WHEN NOT MATCHED THEN INSERT`, Delta runs a single anti-join and only **adds** files. Nothing is rewritten and no target files are removed. That makes it cheap and less conflict-prone. Use it for insert-if-absent deduplication ("ingest each event id once").
 9. **Streaming upserts** use `foreachBatch` with `MERGE`; ensure batch dedup by key and consider `txnVersion` for idempotence.
 10. **Schema evolution in merge:** controlled by `spark.databricks.delta.schema.autoMerge.enabled` (default `false`) and `UPDATE SET *`/`INSERT *`; Databricks also supports `MERGE WITH SCHEMA EVOLUTION` (newer runtimes). Explicit column assignments never add columns.
 11. **Null-safe keys:** `ON t.k = s.k` does not match NULL keys; use `<=>` where nulls are legitimate keys.
@@ -387,9 +436,47 @@ w = Window.partitionBy("order_id").orderBy(F.col("event_ts").desc(), F.col("seq"
 latest = (cdc.withColumn("rn", F.row_number().over(w)).filter("rn = 1").drop("rn"))
 ```
 
-### Concurrency
+An equivalent version without a window, which is often cheaper because it is one aggregation with no sort inside partitions:
+
+```python
+latest = (cdc.groupBy("order_id")
+             .agg(F.max_by(F.struct("op", "amount", "status", "event_ts", "seq"),
+                           F.struct("event_ts", "seq")).alias("r"))
+             .select("order_id", "r.*"))
+```
+
+```text
+input (order_id, op, amount, event_ts, seq)      latest
+(1, 'U', 10.0, 09:00, 1)                         (1, 'U', 12.0, 09:05, 2)
+(1, 'U', 12.0, 09:05, 2)                         (2, 'D', null, 09:01, 1)
+(2, 'D', null, 09:01, 1)
+```
+
+Always include a **tiebreaker** (`seq`, offset or LSN) in the ordering. If two events share the same `event_ts` and nothing else breaks the tie, `row_number()` picks one arbitrarily, and a retry may pick the other one.
+
+### Concurrent MERGE writers
 
 Two jobs merging into the same table conflict if they touch the same files (`ConcurrentAppendException`: another txn added files matching my read predicate; `ConcurrentDeleteReadException`/`DeleteDelete`: both rewrote the same file). Remedies in Section 2: disjoint partition predicates in `ON`, row-level concurrency (deletion vectors + liquid clustering on Databricks), retries, or serialising writers.
+
+A minimal retry wrapper. Retry only conflict errors and never retry blindly on other failures:
+
+```python
+import random, time
+from delta.exceptions import ConcurrentModificationException   # base class of the Concurrent*Exception family
+
+def with_conflict_retry(fn, attempts=5, base_s=2.0):
+    for i in range(attempts):
+        try:
+            return fn()
+        except ConcurrentModificationException:
+            if i == attempts - 1:
+                raise
+            time.sleep(base_s * 2 ** i + random.uniform(0, 1))   # exponential backoff + jitter
+
+with_conflict_retry(lambda: spark.sql(merge_sql))
+```
+
+Retrying is safe because a failed commit left nothing visible (its data files are orphans that `VACUUM` removes later). It is only *correct* if the operation is idempotent, which is item 7 above.
 
 ---
 
@@ -500,13 +587,20 @@ SHOW TBLPROPERTIES main.sales.orders;      -- delta.constraints.amount_nonneg = 
 Quarantine pattern: validate with Spark expressions before write, route violating rows to a `*_quarantine` table with the failure reason; keep `CHECK` constraints as the last line of defence. Auto Loader's `_rescued_data` column and `badRecordsPath`/`PERMISSIVE` modes handle parse-level issues upstream.
 
 ```python
-good = df.filter("amount >= 0 AND order_id IS NOT NULL")
-bad  = df.filter("NOT (amount >= 0 AND order_id IS NOT NULL) OR amount IS NULL OR order_id IS NULL") \
-         .withColumn("_reason", F.lit("failed_validation")).withColumn("_ingest_ts", F.current_timestamp())
+from pyspark.sql import functions as F
+
+# coalesce(..., false) turns NULL (unknown) into "invalid", so every row lands in exactly one table
+is_valid = F.coalesce(F.expr("amount >= 0 AND order_id IS NOT NULL"), F.lit(False))
+checked = df.withColumn("_is_valid", is_valid)
+
+good = checked.filter("_is_valid").drop("_is_valid")
+bad  = (checked.filter("NOT _is_valid").drop("_is_valid")
+               .withColumn("_reason", F.lit("amount<0 or amount/order_id null"))
+               .withColumn("_ingest_ts", F.current_timestamp()))
 good.write.format("delta").mode("append").saveAsTable("main.sales.orders")
 bad.write.format("delta").mode("append").saveAsTable("main.sales.orders_quarantine")
 ```
-Note the SQL three-valued logic: `NOT (NULL)` is `NULL`, which `filter` treats as false, so explicitly handle NULLs as above.
+Why the `coalesce` matters: under SQL three-valued logic, `amount >= 0` is `NULL` when `amount` is NULL. Then both `filter(cond)` and `filter(NOT cond)` drop the row, because `NOT NULL` is still `NULL`, and the row disappears silently. Forcing the condition to a strict boolean guarantees `count(good) + count(bad) = count(df)`, which is worth asserting in tests. In production, also cache or persist `checked` (or write it once to a staging table) so the source isn't read twice.
 
 ---
 
@@ -617,7 +711,7 @@ dt.optimize().executeZOrderBy("customer_id")
 ```
 
 Properties:
-- **Idempotent** for compaction: already-optimised files (above min size) are not rewritten again. (Z-order is *not* incremental in the same way for non-clustered files: re-running re-sorts files not yet Z-ordered in the same layout; OPTIMIZE ZORDER processes only partitions/files not already Z-ordered by the same columns in recent versions, but treat cost as proportional to data touched.)
+- **Bin-packing is idempotent**: files already at or above the target size are left alone, so re-running `OPTIMIZE` on a compacted partition does almost nothing. **Z-ordering is not idempotent**. It tries to be incremental, but new data cannot be merged into an existing Z-order without re-sorting, so repeated runs can rewrite large parts of a partition. Budget its cost as proportional to the data in scope, and scope it with `WHERE` on partition columns.
 - Runs as a normal Spark job; it commits atomically (`remove` small files, `add` large ones, `dataChange=false`) so readers and streams are unaffected; concurrent appends are fine; concurrent updates/deletes touching compacted files can cause conflicts for the writer.
 - Does not delete old files; `VACUUM` does.
 - `dataChange = false` means streaming readers of the table ignore the rewritten files (no duplicates downstream).
@@ -630,7 +724,7 @@ Related controls (Databricks):
 | `delta.autoOptimize.autoCompact = true` | after a write, run a small, synchronous compaction (target `128 MB` files by default) when a partition has many small files (`spark.databricks.delta.autoCompact.minNumFiles`, default `50`) |
 | `delta.targetFileSize` / `delta.tuneFileSizesForRewrites` | target file size; smaller target for merge-heavy tables |
 | Predictive Optimization (UC managed tables) | platform runs `OPTIMIZE`, `VACUUM`, `ANALYZE` automatically based on usage |
-| OSS | `OPTIMIZE` available since Delta 2.0; auto compaction in OSS 3.x (`delta.autoOptimize.autoCompact`) with OSS-specific settings |
+| OSS | `OPTIMIZE` compaction since Delta 1.2, `ZORDER BY` since 2.0; auto compaction in OSS 3.x (`delta.autoOptimize.autoCompact`) with OSS-specific settings |
 
 ### Z-ordering
 
@@ -646,6 +740,30 @@ Guidance:
 - Effectiveness drops with more columns (typically 1-4 max); only columns with **statistics** collected (the first 32 columns by default, `delta.dataSkippingNumIndexedCols`, or `delta.dataSkippingStatsColumns`) work.
 - Z-order is applied within the OPTIMIZE scope (partition); cost is a full rewrite of the data it processes (expensive, run on a schedule), and later appends are not Z-ordered until the next run.
 - For new tables on Databricks, prefer **liquid clustering** (Section 14); Z-order and partitioning are not compatible with liquid clustering on the same table.
+
+### Data skipping: why layout matters
+
+Partitioning, Z-order and liquid clustering all exist to make **data skipping** effective. When a file is written, Delta stores its `numRecords` and per-column `minValues`/`maxValues`/`nullCount` in the `add` action. At planning time, a filter such as `customer_id = 42` is checked against each file's `[min, max]` range, and files that cannot contain 42 are never opened. The check costs nothing at execution time, but it only works if the values are **clustered**: when every file holds a random sample of customers, every file's range is roughly `[1, 10_000_000]` and nothing is skipped.
+
+```text
+unclustered            clustered by customer_id
+file  min   max        file  min      max
+f1    3     9.9M       f1    1        1.2M
+f2    11    9.8M       f2    1.2M     2.5M     <- WHERE customer_id = 42 reads only f1
+f3    1     10M        f3    2.5M     3.7M
+```
+
+Predicates that defeat skipping, even on a well-clustered column:
+
+```sql
+-- Skips: column compared to a literal
+SELECT * FROM orders WHERE order_ts >= '2025-06-01' AND order_ts < '2025-06-02';
+-- Usually does not skip: function wrapped around the column hides it from the min/max check
+SELECT * FROM orders WHERE date_format(order_ts, 'yyyy-MM-dd') = '2025-06-01';
+-- Does not skip: column beyond the first 32 (no stats collected) unless listed in delta.dataSkippingStatsColumns
+```
+
+Delta can rewrite some simple expressions, and generated columns let a filter on the base column prune by the derived partition column. Don't rely on that. Write range predicates on the raw column. To see whether it worked, compare "files read" and "files pruned" in the Spark UI SQL tab or the Databricks query profile.
 
 ### Verify benefit
 
@@ -724,7 +842,7 @@ DLT is the Databricks declarative pipeline framework (more recently branded **La
 | **Materialized view** | Result of a batch query; the engine incrementally refreshes where possible (incremental refresh) else recomputes | Aggregations, joins, gold |
 | **View / temporary table** | Not published; intermediate logic | Reusable query fragments |
 
-### Python
+### Pipeline definition in Python and SQL
 
 ```python
 import dlt
@@ -797,7 +915,7 @@ Newer docs name this `create_auto_cdc_flow` / `AUTO CDC INTO`; the semantic is t
 
 CDF records **row-level changes** between table versions so downstream consumers can process only changes (incremental ETL, CDC propagation, audit).
 
-### Enable
+### Enabling CDF
 
 ```sql
 ALTER TABLE main.sales.orders SET TBLPROPERTIES (delta.enableChangeDataFeed = true);
@@ -807,7 +925,7 @@ SET spark.databricks.delta.properties.defaults.enableChangeDataFeed = true;
 ```
 Only changes made **after** enabling are captured; history before is not backfilled.
 
-### Read
+### Reading the change feed
 
 ```python
 changes = (spark.read.format("delta")
@@ -823,13 +941,50 @@ SELECT * FROM table_changes('main.sales.orders', '2025-06-01', '2025-06-02');
 
 Extra columns: `_change_type` in {`insert`, `update_preimage`, `update_postimage`, `delete`}, `_commit_version`, `_commit_timestamp`.
 
+Worked example. Suppose v41 inserts order 7 with amount 10, v42 runs `UPDATE ... SET amount = 15 WHERE order_id = 7`, and v43 deletes it:
+
+```sql
+SELECT order_id, amount, _change_type, _commit_version
+FROM table_changes('main.sales.orders', 41, 43) ORDER BY _commit_version, _change_type;
+```
+
+```text
+order_id  amount  _change_type       _commit_version
+7         10      insert             41
+7         10      update_preimage    42
+7         15      update_postimage   42
+7         15      delete             43
+```
+
 ### Streaming consumption
 
+The usual pattern is to stream the feed and `MERGE` each micro-batch into a downstream table. Because one micro-batch can span several commits, collapse the changes to the **last change per key** before merging:
+
 ```python
+from delta.tables import DeltaTable
+from pyspark.sql import functions as F, Window
+
+def apply_changes_downstream(batch_df, batch_id):
+    w = Window.partitionBy("order_id").orderBy(F.col("_commit_version").desc())
+    last = (batch_df.filter("_change_type != 'update_preimage'")
+                    .withColumn("rn", F.row_number().over(w)).filter("rn = 1").drop("rn"))
+    (DeltaTable.forName(batch_df.sparkSession, "main.gold.orders_mirror").alias("t")
+        .merge(last.alias("s"), "t.order_id = s.order_id")
+        .whenMatchedDelete(condition="s._change_type = 'delete'")
+        .whenMatchedUpdate(condition="s._change_type != 'delete'",
+                           set={"amount": "s.amount", "status": "s.status"})
+        .whenNotMatchedInsert(condition="s._change_type != 'delete'",
+                              values={"order_id": "s.order_id", "amount": "s.amount", "status": "s.status"})
+        .execute())
+
 (spark.readStream.format("delta").option("readChangeFeed", "true")
    .option("startingVersion", "latest").table("main.sales.orders")
-   .writeStream.foreachBatch(apply_changes_downstream).option("checkpointLocation", ckpt).start())
+   .writeStream.foreachBatch(apply_changes_downstream)
+   .option("checkpointLocation", "/Volumes/main/chk/orders_mirror")
+   .trigger(availableNow=True).start())
 ```
+
+This assumes `order_id` is unique in the source table, so one commit yields at most one non-preimage row per key and ordering by `_commit_version` is enough. If the source can hold duplicate keys, add a deterministic tiebreaker column. Delta does not enforce primary keys.
 
 ### Storage mechanics
 
@@ -852,7 +1007,7 @@ Extra columns: `_change_type` in {`insert`, `update_preimage`, `update_postimage
 
 ## 13. Deletion vectors
 
-### Idea
+### How deletion vectors work
 
 Without DVs, deleting one row from a 1 GB file rewrites the file (copy-on-write). With **deletion vectors**, Delta writes a small side structure (a compressed Roaring bitmap of row indexes within that file) and records it in the file's `add` action (`deletionVector` field: storage type, path/offset or inline, cardinality). Readers filter out those rows at scan time (merge-on-read). The physical purge occurs later during `OPTIMIZE`, `REORG TABLE ... APPLY (PURGE)` or auto-compaction (rewriting the file without the rows).
 
@@ -863,7 +1018,7 @@ read:    scan F, skip rows in the bitmap
 later:   OPTIMIZE / PURGE -> rewrite F as F' without the row, drop the DV
 ```
 
-### Enable
+### Enabling deletion vectors
 
 ```sql
 ALTER TABLE main.sales.orders SET TBLPROPERTIES ('delta.enableDeletionVectors' = true);
@@ -879,7 +1034,7 @@ Notes: it upgrades the table protocol (reader v3 / writer v7 with the `deletionV
 | Concurrent writers | With row tracking/DVs, Databricks supports **row-level concurrency** (fewer `ConcurrentAppend/DeleteRead` conflicts) |
 | GDPR/DSAR deletions | Fast logical delete, then purge + VACUUM to physically remove |
 
-### Costs
+### Costs of deletion vectors
 
 - Reads must apply DVs (slight overhead until compaction). Table with many DV'd files should be optimised regularly.
 - `OPTIMIZE` rewrites files with DVs (and resets them), `VACUUM` is required afterward to reclaim.
@@ -927,7 +1082,7 @@ Data is organised by a space-filling-curve-based clustering of the chosen keys (
 | Concurrent writes | Partition-based isolation | Row-level concurrency with DVs |
 | Small tables / unknown access patterns | Hard | Automatic option (`CLUSTER BY AUTO`) |
 
-### Constraints and gotchas
+### Liquid clustering gotchas
 
 - Not combinable with `PARTITIONED BY` or `ZORDER` on the same table.
 - Clustering keys must be columns with collected statistics (default first 32 columns; reorder or set stats columns); up to **4** clustering columns (check current limit in docs).
@@ -1010,7 +1165,7 @@ Selection guidance:
 
 ---
 
-# Deep-dive Q&A
+## Deep-dive Q&A
 
 **Q1 (Intermediate). How does Delta achieve atomic commits on object storage that has no multi-file transactions?**
 
@@ -1132,9 +1287,9 @@ Read-only access; recipients' clients must support the table's reader features (
 
 ---
 
-# Worked examples
+## Worked examples
 
-## Example 1 — Idempotent CDC upsert with dedup, DV-friendly layout and retries
+### Example 1 — Idempotent CDC upsert with dedup, DV-friendly layout and retries
 
 **Goal.** Apply a micro-batch of Debezium-style change events (`op` in `c/u/d`, `ts_ms`, `lsn`) to `main.silver.customers` exactly once effectively, even if the batch is retried.
 
@@ -1173,13 +1328,13 @@ def upsert_batch(batch_df, batch_id: int):
 
 **Under the hood.**
 1. Source dedup guarantees at most one source row per key, avoiding the "multiple source rows matched" error.
-2. The `_lsn > t._lsn` guard makes replays of an old batch no-ops for updates (idempotence). A replayed delete simply finds no match; a replayed insert finds a match and goes down the update branch with the same data.
+2. The `_lsn > t._lsn` guard makes replays of an old batch no-ops for updates (idempotence). A replayed delete finds no match and does nothing. A replayed insert finds the row it created earlier, and since `_lsn` is equal rather than greater, it is a no-op. One edge case: if a key was deleted and an older `c`/`u` event for it is replayed later, there is no target row to compare against, so it is re-inserted. If that matters, keep a soft-delete tombstone row (`is_deleted = true`, `_lsn`) instead of physically deleting.
 3. Pass 1 of the merge joins on `customer_id`; because the table is clustered by `customer_id`, only files whose min/max range overlaps the batch keys are candidates. With deletion vectors, matched rows are marked deleted and new row versions go to new small files, so write amplification is proportional to changed rows.
 4. CDF is enabled, so downstream consumers can read `update_preimage/postimage/delete` rows.
 5. If the micro-batch is retried after a driver crash (checkpoint offsets not committed), `foreachBatch` re-runs the same batch with the same `batch_id`; the `_lsn` guard keeps the merge idempotent. For blind-append sinks you would use `txnAppId`/`txnVersion` instead.
 6. Maintenance: run `OPTIMIZE main.silver.customers` regularly (or rely on Predictive Optimization), which clusters new files and purges DVs.
 
-## Example 2 — Reading the log: reconstructing what happened
+### Example 2 — Reading the log: reconstructing what happened
 
 Suppose these commits exist:
 
@@ -1190,15 +1345,29 @@ v2: remove f1, add f4                            (UPDATE rewrote f1 -> f4)
 v3: remove f2, remove f3, add f5                 (OPTIMIZE compaction, dataChange=false)
 ```
 ```python
-import json, os
-log_dir = "/dbfs/lake/sales/orders/_delta_log"          # or use dbutils / boto3 for cloud paths
-live = set()
-for v in sorted(f for f in os.listdir(log_dir) if f.endswith(".json")):
-    for line in open(f"{log_dir}/{v}"):
-        a = json.loads(line)
-        if "add" in a:    live.add(a["add"]["path"])
-        if "remove" in a: live.discard(a["remove"]["path"])
-print(sorted(live))     # snapshot at last version: ['f4', 'f5']
+import json, os, re
+
+def live_files(log_dir: str, as_of: int | None = None) -> set[str]:
+    """Replay JSON commits 0..as_of. Teaching aid only: ignores checkpoints, so it
+    fails once log cleanup has deleted early commits (use DeltaTable / Delta Kernel for real work)."""
+    commit = re.compile(r"^(\d{20})\.json$")          # skips .crc, checkpoints, compacted logs
+    versions = sorted(int(m.group(1)) for f in os.listdir(log_dir) if (m := commit.match(f)))
+    live = set()
+    for v in versions:
+        if as_of is not None and v > as_of:
+            break
+        with open(os.path.join(log_dir, f"{v:020d}.json")) as fh:
+            for line in fh:
+                a = json.loads(line)
+                if "add" in a:
+                    live.add(a["add"]["path"])          # paths are URL-encoded relative paths
+                elif "remove" in a:
+                    live.discard(a["remove"]["path"])
+    return live
+
+log_dir = "/tmp/delta/orders/_delta_log"                # local path; use cloud SDKs for s3:// etc.
+print(sorted(live_files(log_dir)))           # ['f4', 'f5']        (latest)
+print(sorted(live_files(log_dir, as_of=2)))  # ['f2', 'f3', 'f4']  (v2)
 ```
 
 Equivalent in SQL: `SELECT * FROM delta.`/lake/sales/orders` VERSION AS OF 2` reads `f2, f3, f4` (v2 state), while latest reads `f4, f5`. `RESTORE TO VERSION AS OF 1` would commit `remove f4, f5` and `add f1, f2, f3` (provided those files are not vacuumed, i.e. still within the retention period).
@@ -1208,7 +1377,7 @@ What each maintenance operation does here:
 - A streaming reader sees v2's change as an error (rewrite with `dataChange=true`) but ignores v3 (`dataChange=false`).
 - A new checkpoint at v10 would contain only `f4, f5` plus tombstones within retention.
 
-## Example 3 — Migrating a partitioned, Z-ordered table to liquid clustering safely
+### Example 3 — Migrating a partitioned, Z-ordered table to liquid clustering safely
 
 **Situation.** `main.events.clicks` (12 TB) is partitioned by `event_date` (about 1,000 partitions, 12 GB each) and Z-ordered by `user_id`. Queries filter by `user_id` and a date range; a new tenant-based filter pattern (`tenant_id`) has appeared and the hourly OPTIMIZE ZORDER cost is rising.
 
@@ -1243,7 +1412,7 @@ ALTER TABLE main.events.clicks_lc RENAME TO main.events.clicks;
 
 ---
 
-# Cheat sheet
+## Cheat sheet
 
 | Task | Command / property | Notes |
 |---|---|---|
@@ -1278,7 +1447,7 @@ ALTER TABLE main.events.clicks_lc RENAME TO main.events.clicks;
 
 ---
 
-# Quiz
+## Quiz
 
 **1.** What makes a Parquet file part of a Delta table version?
 - A. Being in the table directory
@@ -1337,9 +1506,9 @@ ALTER TABLE main.events.clicks_lc RENAME TO main.events.clicks;
 - C. `delete` and `insert`
 - D. `merge`
 
-## Answers
+### Answers
 
-<details>
+<details markdown="1">
 <summary>Show answers</summary>
 
 1. **B** — The log, not the directory contents, defines table membership.
@@ -1357,13 +1526,13 @@ ALTER TABLE main.events.clicks_lc RENAME TO main.events.clicks;
 
 ---
 
-# Scenario-based problems
+## Scenario-based problems
 
-## Scenario 1 — Nightly MERGE grows from 10 minutes to 3 hours (Debugging)
+### Scenario 1 — Nightly MERGE grows from 10 minutes to 3 hours (Debugging)
 
 **Symptoms.** `MERGE INTO silver.orders t USING updates s ON t.order_id = s.order_id` runs nightly against a 15 TB table with ~2M updated rows (0.01% of the table). Run time grew steadily from 10 min to 3 h as the table grew. The Spark UI shows pass 1 scanning all files and pass 2 rewriting ~85% of files. Table is unpartitioned and unclustered; `order_id` is a random UUID-like key; rows touched are spread across all files.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 Cause: no file-level pruning on `order_id` (random keys; every file's min/max spans the domain), so pass 1 scans everything and pass 2 rewrites every file containing at least one updated row (almost all).
@@ -1385,9 +1554,11 @@ WHEN MATCHED THEN UPDATE SET *
 WHEN NOT MATCHED THEN INSERT *;
 ```
 Validate with `DESCRIBE HISTORY` operation metrics: `numTargetFilesRemoved`, `numTargetRowsCopied`, `scanTimeMs`, `rewriteTimeMs`.
+
+**Correctness warning about fix 1.** Adding `t.order_date >= ...` to `ON` changes the meaning of the merge, not just its speed. An update for an order older than 30 days no longer matches, so it falls into `WHEN NOT MATCHED THEN INSERT` and creates a **duplicate** order. Apply the date bound only if the business rule truly guarantees that late updates never happen, or route out-of-window updates to a separate, slower merge (or a quarantine table). The same filter on the source side (`s.order_date >= ...`) is not a replacement either, because it doesn't prune the target.
 </details>
 
-## Scenario 2 — Coding: dedup and idempotent upsert from a replayable source (Coding)
+### Scenario 2 — Coding: dedup and idempotent upsert from a replayable source (Coding)
 
 **Problem.** A bronze table `bronze.orders_events(order_id, status, amount, event_ts, ingest_id)` receives duplicate and out-of-order events. Write a function that upserts into `silver.orders(order_id, status, amount, event_ts)` so that: (1) only the latest event per `order_id` in the batch is applied, (2) an older event never overwrites a newer one already in silver, (3) events with `status = 'CANCELLED_DELETE'` delete the row, (4) the function is safe to retry.
 
@@ -1402,7 +1573,7 @@ def upsert_orders(batch_df, batch_id):
     pass
 ```
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 ```python
@@ -1432,11 +1603,11 @@ def upsert_orders(batch_df, batch_id):
 Reasoning: dedup guarantees one source row per key (avoids the multiple-match error); `s.event_ts > t.event_ts` (strict) prevents stale events overwriting newer data and makes replays no-ops for updates; the delete clause is guarded likewise (`>=` so a delete at the same timestamp wins); unmatched deletes do not insert phantom rows. Retrying the same batch produces the same final state because every clause is conditional on event time. Use it with `foreachBatch` (`.option("checkpointLocation", ...)`). A caveat: a delete followed by a late-arriving older update re-inserts the row (since no match exists); if that matters, keep a tombstone (soft delete flag) rather than physically deleting.
 </details>
 
-## Scenario 3 — Accidental delete discovered 3 days later (Recovery)
+### Scenario 3 — Accidental delete discovered 3 days later (Recovery)
 
 **Symptoms.** A developer ran `DELETE FROM gold.revenue WHERE region IS NULL` intending a different table; discovered 3 days later after dashboards dropped. In the meantime, daily appends and one `OPTIMIZE` ran. Table retention settings are defaults. Business wants the deleted rows back but must keep the 3 days of new data.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 1. Find the bad commit: `DESCRIBE HISTORY gold.revenue` -> version V with `operation = DELETE`, predicate `region IS NULL`, `numDeletedRows`.
@@ -1454,11 +1625,11 @@ WHEN NOT MATCHED THEN INSERT *;
 5. Act quickly: `VACUUM` after day 7 would make recovery impossible. Prevent recurrence: restrict `MODIFY` privilege in Unity Catalog, protect critical tables with `delta.appendOnly` where applicable, require PR review for DML scripts, keep `DEEP CLONE` backups, and consider longer `deletedFileRetentionDuration` for gold tables.
 </details>
 
-## Scenario 4 — Streaming job fails after an upstream "fix" (Debugging)
+### Scenario 4 — Streaming job fails after an upstream "fix" (Debugging)
 
 **Symptoms.** A Structured Streaming job reading `bronze.events` (Delta) failed overnight: "Detected a data update (for example part-0000...) in the source table at version 812. This is currently not supported." Upstream team ran a one-off `UPDATE` to correct a field. The stream must continue with minimal data loss and no reprocessing of the entire table.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 The update commit rewrote files with `dataChange=true`, which the append-only streaming source refuses to process (it cannot tell new rows from rewritten ones).
@@ -1471,7 +1642,7 @@ Options:
 After switching, keep the same checkpoint location (the option changes affect the reading behaviour but the checkpointed offsets remain valid for `skipChangeCommits`; switching to CDF requires a new checkpoint or `startingVersion` and a one-time reconciliation).
 </details>
 
-## Scenario 5 — Coding: replaceWhere reload with validation (Coding)
+### Scenario 5 — Coding: replaceWhere reload with validation (Coding)
 
 **Problem.** A daily job reloads `events` for date `D` from a corrected source. The table is clustered (not partitioned) and receives concurrent appends for other dates from a streaming job. Implement an idempotent, atomic reload that cannot write rows outside `D`, and verify that concurrent streaming appends do not break it.
 
@@ -1483,7 +1654,7 @@ def reload_day(spark, d: str, src_df):
     pass
 ```
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 ```python
@@ -1503,11 +1674,11 @@ def reload_day(spark, d: str, src_df):
 Reasoning: `replaceWhere` makes the delete and insert one commit, so readers never see an empty day; it validates that all written rows satisfy the predicate (constraint check, default on), and re-running yields the same final state (idempotent). Concurrent streaming appends for *other* dates are blind appends of files that cannot match `event_date = D`; Delta's conflict check evaluates the reload's read predicate against concurrently added files' partition/stats information; with a clustered table, the check is stats-based, so appended files whose date range includes `D` could trigger `ConcurrentAppendException`. Mitigations: catch `ConcurrentAppendException` and retry (appends of other dates will pass on retry), run the reload while the stream is paused, or ensure the streaming job writes only recent dates beyond `D`. If the table is partitioned by `event_date`, conflict detection is exact and concurrent appends to other partitions never conflict. Under `WriteSerializable`, appends rarely conflict with such overwrites; verify via commit info.
 </details>
 
-## Scenario 6 — Storage cost spike after enabling CDF and deletion vectors (Cost/Design)
+### Scenario 6 — Storage cost spike after enabling CDF and deletion vectors (Cost/Design)
 
 **Symptoms.** A 40 TB table receiving heavy daily `MERGE`s grew by 25% in a month after enabling CDF and DVs; no data growth in the source. Time-travel retention was set to 90 days "for audit".
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 Contributors: (1) 90-day `deletedFileRetentionDuration` retains every rewritten file for 90 days (copy-on-write churn can multiply storage); (2) CDF writes change files for each `MERGE` (`_change_data/`) retained until vacuumed; (3) DV files and un-purged soft-deleted rows add overhead until `OPTIMIZE`/`PURGE`; (4) `OPTIMIZE` rewrites create more tombstoned files.
@@ -1517,7 +1688,39 @@ Actions: quantify with `DESCRIBE DETAIL` (live size) vs actual storage size (clo
 
 ---
 
-# References
+## Prevent a late update from reviving a deletion
+
+A delete at source version 12 precedes a delayed update from version 11. Physically removing the target row also removes the comparison point for a later MERGE. Keep a tombstone with the latest version until the replay horizon has passed. This model assumes a unique source order per key.
+
+```python
+state = {}
+for key, version, value in [("A", 12, None), ("A", 11, "old")]:
+    if key not in state or version > state[key][0]:
+        state[key] = (version, value)
+print(state)
+print([k for k, (_, v) in state.items() if v is not None])
+```
+
+```text
+{'A': (12, None)}
+[]
+```
+
+## Review questions
+
+**1. Why deduplicate each source batch first?**
+
+Multiple source rows could match the same target. Pick the latest complete state deterministically and quarantine conflicting ties.
+
+**2. Can you use the Delta commit version as source order?**
+
+A delayed delivery can commit later. Keep the producer sequence separately from the order of table commits.
+
+**3. What else determines whether an old snapshot is readable?**
+
+Its log history and referenced files must remain available. Test restoration against the oldest promised snapshot before reducing retention.
+
+## References
 
 - Delta Lake documentation (open source): https://docs.delta.io/
 - Delta Lake protocol specification (GitHub): https://github.com/delta-io/delta/blob/master/PROTOCOL.md

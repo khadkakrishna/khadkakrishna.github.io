@@ -107,6 +107,19 @@ handle(evt)
 handle(evt)                        # duplicate delivery is ignored
 ```
 
+## Detect a semantic schema break
+
+An integer price field survives a type check when its unit changes. Require an explicit unit and reject ambiguous events before aggregation. Persist the original event for controlled replay.
+
+```python
+events = [{"amount": 125, "unit": "cents"}, {"amount": 125}]
+print([e["amount"] for e in events if e.get("unit") == "cents"])
+```
+
+```text
+[125]
+```
+
 ## Common Interview Questions
 
 - How do you handle schema evolution in an event-driven architecture without breaking existing consumers?
@@ -120,6 +133,16 @@ handle(evt)                        # duplicate delivery is ignored
 - **Confluent Platform and Kafka:** Confluent Schema Registry is the industry standard for managing Avro, Protobuf, and JSON Schema in Kafka-based architectures. Companies like LinkedIn, Uber, and Netflix use it to enforce schema compatibility across thousands of event topics.
 - **Amazon EventBridge:** AWS EventBridge uses event schema registries and the CloudEvents-inspired event format to route events between AWS services, SaaS applications, and custom applications with schema discovery and validation.
 - **Shopify's event-driven architecture:** Shopify publishes domain events for order, product, and customer changes that power their webhook system and third-party app ecosystem. Their event contracts define the schema and delivery semantics that thousands of app developers depend on.
+
+## Review questions
+
+**1. Why avoid defaulting the missing unit?**
+
+Two producers may interpret the same value a hundredfold differently.
+
+**2. How can a migration preserve history?**
+
+Version the schema, retain the old conversion and test replay from both versions against a shared fixture.
 
 ## Useful Links
 

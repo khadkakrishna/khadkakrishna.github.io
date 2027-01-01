@@ -42,9 +42,9 @@
 
 ---
 
-# Core concepts
+## Core concepts
 
-## 1. Databricks SQL Overview
+### 1. Databricks SQL Overview
 
 Databricks SQL (DBSQL) is the data-warehousing product on the lakehouse: ANSI-oriented SQL, SQL warehouses (compute), a query editor, dashboards, alerts, JDBC/ODBC/REST/connector endpoints, and governance via Unity Catalog. Data stays in open formats (Delta/Parquet, Iceberg via UC) in your cloud storage.
 
@@ -62,7 +62,7 @@ Databricks SQL (DBSQL) is the data-warehousing product on the lakehouse: ANSI-or
                  └──────────► your object storage (Delta/Parquet) ◄──┘
 ```
 
-### What is different from running SQL on an all-purpose cluster?
+#### What is different from running SQL on an all-purpose cluster?
 
 | Aspect | All-purpose / job cluster | SQL warehouse |
 |---|---|---|
@@ -74,7 +74,7 @@ Databricks SQL (DBSQL) is the data-warehousing product on the lakehouse: ANSI-or
 | Caching | Disk/Delta cache | Disk cache + result cache + (serverless) additional caching layers |
 | Typical user | Engineer | Analyst, BI tools |
 
-### Key features to know
+#### Key features to know
 
 - **SQL Statement Execution API** (`/api/2.0/sql/statements`): submit SQL over REST, poll or wait up to `wait_timeout` (5-50 s), fetch results in `INLINE` or `EXTERNAL_LINKS` (presigned URLs, up to 100 GiB per result, arrow/csv/json formats, suitable for large extracts).
 - **Databricks SQL connectors**: Python (`databricks-sql-connector`), Node.js, Go, JDBC, ODBC, plus SQLAlchemy and dbt (`dbt-databricks`).
@@ -106,15 +106,15 @@ with sql.connect(server_hostname=os.environ["DBX_HOST"],
 
 Prefer OAuth (U2M for people, M2M with service principals for automation) over personal access tokens in production.
 
-### ANSI mode
+#### ANSI mode
 
 DBSQL runs with ANSI SQL semantics enabled by default (`spark.sql.ansi.enabled = true`): invalid casts and arithmetic overflow raise errors rather than returning NULL. Use `try_cast`, `try_divide`, `try_to_timestamp` for tolerant behaviour. Note that open-source Spark 3.5 defaults ANSI **off**; Spark 4.0 defaults it **on**.
 
 ---
 
-## 2. SQL Warehouses
+### 2. SQL Warehouses
 
-### Types
+#### Types
 
 | Type | Compute location | Start time | Photon | Intelligent features | Typical use |
 |---|---|---|---|---|---|
@@ -124,7 +124,7 @@ DBSQL runs with ANSI SQL semantics enabled by default (`spark.sql.ansi.enabled =
 
 Serverless pricing bundles infrastructure into the DBU rate (no separate cloud VM bill), so compare total cost, not DBU price alone. Serverless requires the workspace region to support it and may require network configuration (Network Connectivity Configurations / private endpoints) for accessing storage and databases behind firewalls.
 
-### Sizing: T-shirt sizes
+#### Sizing: T-shirt sizes
 
 Sizes from 2X-Small to 4X-Large (and larger in some regions). Each step roughly **doubles** the compute (and DBU rate). Cluster size = vertical scale (how fast one query runs, how big a working set / shuffle fits). Min/max clusters = horizontal scale (how many concurrent queries run).
 
@@ -142,29 +142,29 @@ Sizes from 2X-Small to 4X-Large (and larger in some regions). Each step roughly 
 
 (Figures from public pricing/sizing documentation as I recall them; check the current table, they vary by cloud and warehouse type.)
 
-### Scale up vs. scale out
+#### Scale up vs. scale out
 
 - **Slow single query** (large scans, big joins/shuffles, spilling): scale **up** (bigger size). Query runtime scales sub-linearly but often near-linear for scan-bound work.
 - **Queueing / many concurrent users**: scale **out** (increase max clusters). Each cluster handles a fixed number of concurrent queries (about 10 per cluster as a long-standing figure; serverless IWM adapts dynamically; verify).
 - **Cost rule of thumb:** doubling the size doubles the DBU rate; if the query then finishes in half the time or less, cost is equal while latency improves. So for scan-bound queries, bigger can be *free or cheaper* than smaller.
 
-### Autoscaling and queueing
+#### Autoscaling and queueing
 
 Scaling decisions are based on queue depth and query load. When all clusters are saturated queries wait in the queue (visible in Query History as "Waiting in queue" / "Scheduling" time). Scale-out adds a cluster when queries wait; scale-in removes clusters after sustained low load. With serverless, Intelligent Workload Management predicts query cost to admit and scale faster and can run small queries alongside heavy ones.
 
 Configuration (UI/API/Terraform): `min_num_clusters` (default 1), `max_num_clusters` (default 1), `auto_stop_mins`, `enable_photon`, `enable_serverless_compute`, `warehouse_type` (`CLASSIC`|`PRO`), `spot_instance_policy` (classic/pro: `COST_OPTIMIZED` default or `RELIABILITY_OPTIMIZED`), `channel` (`CHANNEL_NAME_CURRENT` vs `PREVIEW`), `tags`.
 
-### Auto-stop
+#### Auto-stop
 
 `auto_stop_mins`: default 10 minutes for classic/pro (UI default), serverless can go as low as 1 minute (UI default 10; API accepts 0 to disable on non-serverless). Because serverless starts in seconds, aggressive auto-stop (1-5 min) is cost-optimal; for classic, restart latency of several minutes pushes you to a longer idle window or a dedicated always-on warehouse for latency-sensitive dashboards.
 
-### Caches
+#### Caches
 
 1. **Result cache**: identical query text + same underlying data version + same user permissions returns instantly (local per-cluster cache; serverless extends with a remote result cache that survives restarts for a period). Invalidated when underlying tables change. Disable for benchmarking: `SET use_cached_result = false;`.
 2. **Disk (Delta/IO) cache**: caches Parquet data on local NVMe SSDs on workers; helps repeated scans. Lost when the cluster stops.
 3. Photon/Spark in-memory caching is not typically used by DBSQL users directly.
 
-### Programmatic creation
+#### Programmatic creation
 
 ```python
 # Databricks SDK for Python
@@ -201,7 +201,7 @@ resource "databricks_sql_endpoint" "bi" {
 }
 ```
 
-### Warehouse design guidance
+#### Warehouse design guidance
 
 - Separate warehouses by **workload class and cost owner**: BI/dashboards (scale-out, short queries), ETL/ELT SQL (scale-up, long queries, no queueing tolerance), ad-hoc exploration (small, tight limits). Mixing makes one heavy query evict latency-sensitive ones and destroys cost attribution.
 - **Serverless for interactive**; classic/pro only if serverless is unavailable or for steady 24x7 loads where reserved capacity pricing wins (compare).
@@ -212,9 +212,9 @@ resource "databricks_sql_endpoint" "bi" {
 
 ---
 
-## 3. Query Editor and Dashboards
+### 3. Query Editor and Dashboards
 
-### Editor features
+#### Editor features
 
 - Multi-tab editor with autocomplete from Unity Catalog metadata, AI assistant (Databricks Assistant) for explain/fix/generate (verify exact features), query snippets, formatting, version history, `EXPLAIN` and profile links.
 - **Parameters**: `:name` markers produce widgets; types include text, number, date, date range, dropdown (static or query-based), multi-select. Typed parameters (date) avoid injection and quoting issues. Use `IDENTIFIER(:table_name)` for parameterised object names:
@@ -225,7 +225,7 @@ SELECT * FROM IDENTIFIER(:catalog || '.' || :schema || '.orders') WHERE order_da
 
 - Saved queries are workspace objects (in the workspace file tree, ACL'd), exportable as `.dbsql` files and manageable via Git folders and Databricks Asset Bundles (bundles support dashboards as `.lvdash.json`, queries, alerts, warehouses).
 
-### Dashboards
+#### Dashboards
 
 Two generations:
 
@@ -239,7 +239,7 @@ Two generations:
 
 **Publish credentials matter:** with *embedded credentials* viewers see data as the publisher (viewers need no table access, but row/column-level policies evaluate for the publisher: a common data-leak vector). With *viewer credentials* each viewer's own permissions (and row filters/masks) apply, and each viewer needs warehouse + data access. For sensitive data use viewer credentials.
 
-### Dashboard performance patterns
+#### Dashboard performance patterns
 
 - One dataset query per widget with heavy joins re-executes per refresh: precompute with **materialized views**/Gold tables; keep dashboard datasets simple selects with filters pushed to the warehouse.
 - Use a **dedicated warehouse** with auto-stop tuned to schedule; scheduled refresh on a cron keeps the result cache warm: viewers then hit the cache.
@@ -247,21 +247,21 @@ Two generations:
 - Parameters change the query text and therefore bypass result cache unless the same values are used again.
 - Row limit: query results displayed are capped (about 64,000 rows in the UI for display; the engine can return more via API/export, verify).
 
-### Alerts
+#### Alerts
 
 SQL alerts evaluate a query on a schedule and trigger when a value crosses a threshold; notify email/Slack/webhook/PagerDuty destinations (notification destinations managed by admin). Design: alert queries should return one row/one metric; set a "when triggered, send" frequency to avoid alert fatigue; use the cheapest warehouse (serverless 2X-Small) since alert queries are tiny.
 
-### Scheduling
+#### Scheduling
 
 Schedule refresh at query, dashboard (AI/BI: schedule with subscriptions), or via a Workflow SQL task (preferred for dependency on pipeline completion: refresh dashboards *after* the Gold job rather than at a fixed clock time).
 
 ---
 
-## 4. Photon Engine
+### 4. Photon Engine
 
 Photon is a native vectorised query engine written in C++, plugged into Spark's planner/executor as a drop-in replacement for parts of physical plans. It is the engine of SQL warehouses and is available on clusters via Photon runtime/`runtime_engine = PHOTON`.
 
-### How it integrates
+#### How it integrates
 
 ```
  SQL/DataFrame -> Catalyst (logical opt) -> physical plan (JVM Spark operators)
@@ -274,7 +274,7 @@ Photon is a native vectorised query engine written in C++, plugged into Spark's 
 - Vectorised, columnar batches processed with SIMD-friendly loops, runtime-adaptive (e.g., adapts to data sparsity, type specialisation), designed to avoid JVM GC overhead (memory is off-heap, managed natively).
 - Query planning, optimisation (Catalyst, AQE), scheduling remain Spark; Photon changes *execution* of tasks.
 
-### Where Photon helps most
+#### Where Photon helps most
 
 | Workload | Typical gain | Notes |
 |---|---|---|
@@ -289,7 +289,7 @@ Photon is a native vectorised query engine written in C++, plugged into Spark's 
 
 Photon bills at a higher DBU multiplier on clusters (~2x DBU rate on jobs/all-purpose compute), so it pays off when the speedup exceeds the multiplier (typical for SQL/ETL). SQL warehouses always use Photon with pricing built in.
 
-### Practical checks
+#### Practical checks
 
 ```sql
 EXPLAIN FORMATTED
@@ -309,7 +309,7 @@ Engine-level notes:
 - For ML/Python-heavy pipelines Photon gives no benefit; use standard runtime to save the multiplier.
 - Spark 4.x/OSS: Photon is proprietary. OSS alternatives (Velox via Gluten, DataFusion Comet, RAPIDS for GPUs) exist but are not Databricks features.
 
-### Photon vs. standard Spark engine (mental model)
+#### Photon vs. standard Spark engine (mental model)
 
 | | Standard Spark (JVM, Tungsten whole-stage codegen) | Photon |
 |---|---|---|
@@ -321,9 +321,9 @@ Engine-level notes:
 
 ---
 
-## 5. Query History and Performance Insights
+### 5. Query History and Performance Insights
 
-### Query History
+#### Query History
 
 UI and API (`/api/2.0/sql/history/queries`) listing queries run on SQL warehouses (and, with the unified view, serverless notebook/jobs queries; verify), with filters by user, warehouse, status, duration, statement type. Per query: text, duration breakdown (scheduling/queue, compilation/planning, execution, result fetch), rows read/returned, bytes read, spill, **cache hit**, Photon %, and a link to the **Query Profile**.
 
@@ -352,7 +352,7 @@ Interpreting the breakdown:
 | Execution | Real work | Look at profile |
 | Result fetch | Huge result to client | Reduce rows; use external links / CTAS |
 
-### Query Profile
+#### Query Profile
 
 A DAG of operators with per-node metrics: time spent, rows, memory peak, spill (`spill size`), files/bytes read and pruned, "cloud storage request count", join types, and "top operators by time". What to look for:
 
@@ -364,7 +364,7 @@ A DAG of operators with per-node metrics: time spent, rows, memory peak, spill (
 6. **Cache hits** and "remote result cache".
 7. Many tiny tasks / small files read: "number of files" high with small bytes.
 
-### Performance Insights patterns
+#### Performance Insights patterns
 
 - **Low cache, high bytes read** repeated queries: result/disk cache not leveraged; use stable query text; dashboards on schedule.
 - **Full scans on selective filters**: add clustering on the filter column; check statistics columns (first 32 columns) and data types (filters on `STRING` dates with functions defeat stats).
@@ -374,7 +374,7 @@ A DAG of operators with per-node metrics: time spent, rows, memory peak, spill (
 - **Stale statistics**: run `ANALYZE TABLE t COMPUTE STATISTICS FOR ALL COLUMNS` (or rely on predictive optimization automatic stats) so the optimizer picks the right join strategy; Databricks also keeps file-level stats from Delta writes. Join reordering/broadcast decisions depend on table-level stats (`spark.sql.cbo.enabled`, `spark.sql.cbo.joinReorder.enabled` are CBO flags; AQE handles broadcast switching at runtime).
 - **Too many concurrent heavy queries** leading to queueing: IWM/serverless or separate warehouses.
 
-### Programmatic access
+#### Programmatic access
 
 ```python
 import requests, os
@@ -390,7 +390,7 @@ Parameter names above follow the public API (`max_results`, `include_metrics`, `
 
 ---
 
-## 6. Materialized Views and Streaming Tables
+### 6. Materialized Views and Streaming Tables
 
 Both are **Unity Catalog managed objects whose refresh is run by a serverless Lakeflow Declarative Pipeline** (an automatically created pipeline per object when created from DBSQL). They are the SQL-first interface to declarative pipelines.
 
@@ -403,7 +403,7 @@ Both are **Unity Catalog managed objects whose refresh is run by a serverless La
 | Use case | Ingestion, append-heavy ETL, Bronze/Silver | Aggregations, joins, Gold, BI acceleration |
 | Joins | Stream-static (static side snapshot at update time) | Full joins (inner/outer), re-evaluated incrementally |
 
-### Streaming table
+#### Streaming table
 
 ```sql
 CREATE OR REFRESH STREAMING TABLE main.bronze.orders_raw
@@ -427,7 +427,7 @@ Notes:
 - Ownership: the creator owns it; refresh runs as the owner. Query it with any warehouse. Only the owner/MANAGE users refresh (grant `REFRESH` privilege via UC, verify).
 - Outside DBSQL: streaming tables defined in pipelines (Python/SQL) have the same semantics; DBSQL gives each its own hidden pipeline.
 
-### Materialized view
+#### Materialized view
 
 ```sql
 CREATE MATERIALIZED VIEW main.gold.daily_revenue
@@ -462,7 +462,7 @@ Rules of thumb:
 - Compute for refresh: **serverless**. Cost shows in billing with `billing_origin_product = 'DLT'` (pipelines) and `usage_metadata.dlt_pipeline_id` (verify the exact attribution columns).
 - `SCHEDULE` vs. orchestrating refresh from a Workflow task (`REFRESH` as a SQL task) so refresh happens right after upstream ingestion.
 
-### ST vs MV decision
+#### ST vs MV decision
 
 | Need | Choose |
 |---|---|
@@ -472,15 +472,15 @@ Rules of thumb:
 | Low-latency (seconds) streaming | Pipelines/Structured Streaming with continuous mode; ST scheduled refresh is micro-batch-on-demand |
 | Full control, merge semantics | Plain Delta table + `MERGE` job |
 
-### Metric views and views
+#### Metric views and views
 
 Plain **views** are logical (query expanded at read time; security via UC). **Dynamic views** add security logic. **Metric views** (UC metric views, YAML-defined measures/dimensions, verify GA status) provide governed semantic-layer definitions for BI. Prefer MVs when you need to *pay compute once* and read many times.
 
 ---
 
-## 7. BI Tool Integration
+### 7. BI Tool Integration
 
-### Connectivity options
+#### Connectivity options
 
 | Method | Notes |
 |---|---|
@@ -491,7 +491,7 @@ Plain **views** are logical (query expanded at read time; security via UC). **Dy
 | SQL connectors/REST | Python/Go/Node.js, SQL Statement API |
 | Delta Sharing | Cross-org BI sharing (Power BI Delta Sharing connector) |
 
-### Authentication
+#### Authentication
 
 | Method | Use |
 |---|---|
@@ -502,7 +502,7 @@ Plain **views** are logical (query expanded at read time; security via UC). **Dy
 
 **Identity propagation matters for security**: if every dashboard uses a shared service principal, Unity Catalog row filters and masks see only that principal. Use SSO (user-level identity) where per-user security is required, and check each tool's "run as" / data-source credential semantics (e.g., Power BI gateway or Service credentials, Tableau Server embedded credentials).
 
-### Import vs. DirectQuery / Live
+#### Import vs. DirectQuery / Live
 
 | | Import / Extract | DirectQuery / Live |
 |---|---|---|
@@ -514,7 +514,7 @@ Plain **views** are logical (query expanded at read time; security via UC). **Dy
 
 Mixed: **Power BI composite models/aggregations**, Tableau extracts for big dashboards plus live for drill-through. For DirectQuery/Live to be pleasant: serve from **Gold star schemas or MVs**, define primary/foreign key constraints (informational, `RELY`) so BI tools and the optimiser can use them, keep result sets small, cluster on the dashboard filter columns, use a dedicated serverless warehouse with `max_clusters` for concurrency.
 
-### Tuning tips
+#### Tuning tips
 
 - Cloud fetch (large result transfer via cloud storage links) is enabled in Databricks drivers by default for large results: network egress rules must permit access to the storage URLs from the BI server.
 - Set `UseNativeQuery=1` (ODBC/JDBC option, driver-specific; verify) when generating custom SQL to avoid driver rewrites, or use "Initial SQL"/`SET` statements for session settings.
@@ -534,20 +534,20 @@ PK columns must be `NOT NULL`. `RELY` tells the optimiser it may trust the const
 
 ---
 
-## 8. Cost Attribution and Usage Monitoring
+### 8. Cost Attribution and Usage Monitoring
 
-### Cost model recap
+#### Cost model recap
 
 - **DBU** (Databricks Unit): normalised unit of processing per hour; price/DBU depends on SKU (SQL Classic/Pro/Serverless, Jobs, All-purpose, DLT tiers, Model Serving, etc.), cloud, region and plan.
 - Classic/Pro warehouses: DBUs (Databricks) + cloud VM/storage/network (cloud provider).
 - Serverless: single bill (DBUs include infrastructure).
 - Storage and egress are billed by the cloud provider.
 
-### Tagging
+#### Tagging
 
 Tag hierarchy: **custom tags** on warehouses/clusters/pools/jobs, **budget policies** (serverless attribution; policy tags are applied to serverless usage), and **default tags** (`Vendor`, `Creator`, `ClusterName`, `ClusterId`, `RunName`, `JobId` etc.). Tags flow into `system.billing.usage.custom_tags` and to the cloud bill for classic compute (cloud tags on VMs). Enforce tags with **cluster policies** (fixed/required tag values) and with budget policies for serverless.
 
-### System tables
+#### System tables
 
 ```sql
 -- DBU consumption by warehouse and day, with list-price cost estimate
@@ -577,11 +577,11 @@ Relevant system tables (names as documented; availability varies, enable via the
 
 Caveats: list price != your negotiated price; usage records for some products lag several hours; classic compute cloud costs are not in `system.billing` (join with cloud cost exports via tags).
 
-### Query-level attribution
+#### Query-level attribution
 
 Combine `system.query.history` (duration, user, warehouse) with warehouse DBU/hour to allocate warehouse cost to users/queries proportionally to execution time (approximation; idle time and shared scale-out cost need an allocation policy such as proportional or "idle goes to the owner team").
 
-### Controls
+#### Controls
 
 - **Budgets** (account console) with alerts at thresholds; budget policies for serverless.
 - Auto-stop, statement timeouts, max clusters caps, restrict warehouse creation (entitlement `allow-sql-analytics-access`, `CAN_MANAGE` limited).
@@ -590,7 +590,7 @@ Combine `system.query.history` (duration, user, warehouse) with warehouse DBU/ho
 
 ---
 
-## 9. Row-level Security and Column Masking
+### 9. Row-level Security and Column Masking
 
 Unity Catalog fine-grained access control, in increasing order of power and maintenance cost:
 
@@ -602,7 +602,7 @@ Unity Catalog fine-grained access control, in increasing order of power and main
 | **Column masks** | `ALTER TABLE ... ALTER COLUMN c SET MASK fn [USING COLUMNS (...)]` | On the table | Function returns same type as column |
 | **ABAC policies** | Tag-driven policies (e.g., all columns tagged `pii=ssn` masked for group X) (verify GA) | Catalog/schema/table scope | Central policy, no per-table DDL |
 
-### Row filter
+#### Row filter
 
 ```sql
 -- mapping table: which user/group sees which region
@@ -620,7 +620,7 @@ ALTER TABLE main.silver.sales SET ROW FILTER main.gov.rf_region ON (region);
 ALTER TABLE main.silver.sales DROP ROW FILTER;
 ```
 
-### Column mask
+#### Column mask
 
 ```sql
 CREATE OR REPLACE FUNCTION main.gov.mask_ssn(ssn STRING)
@@ -637,7 +637,7 @@ RETURN CASE WHEN is_account_group_member('hr') OR dept = 'public' THEN salary EL
 ALTER TABLE main.silver.employees ALTER COLUMN salary SET MASK main.gov.mask_salary USING COLUMNS (dept);
 ```
 
-### Dynamic view
+#### Dynamic view
 
 ```sql
 CREATE OR REPLACE VIEW main.gold.sales_v AS
@@ -648,7 +648,7 @@ FROM main.silver.sales
 WHERE is_account_group_member('global') OR region = 'EMEA';
 ```
 
-### Behaviour and caveats
+#### Behaviour and caveats
 
 - Filters and masks are evaluated **at query time using the invoking user's identity** (`current_user()`, `is_account_group_member()`; avoid `is_member()` which is workspace-group scoped). They are applied to every query on the table, including MVs/views built on top (the definer vs. invoker semantics differ; the view owner's privileges apply to the base table for views, but a row filter on the base table still evaluates for the *querying* user in current UC behaviour; verify for your scenario and test with a test principal).
 - Performance: the function is inlined into the plan. Avoid expensive subqueries (join to a small mapping table is OK, ensure it is small/broadcastable). Masks that call external functions or Python UDFs are slow. Row filters can inhibit some optimisations (e.g., data skipping works if the function reduces to simple predicates; complex logic leads to full scans).
@@ -660,7 +660,7 @@ WHERE is_account_group_member('global') OR region = 'EMEA';
 
 ---
 
-## 10. Query Federation
+### 10. Query Federation
 
 **Lakehouse Federation** lets you query external databases and catalogs from Unity Catalog without ETL, via a **connection** (credentials + host) and a **foreign catalog** (mirrors the external database as a UC catalog).
 
@@ -674,7 +674,7 @@ WHERE is_account_group_member('global') OR region = 'EMEA';
 
 Supported (verify current list): MySQL, PostgreSQL, Microsoft SQL Server, Azure SQL, Oracle, Amazon Redshift, Snowflake, Google BigQuery, Teradata, Azure Synapse, Salesforce Data Cloud, Databricks (another workspace), and **catalog federation** to Hive Metastore, AWS Glue, Iceberg REST catalogs (reading files directly in cloud storage rather than via the remote engine).
 
-### Setup
+#### Setup
 
 ```sql
 CREATE CONNECTION pg_conn TYPE postgresql
@@ -693,7 +693,7 @@ GROUP BY ALL;
 
 Privileges: `CREATE CONNECTION` on the metastore, `USE CONNECTION`, `CREATE FOREIGN CATALOG` on the connection, then normal UC grants on the foreign catalog (governance, lineage, audit apply). Compute: SQL warehouses Pro/Serverless and UC-enabled clusters on recent DBR (classic SQL warehouse is not supported for federation in many docs: verify). Network: the compute plane must reach the database (serverless needs NCC/private connectivity).
 
-### Pushdown
+#### Pushdown
 
 The connector pushes **filters, projections, limits, and in newer versions aggregates, joins (same-source), sorts, and some functions** down to the source as generated SQL; what is pushed depends on the connector. View it in `EXPLAIN` (the scan node shows `PushedFilters`, `RemoteSql`). Not pushed items run in Databricks after transferring rows. Practical consequences:
 
@@ -717,7 +717,7 @@ Also related: **Delta Sharing** (open protocol for sharing Delta tables to other
 
 ---
 
-# Deep-dive Q&A
+## Deep-dive Q&A
 
 **Q1. (Intermediate) A dashboard query takes 40 s on a Small warehouse. Should you move to a Large? Walk through the decision.**
 Do not guess; read the Query Profile first. If time is dominated by scan with large `bytes read`, no spill, and good parallelism, scaling up usually shortens runtime near-linearly (for example Small at about 12 DBU/h to Large at about 40 DBU/h is roughly 3.3x the cost rate for about 3.3x the compute) so cost per query can stay flat or drop. If the profile shows poor file pruning (reading 95% of files for a selective filter), fix layout (clustering/Z-order, non-sargable predicate) instead: the bytes shouldn't be read at all. If time is waiting in queue, scale out (max clusters), not up. If it spills in a join/aggregation, scale up (more memory per cluster) or reduce cardinality. Test with `SET use_cached_result = false` to avoid cache distortion.
@@ -797,9 +797,9 @@ Admission limits concurrent queries per cluster independent of CPU (classic: fix
 
 ---
 
-# Worked examples
+## Worked examples
 
-## Example A — Designing the serving layer for a sales dashboard (MV + clustering + serverless)
+### Example A — Designing the serving layer for a sales dashboard (MV + clustering + serverless)
 
 Problem: A dashboard on `main.silver.orders` (6 B rows, 4 TB) joins to customers and aggregates revenue by day/region/segment; 200 users hit it at 09:00. Each load runs 25-60 s on a Medium warehouse and queues.
 
@@ -833,7 +833,7 @@ What happens under the hood:
 3. A 09:00 stampede with 200 viewers issues ~1000 small queries; result cache serves repeats with identical parameters; scale-out to 3 clusters absorbs concurrency.
 4. `COUNT(DISTINCT customer_id)` limits incremental refresh capability (distinct aggregates are not additive across groups, often forcing recompute for affected groups or fully); if refresh falls back to `FULL_RECOMPUTE`, replace by `approx_count_distinct` or compute customers in a separate MV. Verify technique after a refresh.
 
-## Example B — Cost attribution report and anomaly alert
+### Example B — Cost attribution report and anomaly alert
 
 ```sql
 -- Daily DBU by team tag with 7-day trailing average and anomaly flag
@@ -857,7 +857,7 @@ WHERE usage_date = current_date() - INTERVAL 1 DAY AND is_spike AND dbus > 100;
 
 Configure a SQL Alert on `spiking_teams > 0`, evaluated daily at 09:00 on a serverless 2X-Small warehouse, notifying the FinOps channel. Under the hood: system tables are Delta tables managed by Databricks; usage rows appear with a few hours of latency, hence evaluating *yesterday* in the morning; `UNTAGGED` surfaces policy gaps, which should be closed with cluster policies (mandatory `team` tag) and budget policies for serverless.
 
-## Example C — Row filter + column mask with a governed mapping table
+### Example C — Row filter + column mask with a governed mapping table
 
 ```sql
 CREATE TABLE main.gov.user_region (user_group STRING, region STRING);
@@ -880,7 +880,7 @@ Testing: run as a member of `sales_emea` only: `SELECT region, email FROM main.s
 
 ---
 
-# Cheat sheet
+## Cheat sheet
 
 | Area | Item | Detail |
 |---|---|---|
@@ -913,7 +913,7 @@ Testing: run as a member of `sales_emea` only: `SELECT region, email FROM main.s
 
 ---
 
-# Quiz
+## Quiz
 
 **1.** A single large aggregation query spills to disk on a Medium warehouse and nothing is queued. Best first action?
 A. Increase max clusters. B. Increase warehouse size. C. Decrease auto-stop. D. Enable result cache.
@@ -945,7 +945,7 @@ A. Photon. B. Result cache. C. Z-order. D. Auto-stop.
 **10.** A materialized view keeps doing full recomputes. Likely cause?
 A. It has a `CLUSTER BY` clause. B. It uses a non-deterministic function or an unsupported operator. C. It's on serverless. D. It has a COMMENT.
 
-<details>
+<details markdown="1">
 <summary>Answers</summary>
 
 1. **B** - Spill is a per-query memory issue; scale up (size), not out.
@@ -963,13 +963,13 @@ A. It has a `CLUSTER BY` clause. B. It uses a non-deterministic function or an u
 
 ---
 
-# Scenario-based problems
+## Scenario-based problems
 
-## Scenario 1 — Monday-morning dashboard stampede (Design)
+### Scenario 1 — Monday-morning dashboard stampede (Design)
 
 **Symptoms:** At 08:55-09:15 on weekdays, 300 analysts open an executive dashboard on a classic Pro warehouse (Medium, min 1, max 2, auto-stop 30 min but weekends idle). The warehouse restarts Monday (4-5 minutes), queries queue for up to 3 minutes, and the CFO's first view fails with a timeout. Costs: ~$9k/month.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 Root causes: cold start on Monday, insufficient scale-out at peak, and each user computing heavy queries. Actions:
@@ -983,7 +983,7 @@ Root causes: cold start on Monday, insufficient scale-out at peak, and each user
 Cost effect: idle weekend/overnight spend disappears; precomputation reduces peak DBUs; expected savings 30-60% (verify with billing data after change).
 </details>
 
-## Scenario 2 — Selective query reads the whole table (Coding)
+### Scenario 2 — Selective query reads the whole table (Coding)
 
 **Symptoms:** `SELECT * FROM main.silver.events WHERE date_format(event_ts, 'yyyy-MM-dd') = '2025-03-14' AND user_id = 'u-9921'` takes 90 s and reads 4.2 TB (the whole table, 30,000 files). Table has no partitioning; `user_id` is a UUID string, 40 B rows/day over 2 years. Starter:
 
@@ -993,7 +993,7 @@ WHERE date_format(event_ts, 'yyyy-MM-dd') = '2025-03-14'
   AND user_id = 'u-9921';
 ```
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 Problems: (1) predicate on `date_format(event_ts)` is non-sargable: no min/max skipping; (2) table is not clustered on `event_ts`/`user_id`; (3) `SELECT *` on wide table.
@@ -1013,11 +1013,11 @@ OPTIMIZE main.silver.events;       -- clustering applied incrementally; first ru
 If clustering isn't available: `CREATE TABLE ... PARTITIONED BY (event_date)` using a generated column `event_date DATE GENERATED ALWAYS AS (CAST(event_ts AS DATE))` and `OPTIMIZE ... ZORDER BY (user_id)`. Reasoning: with the sargable timestamp range, file min/max on `event_ts` prunes to ~1/730 of files if data was ingested roughly in time order (which is common, so even before clustering the range predicate alone helps); clustering on `user_id` within the day cuts the 1/730 slice further by 10-100x. Verify in the profile: files pruned should rise from ~0% to >99%. Do not rely on bloom filters here; clustering is simpler and well supported.
 </details>
 
-## Scenario 3 — Leaked rows through an MV (Security)
+### Scenario 3 — Leaked rows through an MV (Security)
 
 **Symptoms:** A new materialized view `main.gold.sales_summary` is built over `main.silver.sales`, which has a row filter by region. Analysts in the EMEA group can see AMER numbers in the MV. Owner of the MV is a data engineer in the `global_admins` group.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 The MV refresh runs as its owner, who is exempt from the row filter (member of `global_admins`), so the stored result contains all regions. Row filters on the *source* do not re-apply to the MV's stored data for other readers; the MV is its own table. Options:
@@ -1030,11 +1030,11 @@ The MV refresh runs as its owner, who is exempt from the row filter (member of `
 Lesson: security does not propagate transitively through materialised copies; always re-attach policies (or use tag-based ABAC) on derived tables.
 </details>
 
-## Scenario 4 — Runaway federation queries hammer production Postgres (Operations)
+### Scenario 4 — Runaway federation queries hammer production Postgres (Operations)
 
 **Symptoms:** Analysts query `pg_prod.public.orders` (1.8 B rows) via Lakehouse Federation, joining to Delta. The OLTP primary shows CPU saturation 09:00-11:00 and replication lag. Constraint: analysts need near-real-time (< 15 min) order data; DBA refuses direct heavy reads on primary.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 1. Immediate: revoke `USE CONNECTION`/`SELECT` on the foreign catalog for broad groups; point the connection at a read replica.
@@ -1044,7 +1044,7 @@ Lesson: security does not propagate transitively through materialised copies; al
 5. Document the policy: "federate to explore, ingest to operate."
 </details>
 
-## Scenario 5 — Query history reconciliation (Coding)
+### Scenario 5 — Query history reconciliation (Coding)
 
 **Symptoms:** FinOps wants a weekly table listing, per warehouse, p50/p95 queue time, p95 total duration, % of queries fully cached, and total bytes read, to decide right-sizing. Write a query against `system.query.history`. Starter:
 
@@ -1053,7 +1053,7 @@ Lesson: security does not propagate transitively through materialised copies; al
 SELECT * FROM system.query.history LIMIT 10;
 ```
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 ```sql
@@ -1079,7 +1079,35 @@ Interpretation: high p95 queue with low CPU means scale out/ IWM; high p95 total
 
 ---
 
-# References
+## Separate warehouse queue time from execution
+
+A dashboard takes 12 seconds twice. Compare timestamps for submission, execution start and completion before changing compute. This trace ignores client rendering and assumes synchronized clocks.
+
+```python
+for submitted, started, finished in [(0, 10, 12), (20, 21, 32)]:
+    print("queued", started - submitted, "running", finished - started)
+```
+
+```text
+queued 10 running 2
+queued 1 running 11
+```
+
+## Review questions
+
+**1. Which query points toward a concurrency problem?**
+
+The first spends ten seconds waiting. Check overlapping dashboard refreshes and warehouse startup before tuning SQL.
+
+**2. What do you inspect for the second?**
+
+Compare bytes scanned, partition pruning and join cardinalities in the query profile.
+
+**3. How can caching distort this comparison?**
+
+A warm result may skip the expensive execution. Label cache hits and compare equivalent inputs.
+
+## References
 
 - Databricks documentation home (Databricks SQL, SQL warehouses, Unity Catalog, system tables, Lakehouse Federation, materialized views, SQL language reference; use the cloud selector for AWS/Azure/GCP): https://docs.databricks.com/
 - Photon paper: Behm et al., "Photon: A Fast Query Engine for Lakehouse Systems", SIGMOD 2022.

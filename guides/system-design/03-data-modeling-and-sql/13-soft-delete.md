@@ -98,6 +98,23 @@ WHERE id IN (
 );
 ```
 
+## Enforce uniqueness for active rows
+
+Reserve a handle only while an account is active. SQLite can enforce that rule with a partial index. A restore becomes a new uniqueness decision if another account claimed the handle.
+
+```python
+import sqlite3
+db = sqlite3.connect(":memory:")
+db.execute("CREATE TABLE users(id INT, handle TEXT, deleted INT)")
+db.execute("CREATE UNIQUE INDEX live ON users(handle) WHERE deleted IS NULL")
+db.executemany("INSERT INTO users VALUES (?, ?, ?)", [(1, "jo", 9), (2, "jo", None)])
+print(db.execute("SELECT id FROM users WHERE deleted IS NULL").fetchall())
+```
+
+```text
+[(2,)]
+```
+
 ## Common Interview Questions
 
 - What are the tradeoffs of soft delete versus hard delete?
@@ -111,6 +128,16 @@ WHERE id IN (
 - **GitHub's repository deletion:** When a user deletes a GitHub repository, it is soft-deleted with a recovery period (repositories can be restored within 90 days). After the retention period expires, the repository and its data are permanently purged.
 - **Slack's message deletion:** Slack soft-deletes messages so they can be recovered by workspace administrators for compliance and e-discovery purposes. The retention period is configurable per workspace based on the enterprise plan.
 - **Discourse (forum software):** Discourse uses soft delete for posts and topics, allowing moderators to "undelete" content and maintaining a full audit trail of moderation actions. Deleted posts are hidden from regular users but visible to moderators and administrators.
+
+## Review questions
+
+**1. Can account one be restored unchanged?**
+
+The live index would reject the collision. Resolve the handle conflict first.
+
+**2. Why use immutable user IDs in foreign keys?**
+
+Reusing a handle must never redirect historical records to its new owner.
 
 ## Useful Links
 

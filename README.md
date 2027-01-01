@@ -62,7 +62,7 @@ bundles them. They are harmless on Ruby 3.3 and on GitHub Actions.
 | `_data/certifications.yml` | Certifications shown on the About page |
 | `about.html` | About page: intro and work experience |
 | `posts/index.html` | Paginated post archive |
-| `guides/` | Guides index, one folder of Markdown files per topic, and the standalone SQL quiz |
+| `guides/` | Guides index, topic folders, Python practice and the SQL study pages |
 | `_data/guides.yml` | Order, titles, and descriptions for the guide topics |
 | `_plugins/guides.rb` | Turns every `guides/<topic>/**.md` file into a page (no front matter needed) |
 | `assets/theme-toggle.js` | Light/dark mode toggle (saved in `localStorage`) |
@@ -84,7 +84,9 @@ bundles them. They are harmless on Ruby 3.3 and on GitHub Actions.
 - **Books and certifications**: edit `_data/books.yml` and `_data/certifications.yml`.
 - **Styling**: edit `_sass/styles.scss`. Colors, text width and dark mode are CSS variables at the top of the file.
 - **Guides**: see [Guides](#guides) below.
-- **Guides (SQL quiz)**: `guides/sql-study-guide.html` is a self-contained page that is not processed by Jekyll, so its colors and fonts are copied from `_sass/styles.scss`. If you change the site palette, update the `:root` and `body.light` variables at the top of that file too.
+- **Python MCQs** are in `guides/python/all-mcqs-python.md`.
+- **SQL** has its own [study hub](/guides/sql/) under `guides/sql/`. Edit the practice tables, ordered lessons and expected results in `_data/sql/tutorial.yml`. The concepts page and downloadable `practice.sql` workbook share these queries. Keep each lesson number stable for incoming links.
+- **SQL practice** uses `_data/sql/mcqs.json` for questions and topic order. The reference and quiz cards share `_data/sql/concepts.json`, keyed by topic ID. Each optional `lesson` links back to a worked example. Preview with `bundle exec jekyll serve`.
 
 ## Guides
 

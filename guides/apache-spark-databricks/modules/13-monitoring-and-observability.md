@@ -36,13 +36,13 @@
 
 ---
 
-# Core concepts
+## Core concepts
 
-## 1. Spark Metrics System
+### 1. Spark Metrics System
 
 Spark's metrics system is built on the Dropwizard (Codahale) Metrics library. It is configured by `metrics.properties` (or `spark.metrics.conf.*` properties) and is independent of the Web UI: the UI reads from the in-memory `AppStatusStore`, while the metrics system pushes or exposes registries through **sinks**.
 
-### Instances, sources, sinks
+#### Instances, sources, sinks
 
 ```
  +------------------------------------------------------------------+
@@ -95,7 +95,7 @@ The same can be set without a file: `--conf spark.metrics.conf.*.sink.graphite.c
 | `spark.sql.streaming.metricsEnabled` | `false` | Publish Structured Streaming metrics (`inputRate-total`, `latency`, ...) to Dropwizard |
 | `spark.metrics.appStatusSource.enabled` | `false` | Job/stage/task counters as a metrics source |
 
-### Which metrics matter
+#### Which metrics matter
 
 **Driver instance**: `DAGScheduler.stage.failedStages`, `DAGScheduler.job.activeJobs`, `BlockManager.memory.memUsed_MB`, `LiveListenerBus.queue.*.size` and `numEventsPosted` / dropped events (dropped events mean the UI and metrics are lying), `jvm.heap.used`, `jvm.G1-Young-Generation.time`.
 
@@ -105,11 +105,11 @@ The same can be set without a file: `--conf spark.metrics.conf.*.sink.graphite.c
 
 **Streaming** (with `spark.sql.streaming.metricsEnabled=true`): `spark.streaming.<queryName>.inputRate-total`, `processingRate-total`, `latency`, `states-rowsTotal`, `states-usedBytes`.
 
-### Peak executor memory in the event log
+#### Peak executor memory in the event log
 
 `spark.eventLog.logStageExecutorMetrics=true` (default false) writes per-stage peak executor metrics to the event log, so the History Server shows peak JVM heap and off-heap for each stage after the fact. Polling interval: `spark.executor.metrics.pollingInterval` (default `0`, meaning only on heartbeat; `spark.executor.heartbeatInterval` default 10s).
 
-### Custom metrics source
+#### Custom metrics source
 
 ```scala
 import com.codahale.metrics.{Counter, MetricRegistry}
@@ -134,7 +134,7 @@ object PipelineMetrics {
 
 Note `SparkEnv.get.metricsSystem` is `private[spark]` in some versions, so teams typically place the helper in a package `org.apache.spark.metrics.custom` (a common but hacky approach) or use a listener-driven approach instead. For PySpark, prefer accumulators (Module 15, topic 6) or a `StreamingQueryListener`/`SparkListener` published from the driver; executor-side Python code cannot register Dropwizard sources.
 
-### Prometheus scraping patterns
+#### Prometheus scraping patterns
 
 Three options, in order of operational simplicity:
 
@@ -150,13 +150,13 @@ Three options, in order of operational simplicity:
 --conf spark.ui.prometheus.enabled=true
 ```
 
-### Databricks specifics
+#### Databricks specifics
 
 - Databricks does not expose `metrics.properties` as a first-class knob for all sinks; you can set `spark.metrics.conf.*` entries in cluster Spark config, or use an init script that drops a `metrics.properties` (for example, to push to Graphite or install a Datadog/Prometheus agent). Classic compute only; serverless compute does not allow this.
 - The built-in **Metrics** tab on the compute page (CPU, memory, network, filesystem per node, plus Spark-level views) replaces Ganglia (see Section 2). System metrics for compute are also surfaced in `system.compute.node_timeline` (minute-level CPU, memory, network per node), which is queryable in SQL and the right source for right-sizing analytics.
 - For third-party APM (Datadog, New Relic, Dynatrace), the standard pattern is a cluster-scoped init script installing the agent; verify the agent's Spark integration matches your DBR.
 
-### Pitfalls
+#### Pitfalls
 
 - Default `spark.metrics.namespace=${spark.app.id}` creates a new Graphite metric tree for every application; dashboards cannot aggregate across runs.
 - `ConsoleSink` and `CsvSink` are for debugging; `CsvSink` on executors writes to local disk of each node.
@@ -166,9 +166,9 @@ Three options, in order of operational simplicity:
 
 ---
 
-## 2. Ganglia and Spark UI
+### 2. Ganglia and Spark UI
 
-### Ganglia (legacy)
+#### Ganglia (legacy)
 
 Ganglia is a pull-based, hierarchical cluster monitoring system (gmond on each node, gmetad aggregating, RRD storage). Databricks historically shipped Ganglia on classic clusters: the **Metrics** tab showed an embedded Ganglia UI with cluster, host, and GPU views, with snapshots saved hourly to DBFS for terminated clusters.
 
@@ -185,7 +185,7 @@ What to look at in cluster-level metrics when diagnosing:
 | Network saturated on few nodes | Shuffle fetch hot spots, skewed shuffle partitions |
 | Sawtooth CPU with idle gaps | Stage barriers, driver-bound work (many small jobs, Python loops over `spark.sql` calls) |
 
-### Spark UI tabs (internals)
+#### Spark UI tabs (internals)
 
 The UI is a Jetty server in the driver (port `spark.ui.port`, default 4040, increments if busy). Data comes from `AppStatusStore`, populated by `AppStatusListener` on the listener bus into a `KVStore` (in memory by default; disk-backed for History Server).
 
@@ -201,7 +201,7 @@ The UI is a Jetty server in the driver (port `spark.ui.port`, default 4040, incr
 | JDBC/ODBC Server | Thrift server sessions and statements |
 | Connect (4.x) | Spark Connect sessions and executions |
 
-### Reading the Stages tab: key columns
+#### Reading the Stages tab: key columns
 
 - **Scheduler Delay**: time from task submission to start; high means the driver or executor slots are the bottleneck.
 - **Task Deserialization Time**: large closures or many tiny tasks.
@@ -211,11 +211,11 @@ The UI is a Jetty server in the driver (port `spark.ui.port`, default 4040, incr
 - **Peak Execution Memory**: per-task execution memory high watermark.
 - **Shuffle Spill** appearing in aggregation or sort stages signals too few partitions (partition too large) or `spark.memory.fraction` pressure.
 
-### SQL tab and AQE
+#### SQL tab and AQE
 
 With AQE (default on since 3.2), the SQL tab shows the **initial** plan and then updates to the **final** plan. Nodes such as `AQEShuffleRead` (3.3+, formerly `CustomShuffleReader`) show `coalesced`, `skewed`, or `local` annotations. Metrics there ("number of partitions", "partition data size") reveal whether coalescing and skew handling fired.
 
-### History Server
+#### History Server
 
 The History Server reconstructs the UI from event logs.
 
@@ -241,7 +241,7 @@ spark.history.fs.cleaner.maxNum              Int.MaxValue
 
 Start: `$SPARK_HOME/sbin/start-history-server.sh`. Rolling logs matter for long-running streaming apps: a single non-rolling file would only become readable on completion and could be tens of GB. Enable `spark.history.fs.eventLog.rolling.maxFilesToRetain` to compact old rolled files (compaction drops events for finished jobs/executors).
 
-### REST API (monitoring automation)
+#### REST API (monitoring automation)
 
 The driver UI port and the History Server both serve `/api/v1`.
 
@@ -256,13 +256,13 @@ curl -s "http://driver:4040/api/v1/applications/$APP/streaming/statistics"   # D
 
 `taskSummary` returns quantiles of task metrics for a stage; scripting `max/median` ratios from it is a cheap skew detector across all stages in CI or nightly checks.
 
-### Databricks specifics
+#### Databricks specifics
 
 - The Spark UI is accessible from the compute page and from job run pages. After a cluster terminates, Spark UI and driver logs remain available for a retention period (documented as 30 days at time of writing; verify) provided the event logs were persisted.
 - Databricks adds a **Spark UI "Query Profile"** for SQL (graph with time spent per operator, rows, memory, spill, Photon coverage) and "Query History" for SQL warehouses. The Query Profile exposes Photon vs non-Photon operator coverage; non-Photon fallbacks (for example Python UDFs, some `RDD` ops) show as normal Spark nodes.
 - The Spark UI "Executors" tab on Databricks loses executors that were terminated by autoscaling; the History view keeps their data.
 
-### Pitfalls
+#### Pitfalls
 
 - `spark.ui.retainedJobs/Stages` (default 1000) and `spark.ui.retainedTasks` (default 100000), `spark.sql.ui.retainedExecutions` (default 1000), `spark.ui.dagGraph.retainedRootRDDs`: reduce on drivers with many small jobs to avoid driver heap pressure.
 - If the `LiveListenerBus` queue overflows (`spark.scheduler.listenerbus.eventqueue.capacity`, default 10000), events are dropped and you will see "Dropping event from queue appStatus" in the driver log: the UI becomes inconsistent, and dynamic allocation can misbehave (it uses `executorManagement` queue).
@@ -270,7 +270,7 @@ curl -s "http://driver:4040/api/v1/applications/$APP/streaming/statistics"   # D
 
 ---
 
-## 3. Databricks Lakehouse Monitoring
+### 3. Databricks Lakehouse Monitoring
 
 Lakehouse Monitoring attaches a **monitor** to a Unity Catalog Delta table (managed or external table, view, materialized view, streaming table) and computes statistical profile and drift metrics on a schedule, writing them to Delta tables and generating a dashboard. (Databricks has been rebranding parts of this under "data quality monitoring / data profiling"; the API concepts below are stable but verify naming in current docs.)
 
@@ -281,7 +281,7 @@ Lakehouse Monitoring attaches a **monitor** to a Unity Catalog Delta table (mana
                                               \-> (InferenceLog) model quality metrics
 ```
 
-### Monitor types
+#### Monitor types
 
 | Type | Use | Requirements |
 |---|---|---|
@@ -289,14 +289,14 @@ Lakehouse Monitoring attaches a **monitor** to a Unity Catalog Delta table (mana
 | **TimeSeries** | Time-windowed stats on data with a timestamp column | `timestamp_col`, `granularities` (e.g. `5 minutes`, `1 hour`, `1 day`, `1 week`, `1 month`, `1 year`). Incremental by window |
 | **InferenceLog** | ML inference table: model quality (accuracy, F1, RMSE) and drift | `timestamp_col`, `model_id_col`, `prediction_col`, `problem_type` (classification/regression), optional `label_col` |
 
-### Output tables
+#### Output tables
 
 Created in the specified output schema (`output_schema_name`):
 
 - `{table}_profile_metrics`: per-column, per-window (and per-slice) statistics: count, null count, distinct count, min/max/avg/stddev/median, percentiles, data type, zero count, NaN count, string length stats, plus custom metrics. Key columns: `window`, `granularity`, `log_type` (`INPUT`/`BASELINE`), `slice_key`, `slice_value`, `column_name`.
 - `{table}_drift_metrics`: window-over-window (`drift_type = CONSECUTIVE`) and baseline comparison (`drift_type = BASELINE`): `count_delta`, `avg_delta`, `percent_null_delta`, `percent_distinct_delta`, Chi-squared, KS-test, Jensen-Shannon distance, Wasserstein distance, and population stability index (check exact column names against the docs; they changed across releases).
 
-### Creating a monitor (Python SDK)
+#### Creating a monitor (Python SDK)
 
 ```python
 from databricks.sdk import WorkspaceClient
@@ -335,7 +335,7 @@ w.quality_monitors.run_refresh(table_name="prod.sales.orders_silver")
 
 Older SDK versions call this `w.lakehouse_monitors`; older Python API `databricks.lakehouse_monitoring`. Check your installed SDK.
 
-### Custom metric types
+#### Custom metric types
 
 | Type | Computed | Example |
 |---|---|---|
@@ -343,7 +343,7 @@ Older SDK versions call this `w.lakehouse_monitors`; older Python API `databrick
 | `DERIVED` | From other (aggregate) metrics already in the profile table | `revenue_sum / order_count` |
 | `DRIFT` | Compares aggregate/derived metric across windows or against baseline | `{{current_df}}.x - {{base_df}}.x` |
 
-### Querying the output
+#### Querying the output
 
 ```sql
 -- Null-rate spike detection on a key column, last 7 days
@@ -362,7 +362,7 @@ WHERE drift_type = 'CONSECUTIVE' AND column_name = 'order_total'
 ORDER BY window.start DESC;
 ```
 
-### Operational facts and gotchas
+#### Operational facts and gotchas
 
 - Runs on serverless compute (jobs compute) and bills as serverless usage; cost scales with table size and slices x columns. Narrow with `skip_builtin_dashboard`, fewer slicing expressions, and monitoring only gold/serving tables rather than every bronze table.
 - **Change Data Feed** is recommended on the monitored table so the refresh can process incrementally (for TimeSeries/InferenceLog); without it, the engine reprocesses affected windows by reading data.
@@ -375,7 +375,7 @@ ORDER BY window.start DESC;
 
 ---
 
-## 4. Cluster Event Log and Spark Event Log
+### 4. Cluster Event Log and Spark Event Log
 
 These are two unrelated logs with similar names.
 
@@ -386,7 +386,7 @@ These are two unrelated logs with similar names.
 | Location | Compute UI "Event log" tab; REST API | `spark.eventLog.dir`; Databricks delivers to cluster log destination |
 | Used for | Why did my cluster die / scale / fail to start | Reconstruct Spark UI; offline analysis of task metrics |
 
-### Cluster event log
+#### Cluster event log
 
 Visible in the compute **Event log** tab and via `POST /api/2.1/clusters/events`. Common event types:
 
@@ -417,7 +417,7 @@ for ev in w.clusters.events(
 
 `system.compute.clusters` (SCD-style table of cluster configs over time) and `system.compute.node_timeline` complement the event log for fleet-level analysis.
 
-### Compute log delivery
+#### Compute log delivery
 
 Configure `cluster_log_conf` (destination `dbfs`, `s3`, or a Unity Catalog volume on supported runtimes) to persist:
 
@@ -430,7 +430,7 @@ Configure `cluster_log_conf` (destination `dbfs`, `s3`, or a Unity Catalog volum
 
 Delivery is periodic (every ~5 minutes, per docs) and best-effort, so the last minutes before a hard crash can be missing. For job clusters, set it in the job's cluster spec; the path includes the cluster id which for job runs is unique per run.
 
-### Spark event log format
+#### Spark event log format
 
 One JSON object per line. Selected events:
 
@@ -460,7 +460,7 @@ ev = spark.read.json("s3://my-bucket/spark-events/application_1700000000000_0042
 
 (`from pyspark.sql import functions as F` assumed.) Event names and field spellings contain spaces, hence the backticks. The format is an internal-but-stable-in-practice contract; projects like Spark's own History Server, Sparklens, DataFlint, and Dr. Elephant rely on it.
 
-### Pitfalls
+#### Pitfalls
 
 - `spark.eventLog.enabled=true` with an unreachable `eventLog.dir` fails app start in plain Spark.
 - Event logs for streaming queries grow without bound unless rolling is enabled (and, on Databricks, long-lived streaming clusters can fill log destinations; set lifecycle rules on the bucket).
@@ -469,11 +469,11 @@ ev = spark.read.json("s3://my-bucket/spark-events/application_1700000000000_0042
 
 ---
 
-## 5. Log4j Logging in Spark
+### 5. Log4j Logging in Spark
 
 Spark 3.3+ uses **Log4j 2** (earlier: Log4j 1.x with `log4j.properties`). Spark 4.0 keeps Log4j 2 and adds optional **structured logging** (JSON).
 
-### Where configuration lives
+#### Where configuration lives
 
 | Spark version | File | Template |
 |---|---|---|
@@ -505,7 +505,7 @@ logger.sched.name = org.apache.spark.scheduler.TaskSetManager
 logger.sched.level = info
 ```
 
-### Passing config to driver and executors
+#### Passing config to driver and executors
 
 ```bash
 spark-submit \
@@ -517,7 +517,7 @@ spark-submit \
 
 `--files` ships the file into each executor's working directory (YARN/K8s), so the executor refers to it by bare name. In Spark 3.2 and below the property was `-Dlog4j.configuration`. This is a classic migration bug: after upgrading to 3.3+, a legacy `log4j.properties` is silently ignored.
 
-### Changing levels at runtime
+#### Changing levels at runtime
 
 ```python
 spark.sparkContext.setLogLevel("INFO")   # driver-side root logger only; resets to WARN etc. per context
@@ -530,13 +530,13 @@ Configurator.setLevel("org.apache.spark.sql.delta", log4j.Level.DEBUG)
 
 `setLogLevel` affects only the driver JVM. Executors need configuration at launch (or code in `mapPartitions` calling `Configurator`, which is hacky). `spark.sparkContext.setLogLevel` overrides `log4j2.properties` root level for the rest of the session.
 
-### Application logging from PySpark
+#### Application logging from PySpark
 
 - Driver code: use Python `logging`; stdout/stderr go to the driver log. To merge with the JVM log use the log4j gateway: `logger = spark._jvm.org.apache.logging.log4j.LogManager.getLogger("my.app")`.
 - Executor-side Python (UDFs, `mapInPandas`): Python `logging` writes to the Python worker's stderr, which the JVM executor forwards to its stderr file. These appear in the executor stderr in Spark UI / delivered logs, not in the driver log. Python worker logs are not captured through log4j.
 - Spark 4.0 adds a Python worker logging facility for UDFs in some configurations (check docs; not universal).
 
-### Spark 4.0 structured logging
+#### Spark 4.0 structured logging
 
 ```properties
 # Spark 4.0: JSON layout using the bundled template
@@ -546,14 +546,14 @@ spark.log.structuredLogging.enabled=true   # default true in 4.0 when using the 
 
 With structured logging, each line is a JSON object with `ts`, `level`, `msg`, `context` (MDC keys such as `task_name`, `app_id`, `executor_id`, `query_id`), `logger`, and `exception` fields. Query them with Spark: `spark.read.json("driver-logs/*.json")`. Mind: the exact property names and template files are 4.0-specific; verify in the 4.0 docs for your build.
 
-### Databricks specifics
+#### Databricks specifics
 
 - You cannot edit log4j files on serverless compute. On classic compute, an init script can overwrite `/databricks/spark/dbconf/log4j/driver/log4j.properties` and `.../executor/log4j.properties` (DBR 11 and earlier, Log4j 1.x format; DBR 12+/13+ moved to Log4j 2 at `log4j2.xml`/`log4j2.properties`; verify path for your DBR).
 - Custom appenders (e.g. Log Analytics, Datadog, Splunk) are the standard way to push to a SIEM. Azure: the `spark-monitoring` library (Log Analytics) is legacy and not supported on DBR 11.0+; use Azure Monitor agent or OpenTelemetry-based exporters instead.
 - `dbutils.notebook` / `print` output goes to the notebook; driver stdout goes to the driver log tab. Use log delivery for persistence.
 - Always keep PII out of logs: `df.show()` or exception messages with row values land in logs and event logs (SQL text and plan descriptions are in the event log too). Set `spark.sql.redaction.string.regex` / `spark.redaction.regex` (default `(?i)secret|password|token|access[.]key` for config values) to redact in UI/logs; `spark.sql.redaction.options.regex` for data source options.
 
-### Pitfalls
+#### Pitfalls
 
 - `rootLogger.level = debug` in production on the driver creates GBs of logs and measurably slows scheduling.
 - Log4j 1.x configs (`log4j.rootCategory`) do nothing on Spark 3.3+.
@@ -562,11 +562,11 @@ With structured logging, each line is a JSON object with `ts`, `level`, `msg`, `
 
 ---
 
-## 6. Audit Logs in Databricks
+### 6. Audit Logs in Databricks
 
 Two audit surfaces exist: the legacy workspace/account **audit log delivery** (JSON to cloud storage) and the **`system.access.audit`** system table (the recommended query path).
 
-### Audit log service and event model
+#### Audit log service and event model
 
 Each event has a `serviceName` and `actionName`, plus identity, request, and response information. Common services:
 
@@ -583,7 +583,7 @@ Each event has a `serviceName` and `actionName`, plus identity, request, and res
 | `databrickssql` | `commandSubmit`, `commandFinish` |
 | `filesystem`, `dbfs`, `repos`, `workspace`, `mlflowAcledArtifact`, `serverlessRealTimeInference` ... | ... |
 
-### `system.access.audit`
+#### `system.access.audit`
 
 Account-level, retained for a documented period (365 days at time of writing; verify). Requires a metastore admin or account admin to grant `SELECT` on the `system.access` schema (system schemas must be **enabled** per metastore via the system schemas API: `PUT /api/2.0/unity-catalog/metastores/{id}/systemschemas/access`).
 
@@ -617,11 +617,11 @@ ORDER BY event_time DESC LIMIT 100;
 
 Related system tables for forensics: `system.access.table_lineage`, `system.access.column_lineage`, `system.access.workspaces_latest`, `system.access.outbound_network` (denials of serverless egress, where available), `system.access.clean_room_events`, `system.query.history` (statement text, user, duration; may be restricted).
 
-### Verbose audit logs
+#### Verbose audit logs
 
 Workspace setting **Verbose audit logs** (off by default) adds `notebook.runCommand` events with command text and `databrickssql.commandSubmit` with SQL text. Needed for many compliance regimes but means sensitive literals in SQL land in the audit log, so restrict access to the audit data.
 
-### Audit log delivery (legacy path, still used)
+#### Audit log delivery (legacy path, still used)
 
 Configured per account via the Log Delivery API: JSON files delivered to an S3 bucket (AWS) or via diagnostic settings (Azure: Azure Monitor diagnostic logs to Log Analytics / Storage / Event Hub). Delivery latency is typically up to ~15 minutes with files partitioned by date. Ingest with Auto Loader:
 
@@ -636,7 +636,7 @@ audit_raw = (spark.readStream.format("cloudFiles")
     .toTable("security.audit.bronze"))
 ```
 
-### Pitfalls
+#### Pitfalls
 
 - `request_params` is a string map: nested payloads are JSON strings; parse with `from_json`.
 - Table access events are recorded when credentials are vended or metadata is read (`getTable`, `generateTemporaryTableCredential`), not per query row. For query-level detail join with `system.query.history` using `statement_id` / session identifiers.
@@ -646,9 +646,9 @@ audit_raw = (spark.readStream.format("cloudFiles")
 
 ---
 
-## 7. Cost Monitoring
+### 7. Cost Monitoring
 
-### Cost model recap
+#### Cost model recap
 
 ```
 Total cost  =  Databricks cost (DBUs x $/DBU by SKU)  +  Cloud cost (VMs, disks, IPs, storage, egress)
@@ -657,7 +657,7 @@ Serverless  =  Databricks bills a bundled DBU rate (cloud cost included)
 
 DBU rate depends on workload SKU (Jobs Compute, All-Purpose, SQL Classic/Pro/Serverless, DLT tiers, Model Serving, Serverless Jobs, ...), plan/tier and Photon (Photon-enabled instances consume DBUs at a higher multiplier but typically reduce runtime).
 
-### Tags and attribution
+#### Tags and attribution
 
 Tag hierarchy (later wins on conflicts for the same key in some contexts; check precedence in docs): **default tags** (`Vendor`, `Creator`, `ClusterName`, `ClusterId`, `JobId`, `RunName`, `PipelineId`...), **workspace tags**, **compute-policy tags**, **cluster/pool custom tags**. Tags propagate to cloud resources (VMs, disks) so they appear in AWS Cost Explorer / Azure Cost Management, and to `system.billing.usage.custom_tags`.
 
@@ -672,7 +672,7 @@ Enforce tags with a compute policy:
 
 Serverless uses **budget policies** (serverless budget policies assign tags to serverless usage by principal) because there are no clusters to tag; verify availability for your workload types.
 
-### `system.billing`
+#### `system.billing`
 
 | Table | Purpose |
 |---|---|
@@ -705,7 +705,7 @@ GROUP BY 1 ORDER BY dbus DESC LIMIT 20;
 
 List price is not your negotiated rate. For actual cloud VM costs, combine with cloud billing exports (AWS CUR, Azure cost export) joined on tags (`ClusterId`).
 
-### Anomaly and efficiency detection
+#### Anomaly and efficiency detection
 
 ```sql
 -- Day-over-day DBU anomaly: >50% above trailing 14-day mean for a job
@@ -724,7 +724,7 @@ ORDER BY usage_date DESC;
 
 Right-sizing: `system.compute.node_timeline` gives per-node CPU/memory utilization; clusters with p95 CPU < 30% and memory < 40% are downsizing candidates. The "Budgets" feature (account console) alerts when spend crosses thresholds (budget scoped by tags/workspace).
 
-### Levers (what actually reduces spend)
+#### Levers (what actually reduces spend)
 
 1. Jobs compute instead of all-purpose for scheduled work (large price difference per DBU).
 2. Auto-termination on all-purpose (`autotermination_minutes`, enforce with policy); SQL warehouse `auto_stop_mins`.
@@ -734,7 +734,7 @@ Right-sizing: `system.compute.node_timeline` gives per-node CPU/memory utilizati
 6. Autoscaling bounds (min workers not too high; for streaming consider Lakeflow/DLT enhanced autoscaling).
 7. Shut down idle serverless/streaming endpoints; scale-to-zero for model serving.
 
-### Pitfalls
+#### Pitfalls
 
 - Records of `RETRACTION` type must be aggregated, not filtered out; filtering `record_type = 'ORIGINAL'` overstates cost.
 - Untagged usage: report a "tag coverage" metric and fail policy compliance.
@@ -743,9 +743,9 @@ Right-sizing: `system.compute.node_timeline` gives per-node CPU/memory utilizati
 
 ---
 
-## 8. SLA Alerting
+### 8. SLA Alerting
 
-### Layers of alerting
+#### Layers of alerting
 
 ```
  Task-level:    retries, timeout, on_failure / on_duration_warning notifications
@@ -754,7 +754,7 @@ Right-sizing: `system.compute.node_timeline` gives per-node CPU/memory utilizati
  Platform-level: system tables + SQL alerts, cloud monitors (CloudWatch / Azure Monitor)
 ```
 
-### Job notifications and health rules (Jobs API 2.1)
+#### Job notifications and health rules (Jobs API 2.1)
 
 ```json
 {
@@ -783,7 +783,7 @@ Right-sizing: `system.compute.node_timeline` gives per-node CPU/memory utilizati
 - Per-task notifications override job-level; `on_start`, `on_success`, `on_failure`, `on_streaming_backlog_exceeded`.
 - A job with `max_concurrent_runs=1` whose previous run overruns will **skip** the next scheduled run: set `no_alert_for_skipped_runs=false` if skipped runs breach SLA.
 
-### Freshness / latency alerts as SQL
+#### Freshness / latency alerts as SQL
 
 Databricks SQL Alerts run a query on a schedule and compare the first row's value against a threshold; notify via email or destinations.
 
@@ -813,7 +813,7 @@ GROUP BY job_id;
 
 (`job_run_timeline` rows are time slices per run, possibly split at hourly boundaries; aggregate per `run_id` first for exact run durations.)
 
-### Streaming alerting via listener
+#### Streaming alerting via listener
 
 ```python
 from pyspark.sql.streaming import StreamingQueryListener
@@ -839,7 +839,7 @@ spark.streams.addListener(SlaListener())
 
 PySpark listeners (3.4+; `onQueryIdle` required from 3.5) run on the driver in a separate thread; keep handlers fast and non-blocking.
 
-### Pitfalls
+#### Pitfalls
 
 - Alerts that only fire on "failed" miss a job that hangs: always configure duration warnings and timeouts.
 - Email-only paging does not wake anyone; route to PagerDuty/Opsgenie via destinations.
@@ -848,18 +848,18 @@ PySpark listeners (3.4+; `onQueryIdle` required from 3.5) run on the driver in a
 
 ---
 
-## 9. Lineage Tracking
+### 9. Lineage Tracking
 
 Unity Catalog captures **runtime lineage** automatically from queries run on UC-enabled compute (SQL warehouses, clusters in standard/dedicated access mode, DLT, serverless). No instrumentation required.
 
-### What is captured
+#### What is captured
 
 - **Table-level** and **column-level** lineage for operations in SQL, DataFrame APIs (Python, Scala, R), including `CREATE TABLE AS`, `INSERT`, `MERGE`, `COPY INTO`, DLT/Lakeflow pipelines.
 - **Non-table entities**: notebooks, jobs, workflows, dashboards, queries, pipelines, ML models, and **external locations/paths** (for reading from cloud paths). Table to model lineage appears when registered with UC and logged via MLflow with feature/table inputs.
 - **Granularity limits**: lineage is about 1 year of retention (check docs), visible in Catalog Explorer lineage graph; permissions apply: you see only objects you can access (others shown as "hidden").
 - Not captured: operations through non-UC compute (e.g. no-isolation shared clusters, legacy), RDD-level operations that bypass the DataFrame/SQL plan, reads via JDBC federation sources (shown as external), lineage across metastores in different regions (limited), some functions/UDF internals, and column lineage through opaque operations (UDF output columns often link to all input columns or only the table level).
 
-### Querying lineage via system tables
+#### Querying lineage via system tables
 
 ```sql
 -- Downstream impact of dropping a column: which tables derive from raw.orders.customer_email?
@@ -881,7 +881,7 @@ Key columns in `table_lineage`/`column_lineage`: `source_table_full_name`, `sour
 
 REST: `GET /api/2.0/lineage-tracking/table-lineage` and `.../column-lineage` (public preview/GA depending on release; verify).
 
-### Practical uses
+#### Practical uses
 
 1. **Impact analysis** before schema changes (column-lineage query above).
 2. **PII propagation**: tag source columns (`ALTER TABLE ... ALTER COLUMN ... SET TAGS ('pii'='email')`), then walk column lineage to find derived columns that need the same masking.
@@ -889,7 +889,7 @@ REST: `GET /api/2.0/lineage-tracking/table-lineage` and `.../column-lineage` (pu
 4. **Deprecation**: find tables with no downstream readers in 90 days and no queries in `system.query.history`.
 5. **Compliance**: DSAR/erasure requests; locate where an identifier column flows.
 
-### External lineage and OpenLineage
+#### External lineage and OpenLineage
 
 Spark itself has no built-in lineage, but the **OpenLineage Spark integration** (`io.openlineage:openlineage-spark`, a `SparkListener`) emits dataset-level and column-level lineage events to Marquez/DataHub/Atlan/Purview-type consumers. Databricks also supports **external lineage metadata** (registering external systems and relationships in UC, in Preview) so that non-Databricks upstream/downstream assets appear in the graph. For Spark outside UC use OpenLineage:
 
@@ -905,7 +905,7 @@ spark-submit \
 
 (Property names for the OpenLineage transport have changed across versions, e.g. `spark.openlineage.transport.*` in 1.x vs older `spark.openlineage.url`; consult its docs for your pinned version.)
 
-### Pitfalls
+#### Pitfalls
 
 - Lineage reflects what **ran**, not what is declared: a table with a quarterly job shows lineage only after the job has run within the retention window.
 - Views: lineage goes through the view to underlying tables for column lineage in most cases; dynamic views with masking functions can obscure it.
@@ -914,9 +914,9 @@ spark-submit \
 
 ---
 
-## 10. Observability with OpenTelemetry and Databricks
+### 10. Observability with OpenTelemetry and Databricks
 
-### Three pillars mapped to Spark
+#### Three pillars mapped to Spark
 
 | Signal | Spark/Databricks source | Standard export path |
 |---|---|---|
@@ -957,7 +957,7 @@ with tracer.start_as_current_span("silver_merge") as span:
 
 Pass `{{job.id}}` and `{{job.run_id}}` (dynamic value references) into job parameters to correlate spans with Databricks runs. Always `provider.shutdown()` / `force_flush()` at the end, otherwise batch exporters lose the final spans when a job cluster terminates.
 
-### SparkListener-to-OTel metrics sketch
+#### SparkListener-to-OTel metrics sketch
 
 ```python
 from pyspark.sql.streaming import StreamingQueryListener
@@ -978,7 +978,7 @@ class OtelListener(StreamingQueryListener):
 spark.streams.addListener(OtelListener())
 ```
 
-### Databricks specifics
+#### Databricks specifics
 
 - Serverless compute: no init scripts, no javaagents, no custom log4j. Observability is via system tables, query history, jobs run output, and `StreamingQueryListener`/Python in your code. Egress controls (network policies) may block your OTLP endpoint; allow-list it.
 - Classic compute: init scripts install collectors/agents; secrets pulled from secret scopes into environment variables for API keys. Use cluster-scoped, not global, init scripts; store scripts in UC volumes or workspace files (DBFS init scripts are deprecated).
@@ -993,7 +993,7 @@ WHERE event_type = 'flow_progress'
 ORDER BY timestamp DESC;
 ```
 
-### Pitfalls
+#### Pitfalls
 
 - High-cardinality attributes (task id, partition id, file path) as metric labels destroy backends; keep them in traces/logs only.
 - Per-row tracing is wrong for Spark; trace at batch/stage/job granularity.
@@ -1002,7 +1002,7 @@ ORDER BY timestamp DESC;
 
 ---
 
-# Deep-dive Q&A
+## Deep-dive Q&A
 
 **Q1 (Intermediate). Why is the default `spark.metrics.namespace` a problem for Graphite/Prometheus dashboards, and what do you set instead?**
 
@@ -1085,9 +1085,9 @@ Memory spill is the size of the data in deserialized in-memory form before it wa
 
 ---
 
-# Worked examples
+## Worked examples
 
-## Example 1: Prometheus + Grafana monitoring for a long-running streaming job on Kubernetes
+### Example 1: Prometheus + Grafana monitoring for a long-running streaming job on Kubernetes
 
 Goal: executor memory, GC, streaming rate and state size dashboards with an alert when processing lags input.
 
@@ -1126,7 +1126,7 @@ What happens under the hood:
 
 Gotchas: metric names are sanitized (dots to underscores), contain the namespace, and are version-dependent; always `curl` the endpoint and build queries from the real names. Each executor id label has churn with dynamic allocation.
 
-## Example 2: Cost attribution and anomaly report on Databricks system tables
+### Example 2: Cost attribution and anomaly report on Databricks system tables
 
 Goal: weekly cost per team, with a "mystery spend" report for untagged usage, and a DBU spike alert.
 
@@ -1165,7 +1165,7 @@ HAVING yday > 1.5 * trailing_avg AND yday > 100;
 
 Under the hood: `system.billing.usage` is append-only with correction records; it is written by the account-level billing pipeline, so recent hours may lag. Because `list_prices` is validity-ranged, the join is a range join; at scale materialize `daily_cost` as a table via a scheduled job instead of a view (range joins on billing data are cheap for monthly scale but get slow over years). Enforce tag presence with a cluster policy (`custom_tags.team` regex, `fixed` or `required`) and budget policies for serverless; alert (SQL alert) on the untagged share query and the spike query, routing to the FinOps channel.
 
-## Example 3: Reconstructing a failed job from event logs and cluster events
+### Example 3: Reconstructing a failed job from event logs and cluster events
 
 Symptom: nightly job failed at stage 41 with `ExecutorLostFailure`; the job cluster is already gone.
 
@@ -1200,7 +1200,7 @@ Remediation: enable `spark.decommission.enabled`/`spark.storage.decommission.ena
 
 ---
 
-# Cheat sheet
+## Cheat sheet
 
 | Area | Item | Default / value |
 |---|---|---|
@@ -1237,7 +1237,7 @@ Remediation: enable `spark.decommission.enabled`/`spark.storage.decommission.ena
 
 ---
 
-# Quiz
+## Quiz
 
 **1.** Which setting stops Graphite metrics from creating a new metric tree for every application run?
 A. `spark.metrics.conf=none`  B. `spark.metrics.namespace=<stable name>`  C. `spark.metrics.staticSources.enabled=false`  D. `spark.app.id=fixed`
@@ -1269,7 +1269,7 @@ A. Driver heap  B. Non-heap memory (Python RSS, direct buffers) vs `memoryOverhe
 **10.** Which statement about column lineage in Unity Catalog is correct?
 A. Captured for RDD operations  B. Captured automatically for supported UC compute from query plans, and can be coarse for UDFs  C. Requires OpenLineage always  D. Includes row-level lineage
 
-<details>
+<details markdown="1">
 <summary>Answers</summary>
 
 1. **B**: the default namespace is the app id, which changes each run.
@@ -1287,9 +1287,9 @@ A. Captured for RDD operations  B. Captured automatically for supported UC compu
 
 ---
 
-# Scenario-based problems
+## Scenario-based problems
 
-## Scenario 1: Silent staleness (SLA alerting, coding)
+### Scenario 1: Silent staleness (SLA alerting, coding)
 
 A gold table `prod.sales.orders_gold` is refreshed hourly by a Workflow. Last week the job "succeeded" but wrote zero rows for 9 hours because the upstream Kafka topic was misconfigured. Job-failure alerts never fired. The SLA: data must be at most 90 minutes behind. About 2M rows/hour normally.
 
@@ -1304,7 +1304,7 @@ def guard(spark, table: str) -> None:
     pass  # TODO
 ```
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 Two layers: (1) fail the job when output is anomalous (detect at write time, fail loudly), (2) independent freshness alert (detect even if the job did not run).
@@ -1333,11 +1333,11 @@ def guard(spark, table: str, min_rows: int = 500_000, window_hours: int = 2) -> 
 Reasoning: the root issue is that "no data" is a valid-looking success. The freshness SQL alert measures data-time, independent of orchestration, so it also catches a job that did not run or was skipped (`max_concurrent_runs=1` with an overrunning prior run). The guard converts a silent zero into a failure so on_failure notifications fire, and the threshold should be relative (for example, less than 20% of the trailing 7-day median for the hour) to avoid false alarms on quiet hours. Additionally set a DLT/Delta expectation `numOutputRows > 0` for the source read, and a Lakehouse Monitoring row-count drift alert. Note that `operationMetrics` key names differ per operation (MERGE: `numTargetRowsInserted`, `numOutputRows`; verify in your DBR).
 </details>
 
-## Scenario 2: Executors killed, no GC problem (diagnosis)
+### Scenario 2: Executors killed, no GC problem (diagnosis)
 
 A Pandas-UDF scoring job on 300 GB runs on K8s with executors 8 GB heap / 1 GB overhead. About 20% of executors die with exit code 137 (OOMKilled) after 15-30 minutes. Heap GC time is < 3%. Spark UI shows nothing unusual. What do you do?
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 Exit 137 means the kernel/cgroup killed the container: total RSS exceeded `memory + memoryOverhead` (9 GB). Heap is fine, so growth is outside the JVM: the Python worker holding Arrow batches (`spark.sql.execution.arrow.maxRecordsPerBatch` default 10000 rows; wide rows -> huge batches), model loaded per worker (each Python worker process loads its own copy; with 8 cores = 8 copies), and Netty direct buffers.
@@ -1359,7 +1359,7 @@ def score(it: Iterator[pd.DataFrame]) -> Iterator[pd.Series]:
 Validate by watching Python RSS peak below ~80% of the container limit and zero 137 exits in the cluster/pod events.
 </details>
 
-## Scenario 3: Unexplained DBU growth (cost monitoring, coding)
+### Scenario 3: Unexplained DBU growth (cost monitoring, coding)
 
 Cloud bill jumped 40% month over month. Finance wants a ranked list of workspaces/products/owners and an explanation. 60% of usage rows have no `team` tag. Constraint: only SQL on system tables is allowed; no cluster changes this week.
 
@@ -1372,7 +1372,7 @@ GROUP BY usage_date;
 -- TODO: attribute and explain the delta
 ```
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 ```sql
@@ -1411,11 +1411,11 @@ GROUP BY 1 ORDER BY dbus DESC;
 Reasoning: partition the delta by dimension to find the dominant mover (commonly all-purpose clusters used for scheduled work, auto-termination off, a new streaming job running 24/7, Photon enabled on UDF-heavy jobs, or a retried failed job loop). `system.compute.clusters` gives owner and config history when tags are missing. Longer term, enforce tags through policies with `required` regex tags, set auto-termination, and move scheduled notebooks to jobs compute. Net `RETRACTION` rows by summing all `record_type`s (the sum above does).
 </details>
 
-## Scenario 4: Compliance asks "who touched customer PII last quarter" (audit)
+### Scenario 4: Compliance asks "who touched customer PII last quarter" (audit)
 
 Auditors need all principals that read `prod.crm.customers` (contains email, SSN) in the last 90 days, including service principals and downstream copies. Table has 500M rows; hundreds of queries/day.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 1. Direct access: query `system.access.audit` for `service_name='unityCatalog'` and `action_name IN ('getTable','generateTemporaryTableCredential')` with `request_params['full_name_arg']` or `table_full_name` equal to the table (key names differ by action; inspect `request_params` for a sample row first). Group by `user_identity.email`, and resolve service principals via `identity_metadata.run_as`.
@@ -1437,11 +1437,11 @@ while frontier:
 4. Caveat statements: access via non-UC paths (direct cloud storage reads using external credentials) are not in Databricks audit logs; check cloud storage logs (CloudTrail data events / Azure Storage logs) for the external location. Archive results immutably and document the query used.
 </details>
 
-## Scenario 5: History Server and driver instability on a 6-month-old streaming cluster
+### Scenario 5: History Server and driver instability on a 6-month-old streaming cluster
 
 A streaming cluster with 12 queries has been running since the last deploy. Symptoms: Spark UI slow, driver heap climbs 2 GB/week, occasional `Dropping event` log lines, driver restart every ~6 weeks. Data volume is modest (30 MB/s). Propose changes.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 Diagnosis: 12 queries x small triggers (say 5 s) = hundreds of thousands of batches/jobs; UI listeners retain objects (jobs, stages, SQL executions, progress), and the listener bus saturates. Remedies:
@@ -1457,7 +1457,36 @@ Validate by a two-week heap trend flattening.
 
 ---
 
-# References
+## Diagnose a long Spark stage
+
+Two stages have the same longest task. Compare the median and the slowest task before assuming a cluster-wide issue. Link each outlier to its input size, host and spill metrics.
+
+```python
+from statistics import median
+for times in ([3, 4, 4, 80], [72, 74, 78, 80]):
+    print(median(times), max(times))
+```
+
+```text
+4.0 80
+76.0 80
+```
+
+## Review questions
+
+**1. Which stage suggests skew?**
+
+The first has a single extreme duration. Confirm it read unusually many bytes or rows before changing the partition key.
+
+**2. What if the task is slow only on one host?**
+
+Compare retries on other executors and inspect host health. Salting the data cannot repair a bad disk.
+
+**3. Why retain task attempts?**
+
+A successful retry can hide the cost of a failed attempt in a report limited to completed partitions.
+
+## References
 
 - Apache Spark Monitoring and Instrumentation: https://spark.apache.org/docs/latest/monitoring.html
 - Apache Spark Configuration: https://spark.apache.org/docs/latest/configuration.html

@@ -99,6 +99,21 @@ async def main():
 asyncio.run(main())
 ```
 
+## Count waiting requests
+
+At steady throughput each additional second spent waiting holds more requests open. Async I/O can release a thread during waits while request state and downstream capacity remain occupied.
+
+```python
+rate = 400
+for seconds in (0.05, 0.5):
+    print(rate * seconds)
+```
+
+```text
+20.0
+200.0
+```
+
 ## Common Interview Questions
 
 - Explain how Nginx handles 10,000 concurrent connections with a small number of worker processes.
@@ -112,6 +127,16 @@ asyncio.run(main())
 - **Nginx:** Uses an event-driven architecture with a small number of worker processes (typically one per CPU core), each handling thousands of connections via epoll. This design makes Nginx capable of handling millions of concurrent connections with minimal memory usage.
 - **Node.js:** Built entirely around a single-threaded event loop using libuv. It excels at I/O-heavy workloads (API servers, real-time applications) but requires the worker_threads module or child processes for CPU-intensive tasks.
 - **Go's net/http server:** Uses goroutines (lightweight user-space threads) to handle each connection. The Go runtime scheduler multiplexes millions of goroutines onto a small number of OS threads, providing the programming simplicity of thread-per-request with the efficiency of event-driven I/O.
+
+## Review questions
+
+**1. What do 20 and 200 measure?**
+
+Average in-flight requests at a sustained 400 completions per second under each mean latency.
+
+**2. What happens with only 100 slots?**
+
+At half a second per request those slots sustain about 200 per second. Excess arrivals queue or fail.
 
 ## Useful Links
 

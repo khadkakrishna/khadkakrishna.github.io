@@ -95,6 +95,20 @@ def displayed_count(video_id: str) -> int:
     return audited + fresh  # audited base + optimistic delta
 ```
 
+## Distinguish starts from qualified views
+
+A playback sends multiple progress reports. Count a view once per playback when cumulative watch time crosses ten seconds. Two playbacks by one viewer may both qualify.
+
+```python
+reports = [("p1", 4), ("p1", 10), ("p1", 12), ("p2", 9)]
+qualified = {p for p, seconds in reports if seconds >= 10}
+print(len({p for p, _ in reports}), len(qualified))
+```
+
+```text
+2 1
+```
+
 ## Common Interview Questions
 
 - Design a view counting system for YouTube that handles 100,000 views per second for a viral video.
@@ -108,6 +122,16 @@ def displayed_count(video_id: str) -> int:
 - **YouTube** -- Uses a two-phase system with a fast Redis-backed counter for display and a MapReduce/Dataflow batch pipeline for reconciled counts. Historically froze counts at 301 during validation; now uses near-real-time streaming validation.
 - **Netflix** -- Tracks viewing events through a Kafka-based pipeline into their data warehouse. View counts power both user-facing metrics ("Top 10" lists) and internal content valuation models, with different accuracy requirements for each.
 - **TikTok** -- Ingests billions of view events daily across a global CDN, using edge-level pre-aggregation and a multi-tier deduplication pipeline to produce both real-time trending signals and audited creator analytics.
+
+## Review questions
+
+**1. Why avoid summing the reports for p1?**
+
+The durations are cumulative. Adding them counts earlier watch time repeatedly.
+
+**2. What would a unique-viewer metric require?**
+
+A separate permitted viewer identity and a defined window for distinct counting.
 
 ## Useful Links
 

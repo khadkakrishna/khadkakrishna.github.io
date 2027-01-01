@@ -97,6 +97,20 @@ for k in ["user:42", "{product:456}:details", "{product:456}:reviews"]:
 assert key_slot("{product:456}:details") == key_slot("{product:456}:reviews")
 ```
 
+## Plan for a missing cache shard
+
+Suppose one of four equally busy shards disappears. Its requests fall through to storage while the others still hit 96% of the time. Compare the miss load with normal operation.
+
+```python
+per_shard = 2500
+misses = per_shard * 4 // 100
+print(4 * misses, per_shard + 3 * misses)
+```
+
+```text
+400 2800
+```
+
 ## Common Interview Questions
 
 1. **How does Redis Cluster handle partitioning and failover?** Explain the 16,384 hash slot scheme, how clients discover the slot-to-node mapping, the role of replicas, and the automated failover election process. Discuss the `MOVED` and `ASK` redirections that clients handle during resharding.
@@ -116,6 +130,16 @@ assert key_slot("{product:456}:details") == key_slot("{product:456}:reviews")
 - **Slack's use of Redis for presence and session state:** Slack uses Redis to track user presence (online, away, DND) and maintain WebSocket session metadata. The sub-millisecond latency of Redis ensures that presence updates propagate quickly across channels, and the hash data structure groups all session attributes for a user under a single key, enabling atomic reads and updates.
 
 - **E-commerce product catalog cache with Redis Cluster:** An online marketplace caches product details, pricing, and availability in a Redis Cluster with 30 shards and 2 replicas per shard. Hash slot tagging ensures that all data for a given product (e.g., `{product:456}:details`, `{product:456}:reviews`) lands on the same shard, enabling multi-key operations within a Lua script. The cluster handles 2 million requests per second at P99 latency under 1 millisecond.
+
+## Review questions
+
+**1. Why does losing 25% of capacity cause a sevenfold increase?**
+
+An affected shard now forwards all 2,500 requests instead of 100 misses.
+
+**2. What if keys are immediately redistributed?**
+
+The new owners start cold. Limit refill concurrency and watch origin saturation.
 
 ## Useful Links
 

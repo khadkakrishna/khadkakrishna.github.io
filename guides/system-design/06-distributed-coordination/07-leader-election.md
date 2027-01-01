@@ -94,6 +94,21 @@ for t in threads: t.start()
 for t in threads: t.join()
 ```
 
+## Ignore delayed election replies
+
+A candidate receives votes from two terms, including a duplicate. Counting messages would create a false majority. Count distinct eligible voters in the active term within the current configuration.
+
+```python
+term = 8
+votes = [(8, "A"), (7, "B"), (8, "A"), (8, "C")]
+current = {node for t, node in votes if t == term}
+print(sorted(current), len(current) >= 3)
+```
+
+```text
+['A', 'C'] False
+```
+
 ## Common Interview Questions
 
 - **How would you implement leader election in a distributed system?** Discuss using a coordination service (etcd, ZooKeeper) with leases or ephemeral nodes. Explain the watch-and-race pattern, lease renewal, and the importance of fencing tokens for preventing split-brain.
@@ -113,6 +128,16 @@ for t in threads: t.join()
 - **Apache Kafka**: Kafka uses ZooKeeper (or in newer versions, its own Raft-based KRaft protocol) for leader election of partition leaders. Each Kafka partition has one leader broker that handles all reads and writes for that partition, with follower brokers replicating the data. When a partition leader fails, ZooKeeper (or the KRaft controller) detects the failure and elects a new leader from the in-sync replicas. This design allows Kafka to scale writes by partitioning data while maintaining strong ordering within each partition through single-leader coordination.
 
 - **Redis Sentinel / Redlock**: Redis Sentinel provides automatic failover for Redis by monitoring the primary instance and promoting a replica when the primary fails. However, as Martin Kleppmann famously analyzed, the Redlock distributed lock algorithm (which attempts to implement leader election across multiple independent Redis instances) is fundamentally flawed without fencing tokens -- a leader that experiences a GC pause or clock skew can continue operating after another leader has been elected, causing split-brain. This case study is frequently cited as an example of why fencing tokens are essential and why implementing distributed coordination correctly is extremely difficult.
+
+## Review questions
+
+**1. What is missing in a five-node cluster?**
+
+A third distinct current-term voter, assuming the list already includes the candidate’s vote.
+
+**2. Why randomize election timeouts?**
+
+Simultaneous candidates can repeatedly split votes. Jitter makes one candidate more likely to start first.
 
 ## Useful Links
 

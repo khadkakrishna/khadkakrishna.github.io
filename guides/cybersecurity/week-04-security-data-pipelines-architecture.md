@@ -672,6 +672,21 @@ Simulated Sources → Kafka → Flink/Spark → Enrichment → Data Lake + Elast
 
 ---
 
+## Replay an ingestion partition
+
+A collector restarts from its last committed position. The same offset can occur on two partitions, so an offset alone loses legitimate events. This fixture assumes one source stream and stable partition identities.
+
+```python
+records = [(0, 7), (1, 7), (0, 7), (1, 8)]
+print(len(records), len(set(records)))
+print(len({offset for part, offset in records}))
+```
+
+```text
+4 3
+2
+```
+
 ## Scenario-Based Interview Questions
 
 ### Question 1: Data Lake Architecture Design
@@ -682,6 +697,7 @@ Simulated Sources → Kafka → Flink/Spark → Enrichment → Data Lake + Elast
 **Expected Answer Points:**
 - **Scale calculation:** 50 customers × 2TB = 100TB/day now; 500 × 2TB = 1PB/day at scale
 - **Architecture:**
+
   ```
   Agents/APIs → Load Balancers → Kafka Cluster → Flink (normalize/enrich) 
   → Hot: Elasticsearch (7 days) + Warm: Delta Lake on S3 (90 days) + Cold: S3 Glacier (1 year)
@@ -830,3 +846,17 @@ Simulated Sources → Kafka → Flink/Spark → Enrichment → Data Lake + Elast
   - Batch layer: Spark + Parquet for hunting and investigation (minutes to hours)
   - Same data, different access patterns
   - Pre-computed features (rollups, baselines) bridge the gap
+
+## Review questions
+
+**1. Where does the fourth delivery go?**
+
+Partition one at offset eight is new. Only the second delivery of partition zero at offset seven repeats.
+
+**2. When is an offset safe to commit?**
+
+After the downstream effect is durable. Make retries idempotent across a crash between writing and checkpointing.
+
+**3. What if the stream is recreated?**
+
+Include source and generation in the identity to avoid suppressing new records.

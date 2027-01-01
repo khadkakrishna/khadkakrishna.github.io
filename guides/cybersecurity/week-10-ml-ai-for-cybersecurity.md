@@ -504,6 +504,23 @@ Begin architecture design and data collection.
 
 ---
 
+## Choose a threshold against analyst capacity
+
+A validation set has four labeled cases. Count the reviews required and the true findings for each threshold. This illustrates a workload decision. Estimate real rates on a later representative sample with mature labels.
+
+```python
+cases = [(0.95, 1), (0.85, 0), (0.75, 1), (0.2, 0)]
+for cutoff in (0.9, 0.8, 0.7):
+    alerts = [y for score, y in cases if score >= cutoff]
+    print(cutoff, len(alerts), sum(alerts))
+```
+
+```text
+0.9 1 1
+0.8 2 1
+0.7 3 2
+```
+
 ## Scenario-Based Interview Questions
 
 ### Question 1: ML for Alert Triage
@@ -600,6 +617,7 @@ Begin architecture design and data collection.
 
 **Expected Answer Points:**
 - **Pipeline:**
+
   ```
   Report Sources ──► Fetcher ──► Preprocessor ──► IOC Extractor ──► Relationship Extractor ──► Output
   (RSS, APIs,         (scrape)    (clean HTML,    (regex + NER)     (NLP: which IOC          (STIX,
@@ -622,3 +640,17 @@ Begin architecture design and data collection.
   - STIX bundle for automated consumption
   - Human-readable summary for analysts
   - Automatic SIEM rule suggestions based on extracted TTPs
+
+## Review questions
+
+**1. What does the second review buy here?**
+
+It adds one false positive. The third review recovers the second labeled case.
+
+**2. How could labels bias this result?**
+
+If only alerts are reviewed, missed cases are underrepresented. Audit an independent sample.
+
+**3. When should a threshold be reconsidered?**
+
+Watch volume, delayed precision and missed cases by source after data or policy changes.

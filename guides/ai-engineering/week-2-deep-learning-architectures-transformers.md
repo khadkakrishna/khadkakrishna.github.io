@@ -304,6 +304,25 @@
 
 ---
 
+## Test an attention mask with a counterexample
+
+For the second query, only the first two values are visible. Give a future token an enormous score. If the result changes, the implementation leaked future information. Subtracting the visible maximum also keeps exponentials in range.
+
+```python
+from math import exp
+def read(scores, values, visible):
+    s = scores[:visible]
+    weights = [exp(x - max(s)) for x in s]
+    return sum(w * v for w, v in zip(weights, values)) / sum(weights)
+for future in (-1000, 1000):
+    print(read([0, 0, future], [2, 4, 99], 2))
+```
+
+```text
+3.0
+3.0
+```
+
 ## Week 2 Summary
 
 ### Key Concepts Mastered
@@ -524,3 +543,17 @@
 **Q30: You're asked to build a system that takes a user's natural language question about a research paper PDF and returns an answer with page citations. Design the architecture using components from this week's learning.**
 
 **Answer:** End-to-end architecture: **Stage 1 — Document Processing**: (1) Parse PDF with pymupdf or pdfplumber — extract text, tables, and images per page. Track page numbers. (2) For scanned PDFs: OCR with Tesseract or Azure Document Intelligence. (3) For figures/charts: extract images, generate captions using a VLM (GPT-4o-mini vision or LLaVA). Store captions as text with page references. (4) Chunk text into ~500-token chunks with 50-token overlap, preserving page number metadata. **Stage 2 — Embedding & Indexing**: (1) Embed chunks with a bi-encoder (bge-large-en-v1.5 or text-embedding-3-small). (2) Store in a vector database (FAISS for local, Pinecone/Weaviate for production) with metadata: {page_number, chunk_text, source_type: "text"|"table"|"figure_caption"}. (3) Also create a BM25 index for keyword search (hybrid retrieval). **Stage 3 — Query Processing**: (1) Encode user question with the same bi-encoder. (2) Hybrid retrieval: combine dense similarity (top-20) and BM25 (top-20), deduplicate, rerank with a cross-encoder (bge-reranker-v2) to get top-5 chunks. (3) Each retrieved chunk carries its page number. **Stage 4 — Answer Generation**: (1) Construct prompt: "Based on the following excerpts from the paper, answer the question. Cite page numbers. If the information is not in the excerpts, say so.\n\nExcerpts:\n[Page 3]: {chunk1}\n[Page 7]: {chunk2}\n...\n\nQuestion: {user_question}". (2) Generate with GPT-4o-mini or a fine-tuned LLaMA 3.1 8B. (3) Post-process: extract page citations from the response, verify they match retrieved chunk pages. **Stage 5 — Verification**: Cross-check cited page numbers against the retrieved chunks. If the model cites a page not in the retrieved set, flag as potential hallucination. **Tech stack**: LangChain or LlamaIndex for orchestration, Gradio/Streamlit for UI, FastAPI for backend.
+
+## Review questions
+
+**1. Why can masking after softmax change a prediction?**
+
+Future logits still enter the denominator. Mask them before normalization or renormalize the allowed weights.
+
+**2. What if no keys remain?**
+
+Softmax has no valid distribution on an empty set. Skip the padded query or explicitly define a zero output.
+
+**3. Which tensors can generation reuse?**
+
+Earlier keys and values stay fixed under causal attention with unchanged positions and weights. The new query reads those cached tensors.

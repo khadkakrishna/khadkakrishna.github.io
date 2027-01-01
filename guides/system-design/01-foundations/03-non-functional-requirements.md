@@ -92,6 +92,21 @@ if burned >= 1 or percentile(latencies_ms, 99) > P99_LATENCY_SLO_MS:
     print("SLO violated -> freeze risky releases")
 ```
 
+## Check a monthly availability target
+
+An outage and a partial degradation consume different amounts of a request-based budget. Compute failed requests over both periods before comparing with the target.
+
+```python
+periods = [(1000, 50), (99000, 20)]
+total = sum(n for n, failures in periods)
+bad = sum(failures for n, failures in periods)
+print(1 - bad / total)
+```
+
+```text
+0.9993
+```
+
 ## Common Interview Questions
 
 - How would you define the non-functional requirements for a chat application with millions of users?
@@ -105,6 +120,16 @@ if burned >= 1 or percentile(latencies_ms, 99) > P99_LATENCY_SLO_MS:
 - **Google's SRE practices:** Google defines explicit SLOs for every service and uses error budgets to balance reliability against feature velocity. When a service exhausts its error budget, feature development pauses until reliability improves.
 - **Amazon's latency obsession:** Amazon found that every 100ms of added latency cost 1% in sales, driving their architecture toward aggressive latency NFRs with caching, CDNs, and edge computing.
 - **Netflix's chaos engineering:** Netflix uses Chaos Monkey and related tools to test their reliability NFRs by deliberately injecting failures in production, ensuring the system degrades gracefully rather than catastrophically.
+
+## Review questions
+
+**1. Does a 99.9% objective pass?**
+
+Yes. The budget is 100 failures and 70 occurred.
+
+**2. What does this hide?**
+
+The first period lost 5% of traffic. Add a short-window alert for concentrated failures.
 
 ## Useful Links
 

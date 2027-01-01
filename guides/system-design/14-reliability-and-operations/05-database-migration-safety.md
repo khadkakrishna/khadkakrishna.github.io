@@ -92,6 +92,23 @@ CREATE INDEX CONCURRENTLY idx_users_last_name ON users (last_name);
 -- ALTER TABLE users DROP COLUMN name;
 ```
 
+## Backfill without overwriting live changes
+
+A migration reads version three and computes a new column. The application updates the row before backfill commits. Guard the write with the observed source version and requeue a mismatch.
+
+```python
+row = {"version": 3, "value": "old"}
+seen = row.copy()
+row.update(version=4, value="new")
+if row["version"] == seen["version"]:
+    row["derived"] = seen["value"].upper()
+print(row)
+```
+
+```text
+{'version': 4, 'value': 'new'}
+```
+
 ## Common Interview Questions
 
 - Walk through how you would migrate a billion-row table from MySQL to PostgreSQL with zero downtime.
@@ -105,6 +122,16 @@ CREATE INDEX CONCURRENTLY idx_users_last_name ON users (last_name);
 - **Stripe**: Published their approach to online migrations at scale, using a four-phase process (dual-write, backfill, shadow-read, cutover) that has become the industry-standard migration playbook.
 - **GitHub**: Created gh-ost, an online schema migration tool for MySQL that uses binlog streaming instead of triggers, avoiding the performance impact that trigger-based tools create on production tables.
 - **Shopify**: Regularly performs large-scale MySQL upgrades and shard migrations across their massive e-commerce platform, sharing detailed engineering blog posts about their migration strategies and tooling.
+
+## Review questions
+
+**1. Where must the version comparison occur?**
+
+In the same database operation as the write. Separate client reads permit another race.
+
+**2. How do you know when to switch readers?**
+
+Reconcile values at a common cutoff, drain changes and verify that new writes maintain the target field.
 
 ## Useful Links
 

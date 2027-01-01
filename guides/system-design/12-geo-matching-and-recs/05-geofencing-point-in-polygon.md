@@ -84,6 +84,23 @@ print(on_location("car-1", -122.41, 37.785)) # []  (still inside, no event)
 print(on_location("car-1", -122.50, 37.78))  # [('exit', 'downtown')]
 ```
 
+## Suppress boundary chatter
+
+A noisy location can alternate across a fence every few seconds. Use a signed distance in meters, positive inside, and require three meters of separation before changing state. This intentionally delays transitions near the boundary.
+
+```python
+inside = False
+for d in [-5, 1, -1, 4, -2, 2, -4]:
+    if (not inside and d >= 3) or (inside and d <= -3):
+        inside = not inside
+        print(d, inside)
+```
+
+```text
+4 True
+-4 False
+```
+
 ## Common Interview Questions
 
 - How would you design a geofencing system that can evaluate millions of location updates per second against tens of thousands of geofences?
@@ -97,6 +114,16 @@ print(on_location("car-1", -122.50, 37.78))  # [('exit', 'downtown')]
 - **Uber** -- operates tens of thousands of geofences globally for airport pickup/dropoff zones, surge pricing regions, city boundaries, and regulatory compliance areas. Their system uses a spatial index to evaluate millions of driver location updates per second against the active geofence set.
 - **Life360** -- uses geofencing to notify family members when someone arrives at or leaves designated places (home, school, work), implementing dwell time and hysteresis to suppress GPS noise near boundaries.
 - **Shopify / Retail Apps** -- use geofencing to trigger "welcome" push notifications and personalized offers when customers enter the vicinity of a physical store, typically using circular geofences with the mobile OS's built-in APIs.
+
+## Review questions
+
+**1. Why ignore the negative two reading?**
+
+It remains within the hysteresis band after entry. A single uncertain sample should not trigger exit.
+
+**2. What can this policy miss?**
+
+A genuine shallow visit or rapid crossing may never pass the threshold. Tune it against location error and product needs.
 
 ## Useful Links
 

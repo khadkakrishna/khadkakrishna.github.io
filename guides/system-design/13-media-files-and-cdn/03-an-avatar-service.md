@@ -97,6 +97,23 @@ def on_upload(db, user_id: str) -> int:
     return row[0]
 ```
 
+## Avoid an old resize winning a race
+
+A user replaces a photo twice. A worker for the earlier upload finishes last. Publish a generated thumbnail only if its source generation still matches the active avatar.
+
+```python
+current = 12
+published = None
+for version in [12, 11]:
+    if version == current:
+        published = f"avatar-{version}.webp"
+print(published)
+```
+
+```text
+avatar-12.webp
+```
+
 ## Common Interview Questions
 
 - How would you design an avatar service for a social network with 500 million users, ensuring sub-100ms latency globally?
@@ -110,6 +127,16 @@ def on_upload(db, user_id: str) -> int:
 - **GitHub** -- Uses identicons as default avatars, generated from a hash of the user's ID. Uploaded avatars are served via their CDN with content-hash-based URLs for cache invalidation. GitHub also integrates with Gravatar as a fallback for users who have a Gravatar account but have not uploaded a GitHub-specific avatar.
 - **Slack** -- Serves profile photos at massive scale across workspaces. Their avatar service pre-generates multiple sizes at upload time and serves them through a CDN. They use workspace-scoped URLs so that CDN caching is efficient within each workspace's access patterns.
 - **Discord** -- Supports both static and animated (GIF) avatars, with animated avatars reserved for premium (Nitro) subscribers. They serve avatars through their own CDN with size parameters in the URL, and use a content hash in the URL path for efficient cache invalidation.
+
+## Review questions
+
+**1. Why use a versioned filename?**
+
+A new avatar gets a new cache key while older responses can finish without overwriting it.
+
+**2. Where should the version check happen?**
+
+In the atomic metadata update that names the published derivative. Checking only at job start leaves a race.
 
 ## Useful Links
 

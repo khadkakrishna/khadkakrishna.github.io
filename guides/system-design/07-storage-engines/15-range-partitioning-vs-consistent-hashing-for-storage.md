@@ -95,6 +95,21 @@ moved = sum(before[k] != hr4.node_for(k) for k in keys)
 print(f"adding a node moved {moved / len(keys):.0%} of keys (ideal 25%)")
 ```
 
+## Count shards touched by a prefix read
+
+Keys 20 through 27 are neighbors in sorted order. Compare their placement under ten-key ranges and a four-way modulo scheme used here as a simple scattering example.
+
+```python
+keys = range(20, 28)
+print(sorted({k // 10 for k in keys}))
+print(sorted({k % 4 for k in keys}))
+```
+
+```text
+[2]
+[0, 1, 2, 3]
+```
+
 ## Common Interview Questions
 
 - Compare range partitioning and consistent hashing. What are the tradeoffs?
@@ -108,6 +123,16 @@ print(f"adding a node moved {moved / len(keys):.0%} of keys (ideal 25%)")
 - **CockroachDB**: Uses dynamic range partitioning with automatic splitting and rebalancing. Each "range" (64 MB by default) is a contiguous portion of the key space replicated via Raft. When a range becomes too large or too hot, CockroachDB automatically splits it and moves replicas to balance load across nodes.
 - **Amazon DynamoDB/Cassandra**: Use consistent hashing with virtual nodes. The partition key is hashed to determine the owning node. Range queries within a partition (on the sort/clustering key) are efficient, but cross-partition range queries require scatter-gather.
 - **Google Bigtable/HBase**: Use dynamic range partitioning with tablets (Bigtable) or regions (HBase). The system automatically splits tablets when they grow too large and merges them when they shrink. A master server tracks tablet-to-server assignments.
+
+## Review questions
+
+**1. Why can range partitioning hurt writes?**
+
+Increasing IDs concentrate appends in the newest range.
+
+**2. Does hashing eliminate all hotspots?**
+
+Repeated reads of one key still reach its owner. Hashing spreads distinct keys.
 
 ## Useful Links
 

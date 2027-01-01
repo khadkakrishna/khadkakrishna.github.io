@@ -411,3 +411,33 @@
 ---
 
 *Total: 40 study days + 8 weekend project sessions across 8 weeks*
+
+## Build one acceptance test across eight weeks
+
+Carry a tiny order ledger from schema design through orchestration and monitoring. Declare the grain as one row per order line. Require a rerun to preserve both line count and net value, including a return.
+
+```python
+lines = [("a", 1, 500), ("a", 2, -100), ("b", 1, 200)]
+ledger = {}
+for order, line, cents in lines * 2:
+    assert ledger.setdefault((order, line), cents) == cents
+print(len(ledger), sum(ledger.values()))
+```
+
+```text
+3 600
+```
+
+## Review questions
+
+**1. Why check two measures?**
+
+Losing equal positive and negative amounts leaves the total unchanged but changes line count.
+
+**2. How do you extend the fixture for distribution?**
+
+Split duplicate deliveries across partitions and verify the same global result.
+
+**3. What belongs in the capstone demonstration?**
+
+Show the input contract, a failed run, its recovery, reconciled outputs and the operational cost.

@@ -102,6 +102,20 @@ if __name__ == "__main__":
     main()
 ```
 
+## Rank backups by demonstrated recoverability
+
+The [GitLab incident report](https://about.gitlab.com/blog/postmortem-of-database-outage-of-january-31/) motivates a restore exercise. In this fictional drill, snapshots are labeled by hour and whether they passed verification. At hour 24, a recent filename alone understates possible data loss.
+
+```python
+snapshots = [(12, True), (18, True), (22, False), (23, False)]
+usable = [hour for hour, verified in snapshots if verified]
+print(24 - max(usable) if usable else "no verified restore")
+```
+
+```text
+6
+```
+
 ## Common Interview Questions
 
 - What went wrong in the GitLab database incident? Identify the root cause and the contributing factors.
@@ -115,6 +129,16 @@ if __name__ == "__main__":
 - **GitLab (2017)**: The primary case study -- lost 6 hours of production data when an accidental deletion combined with five failed backup systems, leading to the most cited backup verification cautionary tale in the industry.
 - **Toy Story 2 (1998)**: Pixar nearly lost the entire Toy Story 2 movie when someone accidentally ran `rm -rf *` on the main file server. The regular backup system had been silently failing. The film was saved only because a technical director had a personal copy on her home machine for remote work.
 - **MySpace (2019)**: Lost 12 years of user-uploaded music, photos, and videos during a server migration, reportedly due to corrupted backups that were not verified before the old servers were decommissioned.
+
+## Review questions
+
+**1. Why does the drill show a six-hour gap?**
+
+Hour eighteen is the latest tested usable snapshot. Two newer candidates failed verification.
+
+**2. What would improve confidence in recovery time?**
+
+Run an isolated restore through application checks, record elapsed time and confirm the necessary operators and dependencies are available.
 
 ## Useful Links
 

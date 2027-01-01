@@ -528,6 +528,20 @@ def detect_bots(access_logs):
 
 ---
 
+## Measure cloud telemetry coverage
+
+A quiet account and a broken export can both produce zero activity. Compare expected account and region pairs with independently observed collector heartbeats. A heartbeat checks the export path only to the extent that it travels the same route.
+
+```python
+expected = {(a, r) for a in ["dev", "prod"] for r in ["east", "west"]}
+last = {("dev", "east"): 99, ("prod", "east"): 90, ("prod", "west"): 98}
+print(sorted(pair for pair in expected if 100 - last.get(pair, 0) > 5))
+```
+
+```text
+[('dev', 'west'), ('prod', 'east')]
+```
+
 ## Scenario-Based Interview Questions
 
 ### Question 1: Cloud Security Pipeline
@@ -537,6 +551,7 @@ def detect_bots(access_logs):
 
 **Expected Answer Points:**
 - **Step 1 — Identify the compromised instance:**
+
   ```sql
   SELECT * FROM guardduty_findings
   WHERE type = 'UnauthorizedAccess:IAMUser/InstanceCredentialExfiltration'
@@ -544,6 +559,7 @@ def detect_bots(access_logs):
   -- Get: instance ID, role ARN, external IP
   ```
 - **Step 2 — Trace all activity with the stolen credentials:**
+
   ```sql
   SELECT eventTime, eventName, sourceIPAddress, errorCode
   FROM cloudtrail_logs
@@ -552,6 +568,7 @@ def detect_bots(access_logs):
   ORDER BY eventTime;
   ```
 - **Step 3 — Check for data exfiltration:**
+
   ```sql
   -- S3 access from external IP
   SELECT * FROM cloudtrail_logs
@@ -612,6 +629,7 @@ def detect_bots(access_logs):
   - Notify affected customers with IOCs
   - Collect endpoint forensics from affected hosts
 - **Automated detection pipeline:**
+
   ```
   DNS logs → Real-time Processing (Flink)
   
@@ -636,6 +654,7 @@ def detect_bots(access_logs):
 
 **Expected Answer Points:**
 - **Analysis pipeline:**
+
   ```sql
   -- Identify successful credential stuffing (requests that got through)
   SELECT 
@@ -661,3 +680,17 @@ def detect_bots(access_logs):
   - Bot detection (behavioral analysis, device fingerprinting)
   - Credential leak checking (check passwords against known breach databases)
   - Alert pipeline: real-time monitoring for login anomalies
+
+## Review questions
+
+**1. Which gap needs onboarding checks?**
+
+The dev west pair has no heartbeat. Production east has previous evidence but is stale.
+
+**2. Why use an independent inventory?**
+
+An exporter cannot report accounts it never discovered.
+
+**3. What does a fresh heartbeat leave untested?**
+
+Individual event types can still be filtered or misparsed. Reconcile counts by source and event type.

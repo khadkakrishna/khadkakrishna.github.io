@@ -98,6 +98,19 @@ def fetch_page(session, channel_id, before_id, limit=50):
     return rows
 ```
 
+## Coalesce a burst of channel reads
+
+A burst of clients requests the latest page for the same channel. Count backend reads if overlapping requests share one in-flight fetch per exact key. This simplified exercise follows the coalescing idea in [Discord’s storage write-up](https://discord.com/blog/how-discord-stores-trillions-of-messages).
+
+```python
+requests = [("a", 50)] * 80 + [("a", 30)] * 10 + [("b", 50)] * 10
+print(len(requests), len(set(requests)))
+```
+
+```text
+100 3
+```
+
 ## Common Interview Questions
 
 - Why did Discord choose Cassandra over a relational database for message storage? What are the tradeoffs?
@@ -111,6 +124,16 @@ def fetch_page(session, channel_id, before_id, limit=50):
 - **Discord**: The primary case study -- evolved from MongoDB to Cassandra to ScyllaDB, storing trillions of messages with a time-bucketed data model optimized for chat message access patterns.
 - **Apple**: Uses Cassandra for iMessage storage, handling billions of messages with similar write-heavy access patterns and per-conversation partitioning.
 - **Netflix**: Uses Cassandra for various high-throughput data storage needs, contributing significant operational expertise and tooling back to the Cassandra community.
+
+## Review questions
+
+**1. Why keep the page boundary in the key?**
+
+A different cursor names a different set of messages, even for the same channel.
+
+**2. What happens when a shared fetch fails?**
+
+All its waiters see the failure. Bound retries and avoid synchronizing a second identical burst.
 
 ## Useful Links
 

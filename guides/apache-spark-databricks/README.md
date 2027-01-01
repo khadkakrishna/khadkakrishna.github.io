@@ -344,3 +344,33 @@ Each module has an in-depth page with core concepts, deep-dive Q&A, worked examp
 16. Unity Catalog for AI — registering models, managing embeddings, lineage for AI assets
 17. Responsible AI — bias detection, model monitoring, explainability (SHAP on Spark)
 18. Cost Management for AI Workloads — DBU vs token pricing, GPU instance selection
+
+## Pick a learning path from an execution trace
+
+Take a small aggregate through ingestion, grouping and publication. Establish the expected totals locally. Later run the same fixture through a Spark DataFrame and a Delta table. This separates mistakes in business logic from changes in physical execution.
+
+```python
+from collections import Counter
+totals = Counter()
+for region, units in [("east", 4), ("west", 2), ("east", -1)]:
+    totals[region] += units
+print(sorted(totals.items()))
+```
+
+```text
+[('east', 3), ('west', 2)]
+```
+
+## Review questions
+
+**1. Why include a negative quantity?**
+
+A return distinguishes a sum from counting rows or filtering positive transactions.
+
+**2. Which modules explain a correct but slow result?**
+
+Inspect the physical plan and shuffle metrics using the SQL and performance modules. Check for skew before increasing compute.
+
+**3. How do you extend the exercise to streaming?**
+
+Assign event identities, replay one microbatch and compare the persisted totals with the same reference result.

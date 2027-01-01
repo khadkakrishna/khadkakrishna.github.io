@@ -106,6 +106,21 @@ add("cafe-b", 37.7790, -122.4140)
 print(nearby(37.7750, -122.4190))
 ```
 
+## Rank reachable destinations
+
+A nearby search returns three shops by straight-line distance. A river crossing makes the closest shop slow to reach. Use a cheap spatial shortlist followed by route-time ranking. Inputs are meters and minutes.
+
+```python
+shops = [("A", 300, 15), ("B", 650, 7), ("C", 820, 5)]
+for k in (2, 3):
+    print(min(shops[:k], key=lambda s: s[2])[0])
+```
+
+```text
+B
+C
+```
+
 ## Common Interview Questions
 
 - Design a nearby search system for a food delivery app. How would you handle both restaurant search and real-time driver location?
@@ -119,6 +134,16 @@ print(nearby(37.7750, -122.4190))
 - **Uber**: Developed H3, a hexagonal hierarchical spatial index, to solve the geohash cell-boundary problem for their ride matching and surge pricing systems, handling millions of driver location updates per second.
 - **Google Maps**: Uses a combination of spatial indexes and machine learning to power nearby search across billions of places worldwide, incorporating hundreds of signals for relevance ranking.
 - **DoorDash**: Uses geospatial indexing to match customers with nearby restaurants and available dashers, optimizing for delivery time by considering both restaurant proximity and dasher location.
+
+## Review questions
+
+**1. What does the smaller shortlist miss?**
+
+Shop C is fastest despite being farthest away. Reranking cannot recover omitted candidates.
+
+**2. How do you choose shortlist depth?**
+
+Compare sampled results to a broader routing baseline and track route computation cost and latency.
 
 ## Useful Links
 

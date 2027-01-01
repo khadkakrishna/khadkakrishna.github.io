@@ -438,6 +438,23 @@ Continue building your capstone project. Focus on production-readiness:
 
 ---
 
+## Estimate time to clear an ingestion backlog
+
+After an outage, workers must process new arrivals as well as queued events. The difference between sustainable processing and incoming rates determines recovery time. Units here are events per minute.
+
+```python
+from math import ceil
+for capacity in [950, 1000, 1200]:
+    spare = capacity - 1000
+    print(ceil(6000 / spare) if spare > 0 else "no recovery")
+```
+
+```text
+no recovery
+no recovery
+30
+```
+
 ## Scenario-Based Interview Questions
 
 ### Question 1: Scaling 10x
@@ -543,3 +560,17 @@ Continue building your capstone project. Focus on production-readiness:
   - Shard allocation: ensure even distribution across nodes
   - Circuit breaker: limit concurrent expensive queries
   - Dedicated coordination nodes for query routing
+
+## Review questions
+
+**1. Why is matching the arrival rate insufficient?**
+
+It stops further growth while leaving the entire backlog in place.
+
+**2. What would clear it in ten minutes?**
+
+Reserve 600 extra events per minute above incoming load, including enough downstream write capacity.
+
+**3. Which metric exposes a stuck partition?**
+
+Track the age of the oldest unprocessed event per partition alongside total lag.

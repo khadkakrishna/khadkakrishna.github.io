@@ -98,6 +98,23 @@ def create_upload_url(user_id: str, content_type: str) -> dict:
 # with a content-length-range condition, or validate in the S3 event handler.
 ```
 
+## Reconcile uploads before publication
+
+A client finishes sending bytes but its completion callback disappears. Compare pending upload intents against verified storage metadata. Treat a size match as one check before validation, never as proof of content or ownership.
+
+```python
+expected = {"a": 10, "b": 8, "c": 7}
+stored = {"a": 10, "b": 3}
+for key, size in expected.items():
+    print(key, "missing" if key not in stored else stored[key] == size)
+```
+
+```text
+a True
+b False
+c missing
+```
+
 ## Common Interview Questions
 
 - How would you design a file upload service that handles millions of concurrent uploads without overwhelming the application servers?
@@ -111,6 +128,16 @@ def create_upload_url(user_id: str, content_type: str) -> dict:
 - **Slack** -- Uses direct-to-S3 uploads for file sharing in channels. When a user drags a file into a chat, the Slack client requests a pre-signed URL, uploads directly to S3, and then notifies the backend to create the file message and trigger preview generation.
 - **Dropbox** -- Employs direct upload patterns for its desktop and mobile clients, with chunked uploads for large files and server-side deduplication using content hashing to avoid storing the same file twice.
 - **Instagram** -- Photo and video uploads go directly to object storage with pre-signed URLs, triggering an event-driven pipeline for filtering, resizing, and content moderation before the post becomes visible.
+
+## Review questions
+
+**1. Which object can proceed to content validation?**
+
+Only a has the expected size. Investigate b and give c a bounded retry window.
+
+**2. Why maintain a separate publication state?**
+
+An object may exist before validation finishes. Readers should resolve only approved versions.
 
 ## Useful Links
 

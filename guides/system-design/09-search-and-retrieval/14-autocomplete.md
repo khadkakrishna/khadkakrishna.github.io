@@ -103,6 +103,24 @@ print(trie.suggest("sys"))   # three most popular completions
 print(trie.suggest("syst"))
 ```
 
+## Reuse the previous prefix range
+
+Sorted terms with the same prefix are adjacent. As the user types another letter, search only the previous candidate range. This small reference implementation filters directly so the narrowing is easy to see.
+
+```python
+terms = ["car", "card", "cat", "dog"]
+for prefix in ["c", "ca", "car", "card"]:
+    terms = [t for t in terms if t.startswith(prefix)]
+    print(prefix, terms)
+```
+
+```text
+c ['car', 'card', 'cat']
+ca ['car', 'card', 'cat']
+car ['car', 'card']
+card ['card']
+```
+
 ## Common Interview Questions
 
 - How would you design an autocomplete system that serves suggestions in under 50 milliseconds for billions of queries per day?
@@ -116,6 +134,16 @@ print(trie.suggest("syst"))
 - **Google Search Autocomplete**: Serves suggestions for billions of queries per day, combining historical frequency, trending signals, personalization, and geographic relevance. Google uses a real-time pipeline to inject trending queries within minutes of a spike in search volume.
 - **Amazon Product Search**: Autocomplete suggests product names, categories, and brands as users type, using product catalog data and purchase signals in addition to query frequency to rank suggestions.
 - **LinkedIn Typeahead**: Suggests people, companies, jobs, and skills as users type, combining entity-aware autocomplete (recognizing known entities) with traditional query suggestion based on search logs.
+
+## Review questions
+
+**1. Why does backspace require special handling?**
+
+A shorter prefix can bring back discarded terms. Restore an earlier range or query the full index.
+
+**2. What if responses arrive out of order?**
+
+Associate results with the active query revision and discard superseded responses.
 
 ## Useful Links
 

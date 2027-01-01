@@ -1,20 +1,158 @@
-# AI Engineer Roadmap — Senior Engineer (6 YoE)
-### 6-Week Day-by-Day Plan · 8 Hours/Day · Focus: LLM Models & AI Agents
+# AI Engineer Roadmap — 6-Week Study Plan for Senior Engineers
 
-> **Prerequisite Assumptions:** Strong programming background (Python preferred), solid CS fundamentals, REST APIs, cloud platforms, distributed systems.
->
-> **Daily 8-hour structure:**
-> - 2 hrs — Core reading (papers, docs, book chapters)
-> - 2.5 hrs — Hands-on coding / labs (implement concepts)
-> - 2 hrs — Build something (mini-project or extend a running project)
-> - 1 hr — Blog posts, talks, community exploration
-> - 30 min — Notes, Anki cards, reflection
+> **TLDR:** A 40-day, 8-hours-a-day syllabus that takes an experienced backend/data engineer from ML math to production LLM agents, with one detailed guide per week.
+
+**Format:** 6 weeks · 40 study days · 8 hours/day · Focus: LLMs and AI agents
+
+This page is the **map**. Each week has its own detailed guide with explanations, worked code, and 30 scenario-based interview questions. Use this page to see the whole route, check prerequisites, pick the right depth for your goals, and track progress. Use the week guides to actually study.
 
 ---
 
-## WEEK 1 — Math, ML Foundations & Python Ecosystem
+## How to use this plan
+
+### Who it is for
+
+The plan assumes you already ship production software: you are comfortable with Python, HTTP APIs, SQL, containers, a cloud provider, and the basic failure modes of distributed systems (retries, idempotency, backpressure, partial failure). It does **not** assume prior ML experience. The early weeks deliberately rebuild the math and training mechanics because almost every later decision (LoRA rank, KV cache size, quantisation format, eval design) is easier to reason about once you understand what the model is actually computing.
+
+### The weekly guides
+
+| Week | Theme | Days | Detailed guide |
+|------|-------|------|----------------|
+| 1 | Math, ML foundations, Python ecosystem | 1-7 | [Week 1 guide](week-1-math-ml-foundations-python-ecosystem.md) |
+| 2 | Attention, Transformers, modern LLM families | 8-14 | [Week 2 guide](week-2-deep-learning-architectures-transformers.md) |
+| 3 | LLM APIs, fine-tuning, inference and serving | 15-21 | [Week 3 guide](week-3-llm-apis-finetuning-inference.md) |
+| 4 | Agent architecture, tools, memory, MCP, RAG | 22-27 | [Week 4 guide](week-4-ai-agents-core-architecture.md) |
+| 5 | Multi-agent, evaluation, observability, safety | 28-34 | [Week 5 guide](week-5-multi-agent-evaluation-production.md) |
+| 6 | Reasoning models, MoE/SSMs, scale, capstone | 35-40 | [Week 6 guide](week-6-advanced-topics-research-capstone.md) |
+
+```mermaid
+flowchart LR
+    W1["Week 1: Math and ML foundations"] --> W2["Week 2: Transformers and LLMs"]
+    W2 --> W3["Week 3: APIs, fine-tuning, inference"]
+    W3 --> W4["Week 4: Agents, tools, memory, RAG"]
+    W4 --> W5["Week 5: Multi-agent, evals, production"]
+    W5 --> W6["Week 6: Advanced topics and capstone"]
+    W3 -. "serving stack reused" .-> W5
+    W4 -. "running project grows into" .-> W6
+```
+
+The dependency chain matters. Weeks 1-2 explain *why* models behave as they do; Week 3 is about controlling and running them; Weeks 4-5 are about building reliable systems around them; Week 6 pushes into the frontier and ties everything into one capstone.
+
+### Daily 8-hour structure
+
+| Block | Activity | Duration | What "done" looks like |
+|-------|----------|----------|------------------------|
+| 1 | Core reading (papers, book chapters, official docs) | 2 hrs | You can explain the day's core idea in three sentences without notes |
+| 2 | Hands-on coding and labs (implement the concept directly) | 2.5 hrs | Code runs, and you checked it against a reference (library output, paper number, or test) |
+| 3 | Build (extend the running project with today's concept) | 2 hrs | One committed, working increment in your project repo |
+| 4 | Blogs, talks, community | 1 hr | One note on how practitioners actually use the topic |
+| 5 | Notes, flashcards, reflection | 30 min | 5-10 flashcards plus a short "what confused me" log |
+
+Two rules make the plan work. First, **implement before you import**: write the small version from scratch (attention, an optimizer, a ReAct loop) before reaching for the library, then compare outputs. Second, **keep one running project** (for example a document-QA agent over your own notes) and extend it daily, so concepts accumulate into one system rather than 40 disconnected notebooks.
+
+### If you have less time
+
+The full plan is roughly 320 hours. If you study part-time, keep the order but stretch each "day" over several sessions. If you need to cut scope, keep the agent and production path intact and trim depth elsewhere:
+
+| Goal | Must do | Skim | Optional |
+|------|---------|------|----------|
+| Applied AI/agent engineer role | Weeks 3, 4, 5 and Days 8-9, 39-40 | Week 1 (Days 1-3), Days 10-14 | Days 36-37 |
+| ML/LLM platform or inference role | Weeks 2, 3 and Days 32, 37 | Week 4 | Days 33-34 |
+| Interview prep in two weeks | Week summaries and interview sections in all six guides | Labs | Supplementary reading |
+
+### Environment setup
+
+Set this up once on Day 1 so labs do not stall later. A GPU becomes important from Day 7 onward. A single 24 GB card or a rented cloud GPU covers most labs, including QLoRA on an 8B model; Day 37's FSDP lab needs two GPUs. Days 1-6 and most agent work (which call hosted APIs) run fine on a laptop CPU.
+
+Create the project and an isolated Python 3.11+ environment, install the Week 1-2 core stack, then add the Week 3-4 LLM and agent stack when you reach it:
+
+```bash
+mkdir ai-eng-6wk && cd ai-eng-6wk
+python3 -m venv .venv && source .venv/bin/activate
+python -m pip install --upgrade pip
+
+pip install numpy pandas scikit-learn matplotlib torch jupyterlab
+
+pip install transformers datasets peft trl sentence-transformers \
+            openai anthropic langgraph qdrant-client pydantic
+
+python -c "import torch; print(torch.__version__, 'cuda:', torch.cuda.is_available())"
+```
+
+```text
+2.x.x cuda: True     # 'False' is fine on a laptop for Week 1 and most agent labs
+```
+
+Keep API keys in environment variables (or a `.env` file listed in `.gitignore`), never in notebooks you might push.
+
+---
+
+## Prerequisites and outcomes
+
+### Prerequisite self-check
+
+You are ready to start if you can do all of these without looking anything up:
+
+- Write a Python class with type hints, a context manager, and an `async` function that awaits two HTTP calls concurrently.
+- Explain what a REST API rate limit, a retry with exponential backoff, and an idempotency key are for.
+- Write a SQL `GROUP BY` with a `JOIN` and explain why an index helps a `WHERE` clause.
+- Multiply two small matrices by hand and say what shape the result has.
+- Run a container locally and pass it environment variables.
+
+A quick way to test the last two math and tooling items:
+
+```python
+import numpy as np
+
+A = np.arange(6).reshape(2, 3)   # shape (2, 3)
+B = np.ones((3, 4))              # shape (3, 4)
+C = A @ B                        # inner dims (3) must match
+print(C.shape)
+print(C)
+```
+
+```text
+(2, 4)
+[[ 3.  3.  3.  3.]
+ [12. 12. 12. 12.]]
+```
+
+If any of these is shaky, spend a day on it before Week 1; the plan moves quickly after that.
+
+### What you will be able to do
+
+By the end of the six weeks you should be able to:
+
+- **Explain the model:** derive scaled dot-product attention, explain why the KV cache grows linearly with sequence length, and say what LoRA, quantisation, and MoE change about memory and compute.
+- **Choose an approach:** decide between prompting, RAG, fine-tuning, and preference tuning for a given problem, and justify the choice in cost, latency, and quality terms.
+- **Build agents properly:** implement a tool-using agent loop from scratch, then with LangGraph, with memory, human-in-the-loop, and MCP-based tools.
+- **Run it in production:** serve an open model with vLLM, route traffic through a gateway, trace every step, enforce guardrails, and gate releases on an evaluation suite.
+- **Interview well:** answer system-design questions such as "design a multi-tenant support agent" with a clear architecture, failure modes, and an evaluation plan.
+
+### Weekly checkpoints
+
+End every week with a short self-test before moving on. If you cannot pass it, spend half of the next day revisiting rather than pushing ahead.
+
+| Week | Checkpoint (do it without notes) |
+|------|----------------------------------|
+| 1 | Train an MLP on MNIST in PyTorch with AMP and checkpointing; explain every line of the training loop |
+| 2 | Implement multi-head causal attention and compute KV cache memory for a given model config |
+| 3 | QLoRA-tune a small model, serve it with an OpenAI-compatible endpoint, and compare it to the base model on a held-out set |
+| 4 | Build a ReAct agent with two tools and persistent memory, first without a framework, then in LangGraph |
+| 5 | Add tracing, guardrails, and an automated eval that fails CI when quality drops |
+| 6 | Demo the capstone end-to-end with an architecture diagram and evaluation results |
+
+---
+
+## Week 1: Math, ML Foundations and Python
+
+**Detailed guide:** [Week 1 — Math, ML Foundations & Python Ecosystem](week-1-math-ml-foundations-python-ecosystem.md)
+
+**Why this week:** every later topic is linear algebra plus optimisation. LoRA is a low-rank matrix factorisation, attention is a softmax over dot products, perplexity is exponentiated cross-entropy, and training stability is about gradients. A week here makes the rest of the plan reasoning rather than memorisation.
 
 ### Day 1 — Linear Algebra Deep Dive
+**Key idea:** LLMs are stacks of matrix multiplies, so shapes, rank, and SVD are the vocabulary for everything later. LoRA works because fine-tuning updates tend to be low-rank: a d x d update can be approximated by B (d x r) times A (r x d) with r much smaller than d, cutting trainable parameters from d^2 to 2dr.
+
 **Topics (8 hrs):**
 - Scalars, vectors, matrices, tensors — notation and core operations
 - Matrix multiplication, transpose, inverse, determinant — geometric intuition
@@ -35,6 +173,8 @@
 ---
 
 ### Day 2 — Calculus, Optimisation & Automatic Differentiation
+**Key idea:** Training is minimising a loss by following gradients that reverse-mode autodiff computes in one backward pass. Adam rescales each parameter's step by a running estimate of its gradient magnitude, and AdamW decouples weight decay from that rescaling; warm-up plus cosine decay and gradient clipping are what keep large-model training from diverging.
+
 **Topics (8 hrs):**
 - Partial derivatives, gradients, Jacobians, Hessians
 - Chain rule — computational graph view, manual backprop on a toy network
@@ -56,6 +196,8 @@
 ---
 
 ### Day 3 — Probability, Statistics & Information Theory
+**Key idea:** Minimising cross-entropy is the same as maximum likelihood, so an LLM's training loss is literally its average negative log-probability of the next token. Perplexity is exp of that loss (an effective branching factor), and KL divergence is the asymmetric distance used to keep an RLHF policy close to its reference model.
+
 **Topics (8 hrs):**
 - Probability distributions: Gaussian, Bernoulli, Categorical, Dirichlet, Beta
 - Bayes' theorem, conditional probability, conjugate priors
@@ -77,6 +219,8 @@
 ---
 
 ### Day 4 — Python ML Ecosystem & Data Engineering
+**Key idea:** Most ML bugs are data bugs. Vectorised NumPy beats Python loops because it runs in compiled code over contiguous memory, and leakage (information from the future or from the label sneaking into features) produces models that look great offline and fail in production. Version data, validate it, and track every experiment.
+
 **Topics (8 hrs):**
 - NumPy internals: dtype, strides, memory layout, broadcasting rules, vectorisation
 - Pandas: groupby, merge, pivot, apply — performance patterns, chunked reading
@@ -99,6 +243,8 @@
 ---
 
 ### Day 5 — Classical ML, Ensemble Methods & Model Evaluation
+**Key idea:** Gradient-boosted trees remain the strongest baseline for tabular data, and the evaluation discipline you learn here carries straight into LLM evals: pick metrics that match the business cost (PR-AUC for rare positives), cross-validate the right way (time-based for temporal data), and treat calibration as separate from accuracy.
+
 **Topics (8 hrs):**
 - Linear Regression: normal equations, ridge, lasso, elastic net — full derivations
 - Logistic Regression: sigmoid, softmax, cross-entropy loss, multi-class
@@ -122,6 +268,8 @@
 ---
 
 ### Day 6 — Neural Networks, Backprop & Training Dynamics
+**Key idea:** Backprop is the chain rule applied layer by layer; deep networks train only when gradients neither vanish nor explode. Good initialisation, normalisation, and residual connections are the three tools that keep the signal alive, and they reappear in every Transformer block.
+
 **Topics (8 hrs):**
 - Perceptron, MLP, universal approximation theorem
 - Activation functions: Sigmoid, ReLU, GELU, SiLU/Swish — comparison and why GELU dominates in Transformers
@@ -143,6 +291,8 @@
 ---
 
 ### Day 7 — PyTorch Mastery & Training Infrastructure
+**Key idea:** A production training loop is mostly engineering: data loading that keeps the GPU busy, mixed precision to halve memory and raise throughput, gradient accumulation to simulate large batches, checkpoints you can resume from, and profiling to find the real bottleneck.
+
 **Topics (8 hrs):**
 - PyTorch tensor internals: views, contiguous(), memory layout, storage
 - Autograd: leaf nodes, retain_graph, no_grad context, detach, grad_fn inspection
@@ -164,9 +314,15 @@
 
 ---
 
-## WEEK 2 — Deep Learning Architectures & Transformer Internals
+## Week 2: Transformers and Modern LLMs
+
+**Detailed guide:** [Week 2 — Deep Learning Architectures & Transformer Internals](week-2-deep-learning-architectures-transformers.md)
+
+**Why this week:** production LLM behaviour (context limits, latency, memory, cost per token, tokenisation quirks) falls directly out of the Transformer architecture. Knowing GQA, RoPE, the KV cache, and MoE routing lets you read a model card and predict how the model will serve.
 
 ### Day 8 — Attention Mechanisms (Complete)
+**Key idea:** Attention lets every token compute a weighted average of every other token's value vector, with weights from query-key similarity. Dividing scores by sqrt(d_k) stops the softmax from saturating as dimensions grow; multiple heads let the model attend to different relationships in parallel.
+
 **Topics (8 hrs):**
 - Seq2seq limitations: fixed-length context vector bottleneck
 - Bahdanau (additive) attention: alignment scores, context vector, soft vs. hard attention
@@ -188,6 +344,8 @@
 ---
 
 ### Day 9 — Transformer Architecture End-to-End
+**Key idea:** A decoder-only Transformer is repeated blocks of (norm, causal attention, residual, norm, FFN, residual). The KV cache stores past keys and values so generation costs one new token's compute per step, but its memory grows linearly with sequence length and batch size, which is what limits serving capacity.
+
 **Topics (8 hrs):**
 - Full encoder stack: embedding + positional encoding + N x (MHA + FFN + LayerNorm)
 - Full decoder stack: masked self-attention + cross-attention + causal masking mechanics
@@ -210,6 +368,8 @@
 ---
 
 ### Day 10 — Tokenisation & LLM Pretraining
+**Key idea:** The tokenizer defines what the model can see and what you pay for: token counts vary widely across languages and code. Pretraining quality is driven by data curation (dedup, filtering) as much as model size, and scaling laws tell you how to split a compute budget between parameters and tokens.
+
 **Topics (8 hrs):**
 - Byte-pair encoding (BPE): full merge algorithm from scratch, vocabulary construction
 - WordPiece: how BERT tokenises, subword regularisation
@@ -222,7 +382,7 @@
 - Quality filtering: heuristic rules, classifier-based, perplexity-based filtering
 - Sequence packing and bin packing — efficient GPU utilisation during training
 - Scaling laws (Kaplan et al.): IsoFLOP curves, compute, data, model trade-offs
-- Chinchilla: compute-optimal models — why 7B models trained on 1T+ tokens are competitive
+- Chinchilla: compute-optimal training at roughly 20 tokens per parameter — and why modern small models (e.g. LLaMA 7-8B on trillions of tokens) are deliberately trained far past that point to make inference cheaper
 - **Lab:** Implement BPE tokeniser from scratch; compare tokenisation across languages; train a tiny 50M LM on a small curated dataset using nanoGPT
 
 **Resources:**
@@ -235,6 +395,8 @@
 ---
 
 ### Day 11 — LLM Architectures: BERT Family & Encoder Models
+**Key idea:** Encoder models see the whole input bidirectionally, which makes them the cheap, fast, accurate choice for classification, NER, embeddings, and reranking. Many production retrieval stacks still rely on BERT-family models even when a large decoder does the generation.
+
 **Topics (8 hrs):**
 - BERT: masked language modelling (MLM), next sentence prediction (NSP), segment embeddings
 - BERT fine-tuning patterns: [CLS] for classification, token-level for NER/tagging, span extraction for QA
@@ -257,12 +419,14 @@
 ---
 
 ### Day 12 — LLM Architectures: GPT Family & Decoder Models
+**Key idea:** Decoder-only models are trained to predict the next token and steered by instruction tuning and preference tuning. Architecture choices such as GQA (fewer KV heads) mainly exist to shrink the KV cache, and the decoding strategy (greedy vs. sampling with temperature/top-p) is a product decision that trades determinism for diversity.
+
 **Topics (8 hrs):**
 - GPT-1: unsupervised pretraining + task-specific fine-tuning
 - GPT-2: zero-shot generalisation, WebText, language model as multitask learner
 - GPT-3: few-shot learning, in-context learning (ICL) — why it works, prompt sensitivity
 - InstructGPT: SFT → reward model → PPO three-stage pipeline overview
-- LLaMA 3.x deep dive: GQA (Grouped Query Attention) — KV head reduction derivation; RoPE; SwiGLU; RMSNorm; tied embeddings
+- LLaMA 3.x deep dive: GQA (Grouped Query Attention) — KV head reduction and its effect on KV cache size; RoPE; SwiGLU; RMSNorm; 128K-token vocabulary (tied input/output embeddings only in the small 3.2 models)
 - Mistral 7B: sliding window attention (SWA), rolling buffer KV cache, grouped-query attention
 - Gemma 2: interleaved local-global attention layers, logit soft-capping, knowledge distillation during training
 - Phi-4: synthetic data generation pipeline — textbook-quality data filtering and generation
@@ -280,16 +444,18 @@
 ---
 
 ### Day 13 — Open-Source LLMs: DeepSeek, Qwen, Mixtral
+**Key idea:** Mixture-of-Experts models activate only a few expert FFNs per token, so total parameters (memory) and active parameters (compute per token) diverge. That is why a large MoE can be cheap per token but still needs lots of GPU memory to serve.
+
 **Topics (8 hrs):**
-- DeepSeek-V3 architecture: Multi-head Latent Attention (MLA) — KV compression derivation, reduced KV heads
-- DeepSeek-V3 MoE: fine-grained experts (256 total, 8 active), auxiliary loss-free load balancing, node-limited routing
-- DeepSeek-R1: pure RL training from base model using GRPO, cold-start with long CoT data, distillation pipeline
+- DeepSeek-V3 architecture: Multi-head Latent Attention (MLA) — keys and values compressed into a low-rank latent vector that is cached instead of full per-head K/V
+- DeepSeek-V3 MoE: fine-grained experts (256 routed with 8 active per token, plus a shared expert), auxiliary-loss-free load balancing, node-limited routing
+- DeepSeek-R1: R1-Zero shows pure RL with GRPO from the base model; R1 adds a small cold-start long-CoT SFT stage for readability, then RL, then distillation into smaller dense models
 - Mixtral 8x7B: sparse MoE — top-2 expert routing, shared attention layers + expert FFN, load analysis
 - Qwen2.5 family: multilingual tokenisation, 128K context via YaRN, strong math/coding performance
 - Phi-3.5-mini and SmolLM: on-device LLMs, quantisation-first design considerations
 - Dense vs. MoE trade-offs: training cost, inference cost per token, expert collapse risks
 - Running open models: Ollama, LM Studio, llama.cpp GGUF, ExLlamaV2, vLLM
-- **Lab:** Run DeepSeek-R1-Distill-7B locally with Ollama; benchmark vs. GPT-4o-mini on MATH and coding tasks; analyse reasoning traces
+- **Lab:** Run DeepSeek-R1-Distill-Qwen-7B locally with Ollama; benchmark vs. a small hosted non-reasoning model on math and coding tasks; analyse reasoning traces
 
 **Resources:**
 - [DeepSeek-V3 Technical Report](https://arxiv.org/abs/2412.19437)
@@ -301,6 +467,8 @@
 ---
 
 ### Day 14 — Multimodal LLMs & Vision-Language Models
+**Key idea:** Vision-language models usually bolt a vision encoder onto an LLM through a projection layer so image patches become tokens in the same sequence. Image resolution therefore drives token count, cost, and latency, and document understanding quality depends heavily on how pages are tiled.
+
 **Topics (8 hrs):**
 - CLIP: contrastive image-text pretraining, zero-shot classification, embedding space alignment
 - ViT (Vision Transformer): patch embeddings, class token, positional encoding for images
@@ -311,7 +479,7 @@
 - Document understanding: OCR-free models, Nougat, DocOwl — parsing complex PDFs
 - Whisper architecture: encoder-decoder, multilingual, timestamp prediction, word-level alignment
 - Real-time audio: GPT-4o Realtime API, turn-taking, VAD (voice activity detection)
-- **Lab:** Build a document Q&A pipeline with GPT-4o vision; parse academic PDFs and extract structured JSON (tables, figures, references); evaluate extraction accuracy
+- **Lab:** Build a document Q&A pipeline with a vision-capable model (GPT-4o, Claude, or Gemini); parse academic PDFs and extract structured JSON (tables, figures, references); evaluate extraction accuracy
 
 **Resources:**
 - [CLIP Paper](https://arxiv.org/abs/2103.00020)
@@ -322,22 +490,28 @@
 
 ---
 
-## WEEK 3 — LLM APIs, Fine-Tuning & Inference Optimisation
+## Week 3: LLM APIs, Fine-Tuning and Inference
+
+**Detailed guide:** [Week 3 — LLM APIs, Fine-Tuning & Inference Optimisation](week-3-llm-apis-finetuning-inference.md)
+
+**Why this week:** this is where you learn the levers you actually pull at work: API features (structured outputs, tool calling, caching), when to fine-tune, how to make inference cheap (quantisation, batching, caching), and how to serve models behind a gateway.
 
 ### Day 15 — OpenAI & Anthropic API Mastery
+**Key idea:** Provider APIs are stateless: you send the whole conversation each call, so context management, token budgeting, and caching are your responsibility. Structured outputs and tool calling turn free text into typed contracts your code can rely on, and prompt caching makes long shared prefixes much cheaper.
+
 **Topics (8 hrs):**
 - OpenAI Chat Completions: messages array, roles, system prompt design, multi-turn management
 - Streaming: server-sent events, delta chunk format, handling tool calls in stream
 - Structured outputs: response_format with JSON schema, strict mode, required vs. optional fields
 - Function calling: tools array schema, tool_choice parameter, parallel tool calls, tool result injection
-- Batch API: async batch jobs, cost savings (50%), use cases and limitations
-- Assistants API: threads, messages, runs, file_search tool, code_interpreter tool, polling
+- Batch API: async batch jobs at a discount (50% at the time of writing), up to 24-hour turnaround — good for evals and backfills, wrong for interactive traffic
+- Responses API: OpenAI's newer stateful-optional API with built-in tools (file search, web search, code interpreter); the older Assistants API (threads, runs, polling) is deprecated in its favour
 - Token counting with tiktoken: cost estimation, context window budget management
-- Reasoning models (o1/o3/o4-mini): reasoning_effort parameter, when reasoning models outperform standard
+- Reasoning models (OpenAI o-series and successors): reasoning effort setting, hidden reasoning tokens billed as output, when reasoning models outperform standard models
 - Anthropic Messages API: content blocks, multi-turn history, streaming, stop_sequences
 - Claude extended thinking: budget_tokens, thinking content blocks, when to enable
 - Anthropic prompt caching: cache_control breakpoints, TTL 5 min (default) / 1 hr (extended), measuring cache hit ratio
-- **Lab:** Build a streaming multi-tool chat client with token budget tracking, cost dashboard, and automatic model fallback (GPT-4o → GPT-4o-mini based on complexity)
+- **Lab:** Build a streaming multi-tool chat client with token budget tracking, cost dashboard, and automatic model routing (large model for hard requests, small model for simple ones, with fallback on errors)
 
 **Resources:**
 - [OpenAI API Reference](https://platform.openai.com/docs/api-reference)
@@ -349,6 +523,8 @@
 ---
 
 ### Day 16 — Embeddings, Semantic Search & Vector Databases
+**Key idea:** Dense embeddings capture meaning; sparse methods like BM25 capture exact terms such as error codes and product names. Production retrieval combines both, uses an approximate nearest neighbour index that trades a little recall for large speedups, and reranks the top candidates with a slower cross-encoder.
+
 **Topics (8 hrs):**
 - Bi-encoder vs. cross-encoder: latency/accuracy trade-off for retrieval pipelines
 - Top embedding models: text-embedding-3-large, voyage-3-large, nomic-embed-text, bge-m3, e5-mistral-7b
@@ -377,6 +553,8 @@
 ---
 
 ### Day 17 — Fine-Tuning: SFT, LoRA & QLoRA
+**Key idea:** Fine-tune to change behaviour or format, use RAG to add knowledge. LoRA freezes the base weights and trains a small low-rank adapter, and QLoRA additionally stores the frozen base in 4-bit, which is what makes tuning a 7-8B model on a single consumer GPU feasible.
+
 **Topics (8 hrs):**
 - Decision framework: when to fine-tune vs. RAG vs. few-shot vs. system prompt
 - Full fine-tuning: GPU memory requirements, gradient checkpointing, FSDP
@@ -402,12 +580,14 @@
 ---
 
 ### Day 18 — Fine-Tuning: RLHF, DPO, GRPO & Alignment
+**Key idea:** Preference tuning teaches the model which of two answers humans prefer. RLHF trains a reward model then optimises against it with PPO under a KL penalty; DPO skips the reward model by optimising a closed-form loss directly on chosen/rejected pairs; GRPO replaces PPO's value network with a group-average baseline.
+
 **Topics (8 hrs):**
 - RLHF full pipeline: SFT → Reward Model → PPO — data requirements, compute, risks
 - Reward model training: Bradley-Terry preference model, pairwise ranking loss, score calibration
 - PPO in LLM context: reference policy (frozen SFT), KL penalty coefficient, reward normalisation, clipping epsilon
 - DPO (Direct Preference Optimization): mathematical derivation from RLHF objective, chosen/rejected pair format, implicit reward
-- IPO (Identity Preference Optimization): fix distribution shift issue in DPO
+- IPO (Identity Preference Optimization): adds a regularised objective so the policy does not overfit when preferences are near-deterministic (a known DPO failure mode)
 - KTO (Kahneman-Tversky Optimization): utility theory framing, unpaired preferences
 - GRPO (Group Relative Policy Optimization): group baseline instead of critic, used in DeepSeek-R1
 - Constitutional AI: critique-revision loop, RLAIF (model grades itself), scalable oversight
@@ -426,6 +606,8 @@
 ---
 
 ### Day 19 — LLM Inference Optimisation
+**Key idea:** Autoregressive decoding is usually memory-bandwidth bound, not compute bound: each step reads all weights to produce one token. Quantisation shrinks what must be read, batching amortises each read over many requests, PagedAttention stops the KV cache from wasting memory, and speculative decoding verifies several draft tokens per expensive forward pass.
+
 **Topics (8 hrs):**
 - Floating point formats: FP32, FP16, BF16, FP8, INT8, INT4 — numeric range, precision, training vs. inference
 - Post-training quantisation (PTQ): GPTQ — block-wise OBQ, Hessian-based weight quantisation
@@ -450,6 +632,8 @@
 ---
 
 ### Day 20 — LLM Serving, Deployment & MLOps
+**Key idea:** Serving LLMs is a normal backend problem with expensive, stateful workers. Put a gateway in front for auth, routing, fallbacks, rate limits, and cost tracking; expose an OpenAI-compatible API so clients do not care which model is behind it; gate deploys on evals, not just health checks.
+
 **Topics (8 hrs):**
 - Serving framework comparison: vLLM, TGI, Ollama, LMDeploy, llama.cpp server — features matrix
 - OpenAI-compatible API endpoints: vLLM and LMDeploy as drop-in replacements
@@ -473,6 +657,8 @@
 ---
 
 ### Day 21 — Prompt Engineering & Structured Output Engineering
+**Key idea:** A prompt is an interface specification. Clear instructions, a few well-chosen examples, and an explicit output schema beat clever phrasing; sampling several reasoning paths and voting trades cost for accuracy; and any text the model reads from tools or documents is untrusted input that can carry prompt injection.
+
 **Topics (8 hrs):**
 - Prompt anatomy: system context, task instructions, examples, constraints, output format
 - Zero-shot, few-shot — example selection: similar, diverse, hard, retrieval-augmented
@@ -499,9 +685,15 @@
 
 ---
 
-## WEEK 4 — AI Agents: Core Architecture & Implementation
+## Week 4: Agent Architecture, Tools, Memory and RAG
+
+**Detailed guide:** [Week 4 — AI Agents: Core Architecture & Implementation](week-4-ai-agents-core-architecture.md)
+
+**Why this week:** an agent is a loop around a model that reads state, picks a tool, observes the result, and decides whether to stop. Most agent failures are systems failures (unbounded loops, bad tool schemas, lost state, poisoned context), so this week builds the loop by hand first and only then adopts frameworks.
 
 ### Day 22 — Agent Fundamentals & Architecture Patterns
+**Key idea:** An agent is a loop: the model reads state, chooses an action, a tool runs, and the observation is appended until a stop condition fires. ReAct interleaves thinking and acting step by step; Plan-and-Execute plans first, which is cheaper and more predictable for long tasks. Every loop needs hard limits on steps, time, and cost.
+
 **Topics (8 hrs):**
 - Agent definition: LLM + memory + tools + action loop — components in detail
 - Cognitive architecture: perception (input parsing) → world model (state) → planning → execution → reflection
@@ -528,6 +720,8 @@
 ---
 
 ### Day 23 — Tool Use & Function Calling (Deep Dive)
+**Key idea:** The model never executes tools; it emits a structured request that your code validates and runs. Tool names and descriptions are effectively prompts, so they drive selection accuracy, and tool inputs are attacker-controllable, so validate, sandbox, and authorise them like any public API input.
+
 **Topics (8 hrs):**
 - Tool schema design: name, description quality (affects selection accuracy), parameters (JSON Schema)
 - OpenAI tool calling: tools array, tool_choice (auto/required/none/specific), parallel_tool_calls flag
@@ -556,6 +750,8 @@
 ---
 
 ### Day 24 — Agent Memory Systems
+**Key idea:** The context window is working memory and it is small and expensive. Long-term memory is a write path (extract and store facts), a read path (retrieve by relevance, recency, importance), and an update path (resolve contradictions). Most memory bugs are stale or conflicting facts, not retrieval misses.
+
 **Topics (8 hrs):**
 - Memory taxonomy:
   - **In-context (working memory)**: token budget management, sliding window, selective truncation, summarisation triggers
@@ -581,6 +777,8 @@
 ---
 
 ### Day 25 — LangGraph: Stateful Agent Workflows
+**Key idea:** LangGraph models an agent as a state machine: nodes update a typed state, edges (possibly conditional) choose the next node, and a checkpointer persists state after each step. Persistence is what makes resumable runs, human approval pauses, and time-travel debugging possible.
+
 **Topics (8 hrs):**
 - LangGraph core: StateGraph, nodes (functions/LLMs), edges, conditional edges, END
 - State schema design: TypedDict, Annotated with reducer functions (operator.add for message lists)
@@ -605,16 +803,18 @@
 ---
 
 ### Day 26 — MCP, OpenAI Agents SDK & Agent Protocols
+**Key idea:** MCP standardises how an application exposes tools, resources, and prompts to any compatible model client, so integrations are written once rather than per framework. It is a transport and schema contract, not a security boundary: authorisation and trust in tool output remain your job.
+
 **Topics (8 hrs):**
-- MCP (Model Context Protocol) architecture: hosts, clients, servers, transports (stdio, HTTP+SSE, streamable HTTP)
+- MCP (Model Context Protocol) architecture: hosts, clients, servers, transports (stdio and Streamable HTTP; the older HTTP+SSE transport is deprecated)
 - MCP primitives:
-  - **Tools**: JSON Schema params, annotations (readOnly, destructive, idempotent), progress tokens, cancellation
+  - **Tools**: JSON Schema params, annotations (readOnlyHint, destructiveHint, idempotentHint, openWorldHint — hints, not enforcement), progress tokens, cancellation
   - **Resources**: URI-addressable content, subscriptions, list_changed notifications
   - **Prompts**: argument templates, embedded resources, dynamic construction
   - **Sampling**: server-initiated LLM calls — enables agentic tool servers
 - Building MCP server in Python: FastMCP, @mcp.tool decorator, @mcp.resource, context injection
 - Building MCP server in TypeScript: MCP SDK, zod schemas, server transport setup
-- MCP security: OAuth 2.1 for remote servers, per-tool authorization scopes, prompt injection via resource content
+- MCP security: OAuth 2.1-based authorization for remote servers, per-tool authorization scopes, prompt injection via tool and resource content, untrusted third-party servers
 - MCP ecosystem: Claude Desktop, Cursor, Zed, VS Code GitHub Copilot — client configuration
 - Popular MCP servers: filesystem, GitHub, Slack, PostgreSQL, Brave Search, Puppeteer/Playwright
 - OpenAI Agents SDK: Agent class, tool registration, handoffs between agents, guardrails hooks, tracing
@@ -632,6 +832,8 @@
 ---
 
 ### Day 27 — RAG Systems & Agentic RAG
+**Key idea:** RAG quality is mostly retrieval quality. Chunking, metadata, hybrid search, and reranking decide whether the right passage reaches the model; agentic RAG adds decisions about whether to retrieve, how to rewrite the query, and when to fall back. Evaluate retrieval and generation separately.
+
 **Topics (8 hrs):**
 - RAG pipeline anatomy: load → parse → chunk → embed → store → retrieve → augment → generate
 - Chunking strategies: fixed-size, recursive character, semantic (split on embedding similarity), parent-document retriever, late chunking (post-encode chunking)
@@ -661,9 +863,15 @@
 
 ---
 
-## WEEK 5 — Multi-Agent Systems, Evaluation & Production
+## Week 5: Multi-Agent, Evaluation and Production
+
+**Detailed guide:** [Week 5 — Multi-Agent Systems, Evaluation & Production](week-5-multi-agent-evaluation-production.md)
+
+**Why this week:** a demo agent becomes a product only when you can measure it, observe it, constrain it, and recover from its failures. Your distributed-systems background matters most here: tracing, budgets, retries, isolation, and release gating apply directly.
 
 ### Day 28 — Multi-Agent Frameworks
+**Key idea:** Use multiple agents only when the task decomposes into roles with different tools, prompts, or models; otherwise one agent with good tools is cheaper and easier to debug. The orchestrator-worker pattern dominates in practice because it keeps control flow and budgets in one place.
+
 **Topics (8 hrs):**
 - Multi-agent design patterns:
   - **Orchestrator-worker**: central planner delegates specialised subtasks to agents
@@ -671,11 +879,11 @@
   - **Hierarchical**: multi-level delegation — manager → team lead → worker
   - **Blackboard**: shared state object that agents read/write asynchronously
   - **Pipeline**: sequential agent chain, output of one is input of next
-- AutoGen v0.4 deep dive: actor model, async message passing, event-driven agents, distributed runtime
-- AutoGen patterns: ConversableAgent, AssistantAgent, UserProxyAgent, GroupChat, GroupChatManager, nested chats
+- AutoGen v0.4 deep dive: actor model, async message passing, event-driven agents, distributed runtime (Core) with the higher-level AgentChat API on top
+- AutoGen patterns: AgentChat AssistantAgent, UserProxyAgent, RoundRobinGroupChat, SelectorGroupChat, termination conditions (ConversableAgent/GroupChatManager are the older v0.2 API)
 - CrewAI deep dive: Crew, Agent (role/goal/backstory/tools), Task (expected_output, context), Process (sequential/hierarchical)
-- OpenAI Swarm: handoffs (transfer control to another agent), context_variables shared state
-- Semantic Kernel: Kernel, plugins (functions), planner (sequential/stepwise/handlebars), memory
+- OpenAI Swarm: experimental, educational framework for handoffs and shared context_variables — superseded by the OpenAI Agents SDK, which keeps the handoff concept
+- Semantic Kernel: Kernel, plugins (functions), automatic function calling (which replaced the older Stepwise/Handlebars planners), agent framework, memory connectors
 - Shared state management: Redis for inter-agent coordination, optimistic locking, conflict resolution
 - Task decomposition: dependency graphs, parallelisable vs. sequential subtasks
 - Failure handling: agent timeout with dead letter queue, partial result recovery, retry orchestration
@@ -692,6 +900,8 @@
 ---
 
 ### Day 29 — Agent Evaluation & Testing
+**Key idea:** Agents are non-deterministic, so you evaluate distributions, not single runs. Combine outcome checks (did the task succeed), trajectory checks (were the steps sensible and efficient), and LLM-as-judge scoring calibrated against human labels, and run the suite in CI against a versioned golden dataset.
+
 **Topics (8 hrs):**
 - Evaluation dimensions for agents: task completion rate, trajectory quality, tool efficiency, safety, cost
 - LLM-as-judge: designing evaluation rubrics, pairwise comparison prompts, calibration against human judgement
@@ -720,6 +930,8 @@
 ---
 
 ### Day 30 — Agent Observability & Production Monitoring
+**Key idea:** Classic APM tells you a request was slow; LLM observability tells you which step, prompt, tool call, or retrieved chunk caused a wrong answer. Trace every model and tool call as nested spans with token counts and cost, and alert on quality and cost signals as well as latency and errors.
+
 **Topics (8 hrs):**
 - Observability gap: why Datadog/New Relic are insufficient — need semantic, multi-hop trace understanding
 - OpenTelemetry for LLMs: Gen AI semantic conventions, span kinds (client/server), attributes (model, token counts), events
@@ -744,6 +956,8 @@
 ---
 
 ### Day 31 — LLM Safety, Guardrails & Responsible AI
+**Key idea:** Safety is defence in depth: filter inputs, constrain tools with least privilege, check outputs, and keep a human approval step for irreversible actions. No single classifier stops prompt injection, so design so that a compromised model step cannot cause serious harm on its own.
+
 **Topics (8 hrs):**
 - Hallucination taxonomy: closed-domain (contradicts provided context) vs. open-domain (unverifiable claims)
 - Grounding strategies: citations with source URLs, inline attribution, RAG-grounded generation, confidence elicitation
@@ -767,12 +981,14 @@
 - [NeMo Guardrails GitHub](https://github.com/NVIDIA/NeMo-Guardrails)
 - [Guardrails AI Docs](https://www.guardrailsai.com/docs)
 - [OWASP LLM Top 10](https://owasp.org/www-project-top-10-for-large-language-model-applications/)
-- [Garak Red Teaming Tool](https://github.com/leondz/garak)
+- [Garak Red Teaming Tool](https://github.com/NVIDIA/garak)
 - [EU AI Act Overview](https://artificialintelligenceact.eu/)
 
 ---
 
 ### Day 32 — Production Agent System Design
+**Key idea:** A production agent platform is a layered backend: auth, gateway, orchestration, tool execution, memory, and observability, each with its own scaling and failure story. Apply standard reliability patterns (timeouts, retries with jitter, circuit breakers, idempotent tool calls, per-tenant isolation) to every external call, including the model.
+
 **Topics (8 hrs):**
 - Full production architecture stack:
   - **Auth layer**: API keys + JWT + OAuth2, per-user rate limiting, RBAC for tool permissions
@@ -800,6 +1016,8 @@
 ---
 
 ### Day 33 — Agentic Coding & SWE Agents
+**Key idea:** Coding agents work because tests give a cheap, objective feedback signal. The biggest gains come from the agent-computer interface (good file viewing, search, and edit tools) and from tight generate-run-fix loops in a sandbox, more than from the choice of model alone.
+
 **Topics (8 hrs):**
 - Coding agent loop: generate → execute → observe test results → debug → iterate
 - SWE-bench analysis: top systems (SWE-agent, Agentless, AutoCodeRover, OpenDevin), technique comparison
@@ -823,6 +1041,8 @@
 ---
 
 ### Day 34 — Browser & Computer Use Agents
+**Key idea:** Browser agents can act on the DOM or accessibility tree (fast, precise, brittle to unusual markup) or on screenshots (general but slower and less precise). Reliability comes from small action spaces, explicit verification after each action, and treating every page as untrusted input.
+
 **Topics (8 hrs):**
 - Web automation approaches: Selenium, Playwright, CDP (Chrome DevTools Protocol) — trade-offs
 - DOM-based vs. pixel-based action: accessibility tree (fast, robust) vs. screenshot (model-native)
@@ -845,22 +1065,28 @@
 
 ---
 
-## WEEK 6 — Advanced Topics, Cutting-Edge Research & Capstone
+## Week 6: Advanced Topics and Capstone
+
+**Detailed guide:** [Week 6 — Advanced Topics, Cutting-Edge Research & Capstone](week-6-advanced-topics-research-capstone.md)
+
+**Why this week:** reasoning models, sparse experts, and long-context training are where the field is moving, and they change cost and latency trade-offs in production. The capstone forces you to integrate all six weeks into one system you can demo and defend in an interview.
 
 ### Day 35 — Reasoning Models & Test-Time Compute
+**Key idea:** Reasoning models spend extra tokens thinking before answering, trading latency and cost for accuracy on multi-step problems. They are trained with reinforcement learning on tasks whose answers can be verified, and they pay off on math, planning, and debugging but are often wasteful for simple lookups or formatting.
+
 **Topics (8 hrs):**
 - Test-time compute scaling: why more inference compute → better outputs (DeepMind analysis)
-- o1 architecture insights: internal chain-of-thought, RLVR training (RL with verifiable rewards), token budget
-- o3 / o4-mini: reasoning_effort (low/medium/high), cost vs. quality curve analysis, multi-modal reasoning
-- DeepSeek-R1: GRPO pure RL training from base model — no SFT cold-start needed (with cold-start fix), distillation to 1.5B-70B models
+- o1-style models: internal chain-of-thought trained with large-scale RL (OpenAI has not published full details); RL with verifiable rewards (RLVR) is the openly documented version of the idea
+- Reasoning effort settings (low/medium/high): cost vs. quality curve analysis, multi-modal reasoning
+- DeepSeek-R1: R1-Zero (pure GRPO RL from the base model) vs. R1 (cold-start SFT, then RL), distillation into 1.5B-70B dense models
 - QwQ-32B: open reasoning model, competitive with R1 on benchmarks
 - Reasoning failure modes: overthinking (longer != better), unfaithful reasoning (CoT doesn't reflect computation)
 - When reasoning models win: multi-step math, complex planning, code debugging, competitive programming
-- Cost analysis: reasoning tokens cost 10-100x more — when the ROI is justified
-- Agents + reasoning models: o3-mini as planning node, GPT-4o mini as execution node — hybrid architecture
+- Cost analysis: reasoning tokens are billed as output and can multiply tokens per request many times over — when the ROI is justified
+- Agents + reasoning models: a reasoning model as the planning node, a fast small model as the execution node — hybrid architecture
 - Process Reward Models (PRM): step-level reward signals vs. outcome rewards, training from human step ratings
 - Best-of-N sampling + verifier: generate N solutions → score with PRM → pick best
-- **Lab:** Benchmark o3-mini vs. DeepSeek-R1-Distill-7B vs. GPT-4o on MATH-500, HumanEval, and a multi-step planning task; analyse cost/accuracy Pareto curve
+- **Lab:** Benchmark a hosted reasoning model vs. DeepSeek-R1-Distill-Qwen-7B vs. a standard non-reasoning model on MATH-500, HumanEval, and a multi-step planning task; analyse the cost/accuracy Pareto curve
 
 **Resources:**
 - [DeepSeek-R1 Paper](https://arxiv.org/abs/2501.12948)
@@ -872,6 +1098,8 @@
 ---
 
 ### Day 36 — MoE, State Space Models & Alternative Architectures
+**Key idea:** MoE scales parameters without scaling per-token compute, at the cost of routing and load-balancing complexity and higher memory. State space models such as Mamba process sequences in linear time with a fixed-size state, which helps very long or streaming inputs; hybrids mix both to get attention's recall with SSM efficiency.
+
 **Topics (8 hrs):**
 - Mixture of Experts (MoE) fundamentals: gating network, top-k routing, expert capacity, token dropping
 - Load balancing in MoE: auxiliary balancing loss, expert capacity factor, z-loss regularisation
@@ -897,10 +1125,12 @@
 ---
 
 ### Day 37 — Distributed Training, Long Context & Pretraining at Scale
+**Key idea:** When a model does not fit on one GPU you shard something: data (DP), parameters, gradients and optimizer state (FSDP/ZeRO), weight matrices (TP), or layers (PP). Each trades memory for communication. Long context adds the problem that attention cost grows quadratically, addressed by FlashAttention, RoPE scaling, and sequence parallelism.
+
 **Topics (8 hrs):**
 - Long context challenges: KV cache memory O(n), lost-in-the-middle degradation, attention sink phenomenon
 - RoPE extensions for long context: NTK-aware scaling, dynamic NTK, YaRN (Yet another RoPE extensioN), LongRoPE
-- LongLoRA: shift short attention during fine-tuning for context extension, combined with full fine-tune
+- LongLoRA: shifted sparse attention (S2-Attn) during fine-tuning for cheap context extension, combined with LoRA plus trainable embedding and norm layers
 - RingAttention: split sequence across GPUs, interleave computation + communication — O(n/N) per GPU
 - Distributed training paradigms:
   - **Data Parallelism (DP)**: full model per GPU, gradient sync via all-reduce
@@ -925,14 +1155,16 @@
 ---
 
 ### Day 38 — Research Workflow, Staying Current & Community
+**Key idea:** The field changes monthly, so build a sustainable filter: a few trusted feeds, a fast paper-reading method, and a note system that turns reading into reusable knowledge. Benchmarks and leaderboards are useful signals but can be contaminated or gamed; verify on your own tasks.
+
 **Topics (8 hrs):**
 - Reading a ML paper efficiently: abstract → results table → intro → method → appendix
 - ArXiv workflow: cs.AI, cs.CL, cs.LG categories, Arxiv daily digest email setup
 - Paper tools: Connected Papers (citation graph), Semantic Scholar (open access), Elicit (AI literature review)
-- Replication culture: Papers With Code, code availability, reproducibility checklist
+- Replication culture: code availability, reproducibility checklists, Hugging Face Papers linking papers to models and datasets (Papers With Code has been retired and redirects there)
 - Key conferences and deadlines: NeurIPS, ICML, ICLR, ACL, EMNLP, COLM
 - Research blogs: Lilian Weng (lilianweng.github.io), Sebastian Raschka, Karpathy, Hugging Face blog
-- Model leaderboards: LMSYS Chatbot Arena (human preference), Open LLM Leaderboard (automated), LiveBench (live data, no contamination)
+- Model leaderboards: LMArena, formerly LMSYS Chatbot Arena (human preference), LiveBench (regularly refreshed questions to limit contamination), and task-specific leaderboards; know each one's blind spots
 - Community participation: Hugging Face Discord, EleutherAI Discord, r/MachineLearning, r/LocalLLaMA
 - Open source contribution: model cards, evaluation contributions, documentation PRs
 - Personal knowledge system: Zettelkasten with Obsidian for papers, Anki for key formulas, weekly review
@@ -941,7 +1173,6 @@
 
 **Resources:**
 - [How to Read a Paper — Keshav](https://web.stanford.edu/class/ee384m/Handouts/HowtoReadPaper.pdf)
-- [Papers With Code](https://paperswithcode.com/)
 - [Arxiv Sanity Preserver](https://arxiv-sanity-lite.com/)
 - [Hugging Face Papers Feed](https://huggingface.co/papers)
 - [Latent Space Podcast](https://www.latent.space/)
@@ -950,6 +1181,8 @@
 ---
 
 ### Day 39 — Capstone: Design
+**Key idea:** Good AI system design starts from the user task and the evaluation, then picks models and architecture to meet quality, latency, and cost targets. Write down the state schema, tool contracts, failure modes, and success metrics before writing code.
+
 **Full day (8 hrs) — Choose one project and complete full system design:**
 
 ---
@@ -957,7 +1190,7 @@
 **Option A — Autonomous Research Agent**
 - Multi-step agent browses web + executes code + reads documents to answer complex research questions
 - **Architecture**: LangGraph — supervisor node routes to search subgraph, code subgraph, document subgraph
-- **Models**: o3-mini for task decomposition (planning), GPT-4o mini for tool execution steps
+- **Models**: a reasoning model for task decomposition (planning), a fast small model for tool execution steps
 - **Memory**: mem0 for cross-session user context; Qdrant for document corpus (semantic search)
 - **Evaluation**: GAIA Level 1 + 2 task completion rate; LLM-as-judge scoring for answer quality
 - **Deployment**: FastAPI (streaming SSE) + LangGraph + LiteLLM + Langfuse + Docker Compose
@@ -966,7 +1199,7 @@
 - Multi-agent system that handles the full cycle: understand issue → explore codebase → write fix → write tests → review
 - **Agents**: planner + explorer + coder + test_writer + reviewer (CrewAI or OpenAI Agents SDK)
 - **Tools**: GitHub MCP server, E2B code sandbox, tree-sitter codebase explorer, documentation search
-- **Models**: Claude 3.5 Sonnet for code understanding, o3-mini for planning, GPT-4o mini for review
+- **Models**: a strong coding model for code understanding and edits, a reasoning model for planning, a cheaper model for review passes
 - **Evaluation**: SWE-bench Lite subset (50 tasks); track resolve rate vs. cost
 - **Deployment**: GitHub Actions webhook → agent pipeline → auto-PR with LangSmith tracing
 
@@ -990,6 +1223,8 @@
 ---
 
 ### Day 40 — Capstone: Build & Deploy
+**Key idea:** Ship a thin, end-to-end slice first (one happy path working with tracing and an eval), then harden it. A capstone you can demo, measure, and explain trade-offs for is worth far more in interviews than a broad but fragile one.
+
 **Full day (8 hrs) — Implement, evaluate, and deploy:**
 
 **Implementation checklist:**
@@ -1064,15 +1299,50 @@
 
 ---
 
-## Daily 8-Hour Schedule
-| Block | Activity | Duration |
-|-------|----------|----------|
-| 1 | Core reading (papers, book chapters, official docs) | 2 hrs |
-| 2 | Hands-on coding + labs (implement concepts directly) | 2.5 hrs |
-| 3 | Build (extend the running project, apply today's concepts) | 2 hrs |
-| 4 | Blogs, talks, community (stay current) | 1 hr |
-| 5 | Notes, Anki cards, weekly reflection | 30 min |
+## Review questions
+
+These span the whole plan. Each week guide has 30 deeper scenario questions; use these as a final cross-week check or a warm-up before interviews.
+
+**1. A LLaMA-3-8B-style model has 32 layers, 8 KV heads, and head dimension 128. How much KV cache does one 8,192-token sequence need in BF16, and why does it matter?**
+Per token the cache stores a key and a value for every layer and KV head: 2 x 32 x 8 x 128 values x 2 bytes = 131,072 bytes (128 KiB). For 8,192 tokens that is 1 GiB per sequence. That memory, not the weights, usually caps how many concurrent requests a GPU can serve, which is why GQA (fewer KV heads), KV-cache quantisation, and PagedAttention matter so much in production.
+
+```python
+layers, kv_heads, head_dim, bytes_per = 32, 8, 128, 2
+per_token = 2 * layers * kv_heads * head_dim * bytes_per
+print(per_token, "bytes/token;", per_token * 8192 / 2**30, "GiB for 8K tokens")
+```
+
+```text
+131072 bytes/token; 1.0 GiB for 8K tokens
+```
+
+**2. Why does LoRA cut trainable parameters so sharply, and what does the rank r control?**
+LoRA freezes the weight W and learns an update BA, where B is d x r and A is r x d. For d = 4096 and r = 16 that is 2 x 4096 x 16 = 131,072 parameters instead of about 16.8 million for the full matrix (under 1%). Rank r bounds how expressive the update can be: low ranks suit format and style changes, higher ranks help when the task is far from the base model's behaviour, at the cost of more memory and greater overfitting risk.
+
+**3. A team wants the model to "know" their internal documentation. Fine-tune, RAG, or both?**
+Start with RAG. Fine-tuning is good at changing behaviour, tone, and output format but is an unreliable, hard-to-update way to store facts, and it cannot cite sources. RAG keeps knowledge fresh (re-index rather than retrain), supports access control per document, and lets you show provenance. Fine-tuning becomes worth adding when you need a consistent format or domain style that prompting cannot reach, or when you want to distil a large model's behaviour into a cheaper one.
+
+**4. Why is LLM decoding usually memory-bandwidth bound, and which optimisations follow from that?**
+Generating one token for one sequence requires reading every weight from GPU memory but performs only about two FLOPs per weight read, so the GPU waits on memory rather than compute. Optimisations therefore either read fewer bytes (weight and KV quantisation), amortise each read over more work (continuous batching, speculative decoding verifying several tokens per pass), or avoid redundant work (prefix caching).
+
+**5. What is the minimum safe design for an agent loop in production?**
+A bounded loop: maximum steps, wall-clock timeout, and token or cost budget, each producing a clear terminal state. Tool calls are validated against schemas before execution, run with least privilege, and their errors are returned to the model as observations rather than crashing the loop. Side-effecting tools are idempotent or require approval, state is checkpointed so runs can resume, and every step is traced.
+
+**6. How do you evaluate an agent whose outputs vary run to run?**
+Treat it statistically. Build a versioned golden set of tasks with checkable outcomes, run each task several times, and report success rate with variance rather than a single pass. Add trajectory metrics (steps taken, unnecessary tool calls, cost) and LLM-as-judge scores for open-ended answers, calibrated against a sample of human labels. Run the suite in CI and block releases when the score drops beyond an agreed threshold.
+
+**7. When is a multi-agent design worse than a single agent?**
+When the task does not decompose into roles with genuinely different tools, prompts, or models. Each extra agent adds model calls, latency, cost, and handoff points where context gets lost or misread, and failures become harder to attribute. A single agent with well-designed tools is the default; split into an orchestrator and workers when subtasks are parallelisable or need isolation (for example separate permissions).
+
+**8. Why is prompt injection hard to solve, and how do you limit its impact?**
+The model receives instructions and data in the same token stream, so text inside a web page, email, or tool result can look like an instruction and there is no reliable way to make the model ignore it. Mitigations are architectural: treat all retrieved and tool content as untrusted, give tools least privilege, require human approval for irreversible or sensitive actions, keep secrets out of the context, filter inputs and outputs, and monitor for unusual tool-call patterns.
+
+**9. Explain the difference between total and active parameters in an MoE model and its effect on serving.**
+Total parameters are everything stored; active parameters are those used for a given token (the shared layers plus the few experts the router selects). Compute per token scales with active parameters, so an MoE can be as fast per token as a much smaller dense model, but all experts must sit in memory, and expert-parallel serving adds communication. MoE is attractive when you have the memory and high throughput needs; a dense model is simpler when memory is the constraint.
+
+**10. In a system-design interview you are asked to design a customer-support agent. What do you cover in the first five minutes?**
+Clarify the task and success metrics (resolution rate, escalation accuracy, latency, cost per conversation) and the risk profile (which actions are reversible, such as refunds). Then sketch the layers: gateway with auth and rate limits, orchestrator with a router to specialised flows, RAG over policy and product docs, tools for order lookup with least privilege, memory for customer history, guardrails on input and output, human escalation, and tracing plus an offline eval set. Close with the main failure modes and how you would detect each.
 
 ---
 
-*Stay current daily: [Hugging Face Papers](https://huggingface.co/papers) and [Papers With Code](https://paperswithcode.com/) for new research. The field moves weekly.*
+*Stay current: [Hugging Face Papers](https://huggingface.co/papers) is a good daily feed for new research. The field moves weekly, so re-check model names and API features against official docs before relying on them.*

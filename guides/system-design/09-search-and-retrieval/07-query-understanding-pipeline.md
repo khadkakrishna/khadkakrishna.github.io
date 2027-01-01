@@ -94,6 +94,22 @@ def understand(raw):
 print(understand("red nikee shoes size 10"))
 ```
 
+## Preserve a product identifier during normalization
+
+A query contains ordinary words and a catalog code. Lowercasing everything destroys case-sensitive identifiers. Recognize the code before applying word normalization and compare against catalog conventions.
+
+```python
+import re
+tokens = "Find Xb-42 Charger".split()
+def normalize(t):
+    return t if re.fullmatch(r"[A-Za-z]+-\d+", t) else t.casefold()
+print([normalize(t) for t in tokens])
+```
+
+```text
+['find', 'Xb-42', 'charger']
+```
+
 ## Common Interview Questions
 
 - What are the stages of a query understanding pipeline, and why is each necessary?
@@ -107,6 +123,16 @@ print(understand("red nikee shoes size 10"))
 - **Google Search**: Has one of the most sophisticated query understanding pipelines in the world, using BERT and MUM for semantic understanding, extensive query logs for spell correction, and knowledge graph integration for entity recognition. Google's query understanding handles trillions of queries per year in hundreds of languages.
 - **Amazon Search**: Uses a query understanding pipeline that identifies product attributes (brand, color, size, category) from natural language queries and maps them to structured product fields. This structured understanding is critical for faceted search and filter generation.
 - **LinkedIn Search**: Built a machine learning-powered query understanding engine that classifies queries by entity type (person, company, job, skill), performs query expansion using a knowledge graph, and personalizes results based on the searcher's profile and network.
+
+## Review questions
+
+**1. Why keep the raw query around during parsing?**
+
+Later stages may need original punctuation or capitalization to resolve an ambiguous parse.
+
+**2. How do you test a synonym expansion?**
+
+Measure whether it improves sparse queries without diluting exact identifier matches on a held-out set.
 
 ## Useful Links
 

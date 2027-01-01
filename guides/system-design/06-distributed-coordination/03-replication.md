@@ -89,6 +89,23 @@ SELECT now() - pg_last_xact_replay_timestamp() AS staleness;
 SET LOCAL synchronous_commit = off;
 ```
 
+## Calculate replica convergence time
+
+A replica starts 900 entries behind. During recovery the leader keeps appending. Only replay throughput above the incoming rate reduces lag. Assume entries have equal processing cost.
+
+```python
+lag = 900
+for applied in (200, 300, 450):
+    lag = max(0, lag + 250 - applied)
+    print(lag)
+```
+
+```text
+950
+900
+700
+```
+
 ## Common Interview Questions
 
 - **Explain the differences between single-leader, multi-leader, and leaderless replication. What are the trade-offs?** This tests your understanding of the fundamental replication topologies and your ability to articulate when each is appropriate.
@@ -108,6 +125,16 @@ SET LOCAL synchronous_commit = off;
 - **Apache Cassandra**: Cassandra uses leaderless (Dynamo-style) replication with tunable consistency levels. Data is partitioned across the cluster using consistent hashing, and each partition is replicated to N nodes. Clients can specify the consistency level for each read and write operation, choosing between ONE (low latency), QUORUM (balance of consistency and availability), and ALL (strongest consistency). Cassandra employs read repair and anti-entropy (Merkle tree-based) to keep replicas in sync.
 
 - **CockroachDB Multi-Region**: CockroachDB uses Raft-based consensus for replication within a partition (range), providing strong consistency. In multi-region deployments, it offers configurable replication zones and lease preferences, allowing frequently-read data to be served from the closest region while maintaining linearizability. This demonstrates how modern databases combine replication with consensus to provide both strong consistency and geographic distribution.
+
+## Review questions
+
+**1. Why did lag initially grow?**
+
+The first interval applied 50 fewer records than arrived.
+
+**2. Why also measure elapsed time?**
+
+A small number of large transactions can represent substantial replay work or a long period of stale data.
 
 ## Useful Links
 

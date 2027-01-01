@@ -94,6 +94,21 @@ print(pick_host("tenant-42", write=False))
 # systems use a lookup table or consistent hashing for the tenant-to-shard map.
 ```
 
+## Check the primary after adding replicas
+
+Replicas take eligible reads. All writes and reads that require the primary still consume its capacity. Estimate those separately before buying more replicas.
+
+```python
+reads, writes = 8000, 1200
+for eligible in (0.5, 0.9):
+    print(writes + reads - int(reads * eligible))
+```
+
+```text
+5200
+2000
+```
+
 ## Common Interview Questions
 
 - Describe the progression of scaling strategies for a PostgreSQL database, from simplest to most complex.
@@ -107,6 +122,16 @@ print(pick_host("tenant-42", write=False))
 - **Figma's database scaling:** Figma documented their journey from a single PostgreSQL instance to multiple sharded databases. They horizontally sharded by document ID, keeping all data for a single Figma file on the same shard while distributing load across shards.
 - **Shopify's pod architecture:** Shopify shards their MySQL databases by shop, placing each shop's data on a specific "pod" (a set of database replicas). This allows them to scale to millions of shops while keeping per-shop queries within a single shard.
 - **Citus at Microsoft:** Citus (now part of Azure) adds transparent distributed query execution to PostgreSQL. Companies like Algolia and Pex use Citus to scale PostgreSQL to petabyte-scale datasets while retaining standard SQL syntax and PostgreSQL features.
+
+## Review questions
+
+**1. What is the floor on primary demand?**
+
+The 1,200 writes remain even if all reads move away. Replication itself also consumes resources.
+
+**2. How can a client observe its own write?**
+
+Read from the primary or wait for a replica to apply the required log position.
 
 ## Useful Links
 

@@ -105,6 +105,22 @@ def charge(conn, idem_key: str, merchant_id: int, buyer_id: int,
     return {"id": payment_id, "status": status, "replayed": False}
 ```
 
+## Reconcile a ledger by transaction
+
+A balanced daily total can hide two broken entries with opposite errors. Sum signed integer minor units per transaction and currency before aggregating. This fixture uses a single currency.
+
+```python
+from collections import Counter
+net = Counter()
+for tx, delta in [("A", -100), ("A", 90), ("B", -50), ("B", 60)]:
+    net[tx] += delta
+print(sum(net.values()), sorted(net.items()))
+```
+
+```text
+0 [('A', -10), ('B', 10)]
+```
+
 ## Common Interview Questions
 
 - Design a payment system that guarantees exactly-once processing even in the presence of network failures and retries.
@@ -118,6 +134,16 @@ def charge(conn, idem_key: str, merchant_id: int, buyer_id: int,
 - **Stripe**: Pioneered the idempotency key pattern for payment APIs, processing hundreds of billions of dollars per year with a system designed around atomic phases, database-backed state machines, and comprehensive reconciliation.
 - **PayPal**: Built one of the first internet-scale payment systems, processing billions of transactions with a double-entry ledger system and multi-currency support across 200+ countries.
 - **Square**: Designed a payment processing system that handles both online and in-person transactions, using event-driven architecture and sagas for coordinating payment flows across their hardware and software stack.
+
+## Review questions
+
+**1. Why does a total of zero fail this audit?**
+
+Transaction A is short ten and B is over ten. Their errors happen to cancel.
+
+**2. Does balance prove exactly one charge?**
+
+A duplicated balanced payment still balances. Also check unique operation IDs and reconcile with external receipts.
 
 ## Useful Links
 

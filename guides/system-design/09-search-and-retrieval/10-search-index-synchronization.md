@@ -97,6 +97,22 @@ def swap_alias(old_index, new_index, alias="products"):
     ])
 ```
 
+## Keep a deletion ahead of a delayed update
+
+A search document is deleted at revision nine. A delayed revision eight arrives after the deletion. Persist the high-water mark independently of visible content, otherwise the old text can reappear.
+
+```python
+revision, text = 0, None
+for rev, body in [(7, "old"), (9, None), (8, "edit")]:
+    if rev > revision:
+        revision, text = rev, body
+print(revision, text)
+```
+
+```text
+9 None
+```
+
 ## Common Interview Questions
 
 - How would you keep a search index consistent with a primary database without using dual writes?
@@ -110,6 +126,16 @@ def swap_alias(old_index, new_index, alias="products"):
 - **LinkedIn**: Uses Kafka-based CDC pipelines to synchronize its people search index with profile data, processing millions of profile updates per day with sub-minute index freshness.
 - **Shopify**: Employs a combination of CDC and periodic full reindexing to keep product search indexes in sync across millions of merchant stores, using Elasticsearch aliases for zero-downtime schema migrations.
 - **Slack**: Uses near-real-time event-driven indexing so that messages are searchable within seconds of being sent, relying on Kafka to buffer and order message events before indexing.
+
+## Review questions
+
+**1. When may you discard the tombstone?**
+
+Only when older updates cannot be replayed into this generation or another durable version check remains.
+
+**2. How do you test synchronization beyond lag?**
+
+Compare source IDs and versions against searchable documents, including known deletions.
 
 ## Useful Links
 

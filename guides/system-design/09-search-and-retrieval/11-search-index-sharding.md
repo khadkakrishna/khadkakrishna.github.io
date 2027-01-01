@@ -101,6 +101,21 @@ print(search("sharding"))
 print(search("sharding", tenant="acme"))        # single-shard query
 ```
 
+## Merge shard-local winners
+
+For a common score and deterministic tie order, exact global top three can be recovered from the top three on each shard. A document below third locally already has at least three better competitors.
+
+```python
+shards = [[91, 90, 89, 80], [70, 65, 60]]
+for depth in (1, 3):
+    print(sorted([v for s in shards for v in s[:depth]], reverse=True)[:3])
+```
+
+```text
+[91, 70]
+[91, 90, 89]
+```
+
 ## Common Interview Questions
 
 - What are the trade-offs between document-partitioned and term-partitioned sharding?
@@ -114,6 +129,16 @@ print(search("sharding", tenant="acme"))        # single-shard query
 - **Elasticsearch at Netflix**: Netflix uses hundreds of Elasticsearch shards to index and search device logs, application metrics, and streaming event data, relying on time-based index sharding so that old indexes can be archived to cold storage.
 - **Google Web Search**: Google's search infrastructure pioneered document-partitioned sharding across thousands of machines, with each shard serving a portion of the web index and a coordinator merging results from all shards.
 - **Slack**: Uses routing-based sharding to co-locate messages by workspace, so that workspace-scoped searches hit a single shard rather than fanning out across the entire cluster.
+
+## Review questions
+
+**1. Why can one result per shard fail?**
+
+All three winners live on the first shard.
+
+**2. What if term statistics vary by shard?**
+
+Local scores may no longer be comparable. Use shared statistics or a consistent reranking step.
 
 ## Useful Links
 

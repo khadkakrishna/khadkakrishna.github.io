@@ -1,5 +1,7 @@
 # Module 03 — Spark SQL
 
+> **TLDR:** How Spark turns SQL into optimised physical plans, and how to write, read and tune production SQL: functions, windows, aggregates, UDFs, subqueries, CTEs, catalogs, partitioning, EXPLAIN and broadcast joins.
+
 ## What you'll be able to do
 
 - Explain the unified `SparkSession` model and how it replaced `SQLContext`/`HiveContext`, and how the Catalyst pipeline turns SQL text into executed plans.
@@ -8,42 +10,21 @@
 - Navigate catalogs, metastores, managed vs external tables, partitioned tables and Unity Catalog's three-level namespace.
 - Read `EXPLAIN` output in all its forms (simple, extended, formatted, cost, codegen) and drive join strategy with hints.
 
-**Prerequisites:** Modules 01 and 02.
+**Prerequisites:** [Module 01: Spark fundamentals](01-spark-fundamentals.md) and [Module 02: DataFrames and Datasets](02-dataframes-and-datasets.md). Join internals and AQE are covered in depth in [Module 05: Performance tuning](05-performance-tuning.md); table formats in [Module 06: Delta Lake](06-delta-lake.md).
 
 **Version scope:** Spark 3.5 / 4.x, DBR 14+ with Unity Catalog. Spark 4.0 specifics (ANSI default, SQL scripting, pipe syntax, `SQL UDFs`, Python UDTFs) are called out.
 
 ---
 
-## Table of contents
-
-1. [Spark SQL overview](#1-spark-sql-overview)
-2. [Writing SQL on DataFrames](#2-writing-sql-queries-on-dataframes)
-3. [Built-in functions](#3-built-in-functions)
-4. [Window functions](#4-window-functions)
-5. [Aggregate functions](#5-aggregate-functions)
-6. [User-defined functions](#6-user-defined-functions-udfs)
-7. [User-defined aggregate functions](#7-user-defined-aggregate-functions-udafs)
-8. [Subqueries](#8-subqueries)
-9. [CTEs](#9-ctes-common-table-expressions)
-10. [Catalog and metastore](#10-catalog-and-metastore)
-11. [Managed vs external tables](#11-managed-vs-external-tables)
-12. [Partitioned tables in SQL](#12-partitioned-tables-in-sql)
-13. [Query execution plans](#13-sql-query-execution-plan)
-14. [Broadcast joins in SQL](#14-broadcast-joins-in-sql)
-15. [Deep-dive Q&A](#deep-dive-qa)
-16. [Worked examples](#worked-examples)
-17. [Cheat sheet](#cheat-sheet)
-18. [Quiz](#quiz)
-19. [Scenario-based problems](#scenario-based-problems)
-20. [References](#references)
-
----
-
-# Core concepts
-
 ## 1. Spark SQL overview
 
 Spark SQL is the module that provides the DataFrame/Dataset API, the SQL dialect, the Catalyst optimizer, the Tungsten execution engine, and data source/catalog integration. SQL and DataFrame code compile to the same logical plan.
+
+The key mental model: **you never write the program Spark runs; you describe a result and Catalyst writes the program.** This has three consequences that recur through the whole module:
+
+1. **Language choice is not a performance choice.** `spark.sql("...")`, the Python DataFrame API and the Scala API all build the same tree of relational operators. Pick whichever reads best for the task.
+2. **Opaque code is expensive.** Anything Catalyst cannot see into (a Python UDF, an RDD lambda) blocks optimisations such as predicate pushdown, column pruning through the expression, constant folding, whole-stage codegen and Photon.
+3. **Plans are the ground truth.** When a query is slow, the answer is almost always visible in `EXPLAIN` (or the SQL tab): a missing partition filter, an unexpected shuffle, a nested-loop join, a Python evaluation node.
 
 ### Evolution of entry points
 
@@ -54,9 +35,21 @@ Spark SQL is the module that provides the DataFrame/Dataset API, the SQL dialect
 | 2.0+ | `SparkSession` | Unifies both: `.sql()`, `.read`, `.catalog`, `.udf`, `.conf`. `enableHiveSupport()` replaces HiveContext. |
 | 3.4+ | Spark Connect session | Thin client; same API surface minus RDD/JVM access |
 
-`SQLContext`/`HiveContext` remain only for backwards compatibility (deprecated since 2.0; removed from PySpark in 4.0; verify before use). `SparkSession.builder.enableHiveSupport()` requires Hive classes and sets `spark.sql.catalogImplementation=hive` (static); without it the default is `in-memory` (catalog lost at end of session, though `spark.sql.warehouse.dir` is still used for managed table data). On Databricks, the catalog is Unity Catalog (or the legacy `hive_metastore` catalog) and Hive support is built in.
+`SQLContext` (and, in older releases, `HiveContext`) remain only for backwards compatibility: they are deprecated and should not appear in new code; `HiveContext` has been removed in recent releases. `SparkSession.builder.enableHiveSupport()` requires Hive classes and sets `spark.sql.catalogImplementation=hive` (static); without it the default is `in-memory` (catalog lost at end of session, though `spark.sql.warehouse.dir` is still used for managed table data). On Databricks, the catalog is Unity Catalog (or the legacy `hive_metastore` catalog) and Hive support is built in.
 
 ### Catalyst pipeline
+
+```mermaid
+flowchart LR
+    A["SQL text / DataFrame calls"] --> B["Parser: unresolved logical plan"]
+    B --> C["Analyzer + Catalog: resolved logical plan"]
+    C --> D["Optimizer rules: optimized logical plan"]
+    D --> E["Planner strategies: physical plan"]
+    E --> F["Preparation: exchanges, codegen, AQE"]
+    F --> G["RDD of InternalRow executed on cluster"]
+```
+
+The detailed stages and representative rules:
 
 ```
 SQL text
@@ -82,6 +75,29 @@ SQL text
 - Three-level namespace `catalog.schema.table`; `USE CATALOG c; USE SCHEMA s;` set defaults. Legacy workspace Hive metastore is addressed as `hive_metastore.schema.table`.
 - Photon replaces much of the physical execution (scan, filter, project, aggregate, join, sort, window) with a vectorised C++ engine; Catalyst planning is unchanged. Unsupported operators (e.g. Python UDFs) run in the JVM engine with row/columnar transitions.
 - Databricks SQL warehouses run with ANSI mode on; standard clusters follow the runtime defaults (`spark.sql.ansi.enabled`: false before Spark 4.0 / DBR 17 line, true after; check your runtime).
+
+### Why the Analyzer and Optimizer matter to you
+
+- **Analysis errors happen at definition time**, not at the action: `spark.sql("SELECT no_such_col FROM t")` fails immediately with `UNRESOLVED_COLUMN` because resolution runs eagerly when the DataFrame is created. Execution errors (division by zero under ANSI, a bad cast) only appear when an action runs.
+- **The optimizer works on relational semantics**, so rewrites are only as good as the information it has: deterministic expressions, known schemas and statistics. Declaring things Catalyst can reason about (native functions, `NOT NULL` constraints, typed columns) directly improves plans.
+- **Optimization is rule-based by default.** Cost-based join reordering only happens with table/column statistics and CBO enabled; otherwise join order mostly follows how you wrote the query, and AQE corrects strategies at runtime (Section 13 and 14).
+
+```python
+from pyspark.sql import functions as F
+
+df = spark.range(10).withColumn("x", F.col("id") * 2)
+q = df.where("x > 4").select("id")
+q.explain("extended")   # shows Parsed -> Analyzed -> Optimized -> Physical
+```
+
+```
+== Optimized Logical Plan ==
+Project [id#0L]
++- Filter ((id#0L * 2) > 4)          <- x was inlined (CollapseProject), unused column dropped
+   +- Range (0, 10, step=1, splits=Some(8))
+```
+
+Note how the derived column `x` disappeared: the optimizer collapsed the projection and pushed the predicate onto `id` directly. Exact attribute ids and split counts differ per environment.
 
 ---
 
@@ -118,6 +134,18 @@ res.show()
 
 Both produce the same optimised plan; mix them freely: build parts in SQL, post-process in Python and vice versa. You can also reference a DataFrame directly in the statement text (3.3+/3.4+): `spark.sql("SELECT * FROM {t}", t=df)`.
 
+You can prove equivalence yourself: compare `res.explain("formatted")` with the DataFrame version's plan; apart from attribute ids they match. A practical consequence is that "rewrite it in DataFrame API for speed" is a myth: rewrite only for readability, testability or composability (for example, building a query dynamically from a list of columns is cleaner in Python than via string concatenation).
+
+### Temporary views and their scope
+
+| Object | Created by | Visible to | Lifetime |
+|--------|-----------|-----------|----------|
+| Temp view | `createOrReplaceTempView`, `CREATE TEMP VIEW` | Current `SparkSession` only | Until the session ends |
+| Global temp view | `createOrReplaceGlobalTempView` | All sessions in the same Spark application, as `global_temp.v` | Until the application stops |
+| Persistent view | `CREATE VIEW cat.schema.v` | Anyone with privileges | Until dropped |
+
+A temp view stores a **plan, not data**: every query against it re-executes the underlying query. Two notebooks attached to the same Databricks cluster have *different* sessions, so they do not see each other's temp views.
+
 ### Safe parameterisation (avoid f-string SQL injection)
 
 ```python
@@ -132,7 +160,18 @@ spark.sql("SELECT * FROM {src} WHERE amount > :a", src=orders, args={"a": 5})
 spark.sql("SELECT * FROM IDENTIFIER(:tbl)", args={"tbl": "main.sales.orders"})
 ```
 
-Parameter markers are bound at the *parser* level as literals/expressions, so they cannot alter the structure of the statement. Never build SQL with f-strings from user input.
+Parameter markers are bound as literal values after parsing, so they cannot alter the structure of the statement. Never build SQL with f-strings from user input.
+
+```python
+# Vulnerable: user_input = "0 OR 1=1" returns every row
+spark.sql(f"SELECT * FROM orders WHERE customer_id = {user_input}")
+
+# Safe: the whole string is bound as one value; a non-numeric value fails the comparison
+# or cast instead of changing the query
+spark.sql("SELECT * FROM orders WHERE customer_id = :cid", args={"cid": user_input})
+```
+
+`IDENTIFIER(:tbl)` validates that the bound string parses as a (qualified) identifier, so it cannot smuggle extra clauses; still allow-list table names that come from users, because a valid identifier can point at a table they should not read.
 
 ### DDL/DML and other statements via `spark.sql`
 
@@ -149,16 +188,26 @@ spark.sql("DESCRIBE EXTENDED main.sales.orders")
 
 ### Spark 4.0 additions worth knowing
 
-- **SQL scripting** (`BEGIN ... END` blocks with variables, IF/WHILE/FOR, handlers).
-- **Pipe syntax**: `FROM orders |> WHERE amount > 0 |> AGGREGATE SUM(amount) GROUP BY customer_id`.
-- **SQL UDFs** (`CREATE FUNCTION f(x INT) RETURNS INT RETURN x + 1`) and **session variables** (`DECLARE VARIABLE`, 3.5+/DBR).
-- **String collations**, `VARIANT` type, `try_*` functions; ANSI mode default.
+- **SQL scripting** (`BEGIN ... END` blocks with variables, IF/WHILE/FOR, handlers); check the maturity level in your release notes.
+- **Pipe syntax**: `FROM orders |> WHERE amount > 0 |> AGGREGATE SUM(amount) GROUP BY customer_id`. Each `|>` step takes the previous result as input, so queries read top to bottom like a DataFrame chain.
+- **Session variables** (`DECLARE VARIABLE`, `SET VAR`) for parameterising scripts without string building; available on Databricks earlier than in OSS.
+- **SQL UDFs** (`CREATE FUNCTION f(x INT) RETURNS INT RETURN x + 1`): long available on Databricks; check your OSS version.
+- **String collations**, `VARIANT` type for semi-structured data, more `try_*` functions; ANSI mode on by default.
+
+```sql
+-- Pipe syntax (Spark 4.0+ / recent DBR): same plan as the equivalent GROUP BY query
+FROM orders
+|> WHERE amount > 0
+|> AGGREGATE SUM(amount) AS revenue GROUP BY customer_id
+|> ORDER BY revenue DESC
+|> LIMIT 10;
+```
 
 ---
 
 ## 3. Built-in functions
 
-Hundreds of native functions are available; they are evaluated in the JVM/Photon with codegen, always preferred over UDFs. The authoritative list: the "Built-in Functions" page of the SQL reference (`SHOW FUNCTIONS`, `DESCRIBE FUNCTION EXTENDED name`).
+Hundreds of native functions are available; they are evaluated in the JVM/Photon with codegen, always preferred over UDFs. Why native wins: a built-in function is a Catalyst `Expression`, so the optimizer knows its type, nullability and determinism, can fold it when inputs are constants, can push filters that use it into scans, and can compile it into the same generated loop as the surrounding operators. A UDF is a black box with a per-row call boundary. The authoritative list: the "Built-in Functions" page of the SQL reference (`SHOW FUNCTIONS`, `DESCRIBE FUNCTION EXTENDED name`).
 
 ### String
 
@@ -182,33 +231,65 @@ df.select(
 )
 ```
 
-Gotchas: regexes use Java syntax and need escaping (`\\d` in Python normal strings, use raw strings); SQL string literals treat backslash as escape unless `spark.sql.parser.escapedStringLiterals=true`, so in SQL `'\\d+'` is needed (or prefix `r'\d+'` in 3.x raw literals). `concat` NULL propagation vs `concat_ws` is a classic. `split` returns an array; `split(s, '|')` treats `|` as regex alternation, so escape as `'\\|'`.
+Gotchas: regexes use Java syntax and need escaping (`\\d` in Python normal strings, use raw strings); SQL string literals treat backslash as escape unless `spark.sql.parser.escapedStringLiterals=true`, so in SQL `'\\d+'` is needed (or a raw literal `r'\d+'` where your version supports it). `concat` NULL propagation vs `concat_ws` is a classic. `split` returns an array; `split(s, '|')` treats `|` as regex alternation, so escape as `'\\|'`.
 
 ### Numeric and math
 
+Reference list: `abs`, `ceil`, `floor`, `round` (HALF_UP), `bround` (HALF_EVEN, "banker's rounding"), `sqrt`, `pow`, `exp`, `log`, `log10`, `log2`, `signum`, `greatest`, `least`, `pmod`, `rand(seed)`, `randn(seed)`, `conv`, `bin`, `hex`, `try_divide`.
+
 ```python
-F.abs, F.ceil, F.floor, F.round("x", 2) /* HALF_UP */, F.bround("x", 2) /* HALF_EVEN */,
-F.sqrt, F.pow("x", 2), F.exp, F.log("x"), F.log10, F.log2, F.signum, F.greatest("a","b"), F.least("a","b"),
-F.pmod("a", F.lit(7)),     # positive modulo; % keeps the sign of the dividend
-F.rand(seed=1), F.randn(seed=1), F.conv("ff", 16, 10), F.bin("n"), F.hex("n"),
-F.try_divide("a", "b")    # NULL on divide-by-zero in ANSI mode (3.5+/4.0 python wrappers; else F.expr)
+from pyspark.sql import functions as F
+
+nums = spark.createDataFrame([(2.5, -7, 0), (3.5, 7, 2)], "x DOUBLE, a INT, b INT")
+nums.select(
+    F.round("x").alias("round"),          # HALF_UP: 2.5 -> 3.0, 3.5 -> 4.0
+    F.bround("x").alias("bround"),        # HALF_EVEN: 2.5 -> 2.0, 3.5 -> 4.0
+    (F.col("a") % 3).alias("mod"),        # sign follows the dividend
+    F.pmod("a", F.lit(3)).alias("pmod"),  # always non-negative for a positive divisor
+    F.try_divide("a", "b").alias("safe_div"),   # NULL instead of error on /0 (3.5+)
+).show()
 ```
+
+```
++-----+------+---+----+--------+
+|round|bround|mod|pmod|safe_div|
++-----+------+---+----+--------+
+|  3.0|   2.0| -1|   2|    NULL|
+|  4.0|   4.0|  1|   1|     3.5|
++-----+------+---+----+--------+
+```
+
+`bround` matters for financial aggregates: HALF_UP biases sums upward when many values end in .5, HALF_EVEN does not. (NULL is shown as `null` in Spark 3.x and `NULL` in 4.x.)
 
 Note: integer division uses `div` in SQL (`7 div 2 = 3`), `/` returns double (or decimal for decimals). `round` on decimals preserves scale rules; `floor`/`ceil` return `bigint` (or decimal for decimal input).
 
 ### Date / time
 
+Reference list (all in `pyspark.sql.functions`): `current_date`, `current_timestamp`, `now`, `to_date(s, fmt)`, `to_timestamp(s, fmt)`, `make_date`, `date_format`, `date_trunc(unit, ts)`, `trunc(date, unit)`, `date_add`, `date_sub`, `add_months`, `datediff(end, start)`, `months_between`, `last_day`, `next_day`, `year`, `month`, `dayofmonth`, `dayofweek` (1 = Sunday), `weekday` (0 = Monday), `weekofyear`, `quarter`, `hour`, `minute`, `unix_timestamp`, `from_unixtime`, `from_utc_timestamp`, `to_utc_timestamp`, `window(ts, length, slide)` (time-bucketing struct), and SQL `timestampdiff`/`timestampadd` (via `F.expr` where the Python wrapper is missing).
+
 ```python
-F.current_date(), F.current_timestamp(), F.now()
-F.to_date("s", "yyyy-MM-dd"), F.to_timestamp("s", "yyyy-MM-dd HH:mm:ss"), F.make_date("y", "m", "d"),
-F.date_format("ts", "yyyy-MM"), F.date_trunc("week", "ts"), F.trunc("d", "month"),
-F.date_add("d", 7), F.date_sub("d", 7), F.add_months("d", 1), F.datediff("end", "start"),
-F.months_between("a", "b"), F.last_day("d"), F.next_day("d", "Mon"),
-F.year("d"), F.month("d"), F.dayofmonth("d"), F.dayofweek("d") /* 1=Sunday */, F.weekofyear("d"), F.quarter("d"),
-F.hour("ts"), F.minute("ts"), F.unix_timestamp("ts"), F.from_unixtime("sec", "yyyy-MM-dd HH:mm:ss"),
-F.from_utc_timestamp("ts", "America/New_York"), F.to_utc_timestamp("ts", "America/New_York"),
-F.window("ts", "10 minutes", "5 minutes")      # time-bucketing struct (start, end); sliding windows
-F.expr("timestampdiff(HOUR, a, b)")           # SQL function (3.3+); Python wrapper availability varies by version
+from pyspark.sql import functions as F
+
+spark.conf.set("spark.sql.session.timeZone", "UTC")
+ev = spark.createDataFrame([("2025-03-09 14:37:12",)], "s STRING") \
+          .withColumn("ts", F.to_timestamp("s", "yyyy-MM-dd HH:mm:ss"))
+
+ev.select(
+    F.date_trunc("hour", "ts").alias("hour_bucket"),
+    F.trunc(F.to_date("ts"), "month").alias("month_start"),
+    F.dayofweek("ts").alias("dow"),                # 2025-03-09 is a Sunday -> 1
+    F.weekday("ts").alias("weekday"),              # Monday=0 -> Sunday = 6
+    F.datediff(F.lit("2025-03-31"), F.to_date("ts")).alias("days_to_eom"),
+    F.expr("timestampdiff(MINUTE, ts, ts + INTERVAL 2 HOURS)").alias("mins"),
+).show(truncate=False)
+```
+
+```
++-------------------+-----------+---+-------+-----------+----+
+|hour_bucket        |month_start|dow|weekday|days_to_eom|mins|
++-------------------+-----------+---+-------+-----------+----+
+|2025-03-09 14:00:00|2025-03-01 |1  |6      |22         |120 |
++-------------------+-----------+---+-------+-----------+----+
 ```
 
 ```sql
@@ -217,18 +298,46 @@ SELECT date_trunc('hour', ts), ts + INTERVAL 1 DAY, ts - INTERVAL '2' HOUR,
        timestampadd(MINUTE, 15, ts), timestampdiff(DAY, a, b)
 ```
 
-Pitfalls: `dayofweek` is 1=Sunday (use `weekday` for Monday=0); `weekofyear` follows ISO-8601; `datediff(end, start)` argument order; `unix_timestamp()` with a bad pattern returns NULL (non-ANSI) while `to_timestamp` in ANSI errors; always pin `spark.sql.session.timeZone` (preferably `UTC`); `current_timestamp()` is evaluated once per query (stable within the query), and `now()` is an alias.
+Pitfalls: `dayofweek` is 1=Sunday (use `weekday` for Monday=0); `weekofyear` follows ISO-8601; `datediff(end, start)` argument order; unparseable input returns NULL in non-ANSI mode but raises an error under ANSI (use `try_to_timestamp` where available); always pin `spark.sql.session.timeZone` (preferably `UTC`); `current_timestamp()` is evaluated once per query (stable within the query), and `now()` is an alias.
+
+Why the time zone matters: Spark's `TIMESTAMP` is an instant stored as microseconds since the epoch in UTC; the session time zone is applied when parsing strings without an offset, when formatting, and in functions such as `date_trunc`, `hour` and `to_date`. Two clusters with different `spark.sql.session.timeZone` values will bucket the same events into different days. If you need wall-clock semantics with no zone, use `TIMESTAMP_NTZ` (3.4+).
 
 ### Conditional, collection, misc
 
+Reference list:
+
+- **Conditional / NULL handling**: `when(...).otherwise(...)`, `coalesce`, `nvl`, `nullif`, `ifnull`, `greatest`, `least`, SQL `CASE WHEN`.
+- **Collections and higher-order functions**: `array`, `struct`, `create_map`, `explode`, `posexplode`, `element_at`, `transform`, `filter`, `exists`, `aggregate`, `array_sort`, `map_filter`.
+- **Row identity**: `monotonically_increasing_id()` (unique but not consecutive; depends on partitioning, so it can change if a stage is recomputed), `spark_partition_id()`, `uuid()`.
+- **File metadata**: `input_file_name()` is legacy and unsupported on Unity Catalog shared compute; select the hidden `_metadata` column instead (`_metadata.file_path`, `_metadata.file_modification_time`).
+- **Debugging / assertions**: `typeof`, `assert_true`, `raise_error`.
+- **Semi-structured**: `from_json`, `to_json`, `schema_of_json`, `get_json_object`, `json_tuple`, `from_csv`, `parse_url`.
+
+Higher-order functions let you process arrays inside a row without `explode` + regroup, which avoids a shuffle:
+
 ```python
-F.when(...).otherwise(...), F.coalesce, F.nvl, F.nullif, F.ifnull, F.greatest, F.least, F.expr("CASE ... END"),
-F.array, F.struct, F.create_map, F.explode, F.element_at, F.transform, F.filter, F.aggregate,
-F.monotonically_increasing_id(),         # unique, NOT consecutive, partition-dependent, non-deterministic across recompute
-F.spark_partition_id(), F.input_file_name() /* deprecated; use _metadata */, F.uuid()/F.expr("uuid()"),
-F.typeof("c"), F.assert_true(cond), F.raise_error("msg"),
-F.from_json, F.to_json, F.schema_of_json, F.get_json_object, F.json_tuple, F.from_csv, F.parse_url
+from pyspark.sql import functions as F
+
+carts = spark.createDataFrame([(1, [10.0, 25.5, 4.5]), (2, [])], "cart_id INT, prices ARRAY<DOUBLE>")
+carts.select(
+    "cart_id",
+    F.transform("prices", lambda p: p * 1.2).alias("with_tax"),
+    F.filter("prices", lambda p: p > 5).alias("over_5"),
+    F.aggregate("prices", F.lit(0.0), lambda acc, p: acc + p).alias("total"),
+    F.coalesce(F.try_element_at("prices", F.lit(1)), F.lit(-1.0)).alias("first_or_default"),
+).show(truncate=False)
 ```
+
+```
++-------+---------------------------------------+------------+-----+----------------+
+|cart_id|with_tax                               |over_5      |total|first_or_default|
++-------+---------------------------------------+------------+-----+----------------+
+|1      |[12.0, 30.599999999999998, 5.3999999999999995]|[10.0, 25.5]|40.0 |10.0     |
+|2      |[]                                     |[]          |0.0  |-1.0            |
++-------+---------------------------------------+------------+-----+----------------+
+```
+
+Notes: `element_at` is 1-based and returns NULL out of bounds in non-ANSI mode, but raises an error under ANSI; `try_element_at` (3.5+) returns NULL in both modes, which is why it is used for the empty cart. Values like `30.599999999999998` are ordinary binary floating point; use `DECIMAL` for money. (Column padding in the sample output is approximate.)
 
 ### Discovering functions
 
@@ -251,7 +360,11 @@ DESCRIBE FUNCTION EXTENDED transform;
 
 ## 4. Window functions
 
-A window function computes a value per row over a *frame* of related rows without collapsing them (unlike `GROUP BY`).
+A window function computes a value per row over a *frame* of related rows without collapsing them (unlike `GROUP BY`). Three independent clauses define the computation, and most window bugs come from confusing them:
+
+- `PARTITION BY` decides **which rows can ever see each other** (and is also the shuffle key).
+- `ORDER BY` decides **sequence** within a partition (needed by ranking, `lag`/`lead`, running totals).
+- The **frame** decides **which subset of the ordered partition** an aggregate or value function looks at for the current row.
 
 ```
 <function> OVER (
@@ -293,11 +406,15 @@ emp.select("*",
 ```
 
 ```
-dept name sal rn rank dense half pr  cd        prev next
-eng  a    100 1  1    1     1    0.0 0.667     null 100
-eng  b    100 2  1    1     1    0.0 0.667     100  90
-eng  c    90  3  3    2     2    1.0 1.0       100  0
+dept name sal rn rank dense half pr  cd     prev next
+eng  a    100 1  1    1     1    0.0 0.667  null 100
+eng  b    100 2  1    1     1    0.0 0.667  100  90
+eng  c    90  3  3    2     2    1.0 1.0    100  0
+ops  e    80  1  1    1     1    0.0 0.5    null 70
+ops  d    70  2  2    2     2    1.0 1.0    80   0
 ```
+
+Which of `a`/`b` gets `rn = 1` is arbitrary because they tie on `sal`; the ranking functions that respect ties (`rank`, `dense_rank`, `percent_rank`, `cume_dist`) give both the same value. `lead("sal", 1, 0)` returns the default `0` on the last row of each partition, while `lag` without a default returns NULL.
 
 ### Frames: ROWS vs RANGE
 
@@ -307,7 +424,7 @@ RANGE BETWEEN INTERVAL 7 DAYS PRECEDING AND CURRENT ROW  -- logical value range 
 ROWS  BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW         -- running total
 ```
 
-**Defaults (critical):**
+**Defaults (critical).** The SQL standard chose a `RANGE` default so that a running aggregate is well-defined even when the ORDER BY key has ties: every row with the same key value (a "peer group") gets the same answer, independent of the arbitrary physical order of tied rows. That is deterministic, but surprising if you expected a per-row running count.
 - With `ORDER BY` and no frame: `RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW`. **Peers (ties on the order key) share the same running value.**
 - Without `ORDER BY`: the frame is the entire partition.
 - `last_value` with the default frame returns the *current peer group's* last value, not the partition's last. Use `ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING`.
@@ -344,8 +461,8 @@ SELECT * FROM (
   SELECT *, row_number() OVER (PARTITION BY dept ORDER BY sal DESC, name) AS rn FROM emp
 ) WHERE rn <= 3;
 
--- Databricks / Spark 3.5+: QUALIFY clause (Databricks Runtime 14.x+; not in OSS 3.5; check version)
-SELECT * FROM emp QUALIFY row_number() OVER (PARTITION BY dept ORDER BY sal DESC) <= 3;
+-- QUALIFY filters on window results without a subquery (Databricks SQL / DBR; not in OSS Spark 3.5)
+SELECT * FROM emp QUALIFY row_number() OVER (PARTITION BY dept ORDER BY sal DESC, name) <= 3;
 ```
 
 ### Common patterns
@@ -383,6 +500,35 @@ df.withColumn("val_ff", F.last("val", ignorenulls=True).over(ff))
 - Window functions cannot appear in `WHERE`/`GROUP BY`/`HAVING`: wrap in a subquery/CTE or use `QUALIFY` where available.
 - `NULLS` ordering: Spark default ASC = NULLS FIRST, DESC = NULLS LAST.
 
+### Worked example: ROWS vs RANGE with ties
+
+```python
+from pyspark.sql import Window, functions as F
+
+t = spark.createDataFrame([("u", 1, 10), ("u", 2, 20), ("u", 2, 30), ("u", 3, 40)],
+                          "k STRING, ts INT, amt INT")
+base = Window.partitionBy("k").orderBy("ts")
+t.select("ts", "amt",
+    F.sum("amt").over(base).alias("range_default"),       # RANGE UNBOUNDED PRECEDING..CURRENT ROW
+    F.sum("amt").over(base.rowsBetween(Window.unboundedPreceding, Window.currentRow)).alias("rows_running"),
+    F.last("amt").over(base).alias("last_default"),
+    F.last("amt").over(base.rowsBetween(Window.unboundedPreceding, Window.unboundedFollowing)).alias("last_all"),
+).show()
+```
+
+```
++---+---+-------------+------------+------------+--------+
+| ts|amt|range_default|rows_running|last_default|last_all|
++---+---+-------------+------------+------------+--------+
+|  1| 10|           10|          10|          10|      40|
+|  2| 20|           60|          30|          30|      40|
+|  2| 30|           60|          60|          30|      40|
+|  3| 40|          100|         100|          40|      40|
++---+---+-------------+------------+------------+--------+
+```
+
+The two `ts = 2` rows are peers, so the `RANGE` frame includes both of them for either row (60), and `last` under the default frame returns the last *peer*. `rows_running` and `last_default` for the tied rows depend on their arbitrary relative order (20 before 30 is assumed here); add a unique tiebreaker to the ORDER BY to make them deterministic.
+
 ---
 
 ## 5. Aggregate functions
@@ -417,6 +563,8 @@ HashAggregate(keys=[k], functions=[sum(v)])                 <- final (merge)
    +- HashAggregate(keys=[k], functions=[partial_sum(v)])   <- map-side partial aggregation
 ```
 
+Why two levels: most aggregates are *decomposable*: `sum` of sums is the sum, `count` becomes a sum of counts, `avg` is carried as (sum, count). Each map task collapses its rows into one partial row per key before the shuffle, so shuffle volume is proportional to (distinct keys per task), not to input rows. Aggregates that are not decomposable (exact median, `collect_list`) must ship much more data, which is why they are expensive.
+
 Physical operators: `HashAggregate` (fast, unsafe row hash map; spills by falling back to sort when the map is too large), `ObjectHashAggregate` (for non-primitive aggregates such as `collect_list`, `percentile_approx`; falls back to sort-based after `spark.sql.objectHashAggregate.sortBased.fallbackThreshold` (128 keys)), `SortAggregate` (when the aggregation buffer is not mutable fixed-width or hash path unavailable). Partial aggregation reduces shuffle volume; aggregates with `DISTINCT` rewrite into a two-level aggregation (`Expand` + aggregate) and can blow up (n distinct aggregates = n x row multiplication).
 
 ```sql
@@ -442,12 +590,39 @@ sales.cube("region", "product").agg(F.sum("amt"))
 
 Implemented via `Expand` (replicates each row once per grouping set, tagging `spark_grouping_id`), then one aggregation: cost = rows x sets. NULLs in subtotal rows are indistinguishable from real NULLs, hence `grouping()`/`grouping_id()`.
 
+Worked example (note the real NULL region in the data):
+
+```sql
+CREATE OR REPLACE TEMP VIEW sales AS
+SELECT * FROM VALUES ('EU','a',10), ('EU','b',5), ('US','a',7), (NULL,'a',1) AS t(region, product, amt);
+
+SELECT region, product, SUM(amt) AS rev, GROUPING_ID(region, product) AS gid
+FROM sales
+GROUP BY ROLLUP (region, product)
+ORDER BY gid, region NULLS LAST, product;
+```
+
+```
+region  product  rev  gid
+EU      a        10   0
+EU      b        5    0
+US      a        7    0
+NULL    a        1    0      <- real NULL region (detail row)
+EU      NULL     15   1      <- subtotal per region (product rolled up)
+US      NULL     7    1
+NULL    NULL     1    1      <- subtotal for the NULL region
+NULL    NULL     23   3      <- grand total
+```
+
+`GROUPING_ID` is a bitmask with the first argument as the most significant bit: bit set = column aggregated away. Without it, the two `NULL, NULL` rows would be indistinguishable. In reports, map with `CASE WHEN grouping(region) = 1 THEN 'All regions' ELSE coalesce(region, 'Unknown') END`.
+
 ### Gotchas and tuning
 
 - `count(distinct)` vs `approx_count_distinct`: exact distinct requires full shuffle of distinct values per group; approx uses constant memory (+/- rsd).
 - `collect_list` on skewed keys (millions of values) builds huge arrays: OOM. Prefer window/analytic alternatives or aggregate before collecting.
 - `first`/`last` without ordering are non-deterministic. Use `max_by`/`min_by` or window functions with explicit ordering.
 - `avg` of ints returns double; `sum` of ints returns bigint; `sum` of decimal widens precision by 10 digits (capped at 38).
+- `count(col)` and `count(DISTINCT col)` ignore NULLs; `count(*)` does not. `sum`/`avg`/`max` of an all-NULL group return NULL, not 0: wrap with `coalesce` when a report expects 0.
 - Global aggregation (no `GROUP BY`) produces one row even on empty input (`count=0`, `sum=NULL`), whereas grouped aggregation on empty input produces zero rows.
 - `GROUP BY` positional/aliases: `GROUP BY 1` works (`spark.sql.groupByOrdinal` true); alias references are allowed (`spark.sql.groupByAliases` true). Spark 3.4+ supports `GROUP BY ALL`.
 - Skewed keys in `groupBy`: salt two-stage aggregation (partial by `(k, salt)` then final by `k`), valid for decomposable aggregates (sum, count, min, max; for avg carry sum and count).
@@ -496,6 +671,18 @@ spark.udf.register("mask_email", mask_email)     # use from SQL; or spark.udf.re
 
 Costs: each row serialised to Python via pickle, evaluated, serialised back; the Python worker process lives beside each task; the plan shows `BatchEvalPython` (classic) or `ArrowEvalPython`. UDFs are black boxes: **no predicate pushdown through them, no constant folding, no Photon**; Catalyst may evaluate a UDF more than once if the column is referenced multiple times (non-deterministic or expensive UDFs; mark `.asNondeterministic()` when appropriate), and it cannot reorder filters beyond them safely. Spark 3.5 / 4.0 adds optional **Arrow-optimised Python UDFs** (`useArrow=True`, or `spark.sql.execution.pythonUDF.arrow.enabled`), which keep the row-at-a-time function API but use Arrow transfer for speed.
 
+The pushdown cost is easy to see. A filter on a UDF result cannot be pushed into the scan, and the UDF runs on every row that survives earlier filters:
+
+```python
+from pyspark.sql import functions as F
+
+users = spark.table("main.crm.users")
+bad  = users.where(mask_email("email") == "j***@acme.com")       # UDF on every row, no pushdown
+good = users.where(F.col("email").endswith("@acme.com"))          # pushed to the scan as a data filter
+bad.explain()   # ... BatchEvalPython [mask_email(email)] ... Filter (pythonUDF0 = j***@acme.com)
+good.explain()  # ... FileScan ... PushedFilters: [IsNotNull(email), StringEndsWith(email,@acme.com)]
+```
+
 ### Pandas UDFs (vectorised, Arrow)
 
 ```python
@@ -541,7 +728,7 @@ df.mapInArrow(arrow_fn, schema=df.schema)       # 3.3+: pyarrow RecordBatches, n
 Key facts:
 - Batch size: `spark.sql.execution.arrow.maxRecordsPerBatch` (default 10000). **Scalar pandas UDFs see batches, not groups**: group-level statistics need `applyInPandas`/grouped agg.
 - `applyInPandas` loads each **entire group** into worker memory: skewed groups OOM Python (memory overhead). Use `spark.executor.pyspark.memory` and `memoryOverhead` to size.
-- Arrow-related configs: `spark.sql.execution.arrow.pyspark.enabled` (controls `toPandas/createDataFrame`; default false in OSS 3.5, enabled by default in 4.0 / on Databricks), `spark.sql.execution.arrow.pyspark.fallback.enabled` (true).
+- Arrow-related configs: `spark.sql.execution.arrow.pyspark.enabled` (controls `toPandas`/`createDataFrame(pandas_df)`; off by default in OSS 3.x, on by default on Databricks), `spark.sql.execution.arrow.pyspark.fallback.enabled` (true). Pandas UDFs always use Arrow regardless of the first flag.
 - Type hints define the pandas UDF kind in 3.x (`pd.Series -> pd.Series`, `Iterator[...]`, scalar for agg). The old `PandasUDFType` enum style is deprecated.
 - Python UDTFs (`@udtf`, 3.5+) return multiple rows per input and can be registered for SQL (`SELECT * FROM my_udtf(1, 2)`); Python Data Source API in 4.0.
 - Isolation: UDF code runs in a separate Python process; library dependencies must exist on every executor (`--py-files`, `%pip`, `spark.archives`, or Databricks cluster libraries). On UC shared clusters, Python UDFs run in a sandbox (limited syscalls/network).
@@ -555,7 +742,7 @@ spark.udf.register("add_tax", addTax)
 df.withColumn("g", addTax($"x"))
 ```
 
-Prefer typed Catalyst expressions or `Column`-composition when possible; Scala UDF requires a non-nullable primitive caution (`(x: Double)` receives `null` as 0.0 for primitives in some paths: use `java.lang.Double` / `Option` to detect NULL). Registering from a JAR: `CREATE FUNCTION f AS 'com.acme.MyUDF' USING JAR '...'` (Hive UDF API; on Databricks UC prefer Python/SQL UDFs registered in the catalog).
+Prefer typed Catalyst expressions or `Column`-composition when possible. NULL handling differs by parameter type: for a typed UDF with a primitive parameter (`(x: Double)`), Spark short-circuits and returns NULL when the input is NULL without calling your function; the deprecated untyped `udf(f, dataType)` instead passed the Java default (`0.0`). If your function must *see* NULL (for example to map it to a default), declare the parameter as `java.lang.Double` (or another boxed type) and check for `null`. Registering from a JAR: `CREATE FUNCTION f AS 'com.acme.MyUDF' USING JAR '...'` (Hive UDF API; on Databricks UC prefer Python/SQL UDFs registered in the catalog).
 
 ### SQL and Unity Catalog functions
 
@@ -654,7 +841,7 @@ Grouped-agg pandas UDFs do **not** support partial aggregation: the full group's
 1. Buffer must be small and serialisable.
 2. `merge` must be associative and commutative (partition and merge order are not deterministic).
 3. `zero` is an identity: `merge(zero, x) == x`.
-4. Avoid unbounded buffers (collecting all values) except via sketches (HLL, t-digest, KLL) which Spark exposes natively in newer versions (`approx_count_distinct`, `percentile_approx`, `count_min_sketch`, and DBR/4.0 sketch functions `hll_sketch_agg`, `theta_sketch_agg`).
+4. Avoid unbounded buffers (collecting all values); use sketches instead, which Spark exposes natively (`approx_count_distinct`, `percentile_approx`, `count_min_sketch`, and mergeable HLL sketches `hll_sketch_agg`/`hll_union_agg`/`hll_sketch_estimate` from 3.5, with more sketch families in newer releases).
 5. Test on skewed/empty groups and with `repartition(1)` vs `repartition(200)` to confirm identical results.
 
 ---
@@ -698,6 +885,21 @@ SELECT * FROM orders WHERE customer_id NOT IN (SELECT id FROM blocked);   -- wat
 -- Subquery in FROM
 SELECT dept, avg_sal FROM (SELECT dept, avg(sal) avg_sal FROM emp GROUP BY dept) WHERE avg_sal > 100;
 ```
+
+### NOT IN and three-valued logic
+
+`x NOT IN (a, b, NULL)` expands to `x <> a AND x <> b AND x <> NULL`. The last term is UNKNOWN, so the whole predicate is never TRUE for a value that matches nothing: the row is dropped. `NOT EXISTS` asks a different question ("is there a matching row?"), which a NULL can never answer yes to.
+
+```sql
+CREATE OR REPLACE TEMP VIEW u AS SELECT * FROM VALUES (1), (2), (3) AS t(id);
+CREATE OR REPLACE TEMP VIEW blocked AS SELECT * FROM VALUES (2), (CAST(NULL AS INT)) AS t(id);
+
+SELECT id FROM u WHERE id NOT IN (SELECT id FROM blocked);                 -- returns 0 rows
+SELECT id FROM u WHERE NOT EXISTS (SELECT 1 FROM blocked b WHERE b.id = u.id);  -- returns 1, 3
+SELECT id FROM u WHERE id NOT IN (SELECT id FROM blocked WHERE id IS NOT NULL); -- returns 1, 3
+```
+
+This is both a correctness trap and a performance trap: to honour the NULL semantics Spark must plan a null-aware anti join, which only has an efficient hash implementation in limited cases (see below).
 
 ### How Catalyst processes them
 
@@ -752,9 +954,9 @@ SELECT decile, COUNT(*) AS customers, SUM(rev) AS rev FROM ranked GROUP BY decil
 ### Semantics
 
 - A CTE is a **named query fragment, not a materialised temp table**. By default it is **inlined** at every reference. If referenced twice, the work (scan, joins, aggregations) may execute twice, unless Spark detects identical subplans and reuses an exchange/subquery (`ReusedExchange`) or you cache.
-- Spark decides via the `InlineCTE` optimizer rule: a CTE referenced once is inlined; one referenced multiple times is kept as `CTERelationDef`/`CTERelationRef` and may still be inlined, notably when the definition is cheap or contains no non-deterministic expressions (exact behaviour has changed across versions, and Spark 4.0 reworked CTE handling). In practice: **do not assume materialisation**. Use `CACHE TABLE`/temp table/`df.cache()` for guaranteed reuse (with the cost of materialising).
-- Non-deterministic expressions (`rand()`) or `spark.sql.legacy.ctePrecedencePolicy` impact result semantics when a CTE is referenced multiple times; with inlining, `rand()` may evaluate separately per reference.
-- Chained CTEs may reference earlier ones; nested `WITH` inside subqueries is allowed. Name resolution precedence for CTE vs table: governed by `spark.sql.legacy.ctePrecedencePolicy` (`EXCEPTION` default in 3.x raises when ambiguous nesting, `CORRECTED`, `LEGACY`).
+- Spark decides via the `InlineCTE` optimizer rule: a CTE referenced once is always inlined, and deterministic CTEs are generally inlined even when referenced several times, because inlining lets each reference get its own pushed-down filters and pruned columns. Multi-referenced CTEs that are not safe to duplicate (notably non-deterministic ones) are kept as a shared `CTERelationDef` so all references see the same rows. The exact rules have changed across versions. In practice: **do not assume materialisation**; use `CACHE TABLE`/a table/`df.cache()` when you need guaranteed single evaluation.
+- Why inlining is usually the right default: if `recent` is referenced once with `WHERE region = 'EU'` and once with `WHERE region = 'US'`, two inlined copies each scan only their region, whereas a materialised CTE would have to compute all regions first.
+- Chained CTEs may reference earlier ones; nested `WITH` inside subqueries is allowed. Name-conflict precedence between nested CTEs is governed by `spark.sql.legacy.ctePrecedencePolicy` (`EXCEPTION`, `CORRECTED`, `LEGACY`; the default depends on the version).
 - **Recursive CTEs**: `WITH RECURSIVE` support is in newer Spark/Databricks releases (Spark 4.1 and DBR 17.x). In Spark 3.5/4.0 they are not supported; use iterative DataFrame loops or `GraphFrames`. Verify for your runtime.
 - CTEs can wrap DML: `WITH x AS (...) INSERT INTO t SELECT * FROM x` (the `WITH` clause precedes the `INSERT`), and `MERGE`/`CREATE TABLE AS` on Databricks/Delta.
 
@@ -891,7 +1093,7 @@ df.write.option("path", "s3://b/orders").saveAsTable("main.sales.orders_x")   # 
 - **Providing `LOCATION` (or `path`) is what makes a table external** in Spark/Hive semantics, regardless of whether you typed `EXTERNAL`.
 - `DROP TABLE` on an external table leaves orphan files; on managed it removes data: in non-UC Hive metastore this is immediate and irreversible (Delta time travel dies with the files).
 - `ALTER TABLE ... RENAME` on managed tables renames the directory in some HMS setups (not for UC managed tables on cloud storage: location stays stable by table id).
-- Converting: UC allows `ALTER TABLE ... SET MANAGED`/`CONVERT TO EXTERNAL` on newer releases; otherwise recreate via CTAS or `DEEP CLONE`. Verify support for your runtime.
+- Converting: recent Databricks runtimes offer `ALTER TABLE ... SET MANAGED` to convert an external UC table to managed; otherwise recreate via CTAS or `DEEP CLONE`. Verify support for your runtime.
 - **Do not point two table definitions at the same path** (UC forbids overlap); concurrent writers through different catalogs break transaction guarantees.
 - Legacy DBFS root/`/mnt` mounts are deprecated for UC; use external locations and volumes.
 - Managed table location in the legacy metastore: `spark.sql.warehouse.dir`/`<db>.db/<table>`; with a default CWD-relative warehouse dir on local runs you may create `spark-warehouse` and `metastore_db` folders in the working directory unexpectedly.
@@ -920,7 +1122,7 @@ INSERT OVERWRITE TABLE events_parquet PARTITION (dt) SELECT * FROM staging;    -
 INSERT INTO main.sales.events REPLACE WHERE dt = '2025-01-31' SELECT ... ;
 -- Partition maintenance (Hive-style tables)
 ALTER TABLE events_parquet ADD IF NOT EXISTS PARTITION (dt = '2025-02-01') LOCATION 's3://b/events/dt=2025-02-01';
-ALTER TABLE events_parquet DROP IF EXISTS PARTITION (dt < '2024-01-01');
+ALTER TABLE events_parquet DROP IF EXISTS PARTITION (dt = '2023-12-31');
 MSCK REPAIR TABLE events_parquet;                  -- or ALTER TABLE ... RECOVER PARTITIONS
 SHOW PARTITIONS events_parquet;
 ```
@@ -932,9 +1134,11 @@ EXPLAIN FORMATTED SELECT count(*) FROM main.sales.events WHERE dt = '2025-01-31'
 -- FileScan ... PartitionFilters: [isnotnull(dt#5), (dt#5 = 2025-01-31)]    <- pruned at planning
 ```
 
-- Pruning works only when the predicate is on the **partition column itself** with a pushdown-friendly expression. Wrapping it in a function (`WHERE date_format(dt, 'yyyy-MM') = '2025-01'`, `WHERE year(dt) = 2025`) generally prevents pruning on non-Delta tables (Delta/Databricks can derive some via generated columns). Cast mismatches (`dt` string vs date literal) may disable pruning.
-- Join-based pruning uses **dynamic partition pruning** (DPP; `spark.sql.optimizer.dynamicPartitionPruning.enabled` true): a selective dimension filter prunes fact table partitions at runtime (Module 05).
-- Static vs dynamic insert: dynamic partition insert into Hive-format tables requires `hive.exec.dynamic.partition.mode=nonstrict` only in the Hive-compat path; Spark datasource tables allow it by default. `INSERT OVERWRITE` on a partitioned datasource table overwrites **all** partitions unless `spark.sql.sources.partitionOverwriteMode=dynamic` (or a static partition spec).
+- **What can prune.** Any deterministic predicate that references *only* partition columns can become a `PartitionFilter`, which Spark evaluates against the list of partition values. Predicates that mix partition and data columns (`dt = to_date(event_ts)`), use non-deterministic functions, or use Python UDFs cannot.
+- **Why plain comparisons are still better.** `dt >= '2025-01-01' AND dt < '2026-01-01'` is cheap at every layer: it can be pushed into the Hive metastore partition query, into Parquet row-group statistics and into Delta data skipping (min/max per file). A function-wrapped form such as `year(dt) = 2025` or `date_format(dt, 'yyyy-MM') = '2025-01'` may still prune via the file index, but on metastore-backed tables the filter often cannot be pushed to the metastore, so Spark fetches metadata for *every* partition first (slow with tens of thousands of partitions); and on non-partition columns, wrapping the column in a function defeats stats-based skipping. Delta generated columns (`GENERATED ALWAYS AS (year(dt))`) let Delta derive partition filters from source-column predicates.
+- **Type mismatches.** Comparing a `STRING` partition column with a date or number makes the analyzer cast the *column*, which can block pushdown; compare like with like. Always confirm the result in `PartitionFilters` / `PushedFilters` of `EXPLAIN FORMATTED`.
+- Join-based pruning uses **dynamic partition pruning** (DPP; `spark.sql.optimizer.dynamicPartitionPruning.enabled` true): a selective dimension filter prunes fact table partitions at runtime ([Module 05](05-performance-tuning.md)).
+- Static vs dynamic insert: dynamic partition insert into Hive-format tables requires `hive.exec.dynamic.partition.mode=nonstrict` only in the Hive-compat path; Spark datasource tables allow it by default. `INSERT OVERWRITE` on a partitioned datasource table overwrites **all** partitions unless `spark.sql.sources.partitionOverwriteMode=dynamic` (or a static partition spec); Hive-format tables with a dynamic partition spec only replace the partitions present in the query output. This difference is a classic data-loss incident: a backfill of one day silently truncates the whole table. On Delta, prefer `REPLACE WHERE`, which also validates that every written row matches the predicate.
 
 ### Choosing partition columns
 
@@ -944,7 +1148,7 @@ EXPLAIN FORMATTED SELECT count(*) FROM main.sales.events WHERE dt = '2025-01-31'
 | Partitions should hold >= ~1 GB of data (Databricks guidance for Delta) | Avoid small files |
 | Filter columns used by most queries, typically a date | Pruning benefits |
 | Avoid partitioning on `user_id`, timestamps with seconds, etc. | Millions of tiny partitions |
-| Prefer Liquid Clustering (Delta, Module 06) or Z-ORDER for medium/high-cardinality filter columns, or for tables < 1 TB | Flexible layout, no directory explosion |
+| Prefer Liquid Clustering (Delta, [Module 06](06-delta-lake.md)) or Z-ORDER for medium/high-cardinality filter columns, or for tables < 1 TB | Flexible layout, no directory explosion |
 
 Partition columns are stored in the directory path (and **are not in the data files** for Hive-style Parquet tables). They are always the *last* columns in a table's schema when created via CTAS/hive-style DDL, which matters for positional inserts.
 
@@ -1076,6 +1280,19 @@ assert "BroadcastHashJoin" in plan
 
 ## 14. Broadcast joins in SQL
 
+A broadcast hash join avoids shuffling the large side entirely: the small side is collected, turned into an in-memory hash table and shipped to every executor, and each task of the large side probes it locally. That is why it is usually the fastest equi-join, and also why it fails badly when the "small" side is not small: the driver and every executor must hold the whole table.
+
+```mermaid
+flowchart LR
+    S["Small table scan"] --> D["Driver collects rows, builds HashedRelation"]
+    D --> B["Broadcast to every executor"]
+    L["Large table tasks (no shuffle)"] --> P["Probe local hash table"]
+    B --> P
+    P --> O["Joined output"]
+```
+
+Full join-strategy selection and AQE behaviour are covered in [Module 05: Performance tuning](05-performance-tuning.md).
+
 ### Automatic
 
 ```
@@ -1143,87 +1360,9 @@ Broadcast **variables** (`sc.broadcast`) are RDD-level read-only shared data use
 
 ---
 
-# Deep-dive Q&A
+## Worked examples
 
-**Q1 (Intermediate). What is the difference between `SQLContext`, `HiveContext` and `SparkSession`, and does `enableHiveSupport()` still matter?**
-
-`SQLContext` was the Spark 1.x SQL entry point; `HiveContext` extended it with HiveQL, Hive UDFs, and a persistent metastore. Since 2.0 `SparkSession` wraps both. `enableHiveSupport()` switches `spark.sql.catalogImplementation` to `hive` (static: must be set before the session starts), enabling the persistent Hive metastore, Hive SerDes and `CREATE TABLE ... STORED AS`. Without it, tables you create live in an in-memory catalog and vanish at session end. On Databricks the session is Hive/UC-capable out of the box.
-
-**Q2 (Intermediate). `row_number` vs `rank` vs `dense_rank` for salaries [100,100,90]. And what changes if there is no tie-breaker in `ORDER BY`?**
-
-`row_number`: 1,2,3; `rank`: 1,1,3; `dense_rank`: 1,1,2. With ties and `row_number`, which tied row gets 1 vs 2 is non-deterministic (depends on sort stability and partition ordering) and can vary between runs and after re-partitioning, which makes dedup pipelines non-reproducible. Add a unique tiebreaker (`ORDER BY sal DESC, id`).
-
-**Q3 (Advanced). A running total with `SUM(x) OVER (PARTITION BY k ORDER BY ts)` produces identical totals for some consecutive rows. Why?**
-
-Default frame with ORDER BY is `RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW`, i.e. value-based: rows with the same `ts` are peers and each sees the sum including *all* peers. For per-row cumulative sums specify `ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW` and add a unique order key.
-
-**Q4 (Advanced). `last_value(x) OVER (PARTITION BY k ORDER BY ts)` returns the current row's x, not the last in the partition. Fix?**
-
-Same default frame issue: frame ends at CURRENT ROW (and peers). Use `ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING`, or compute `first_value` with the opposite sort order, or `max_by`/`last` aggregates in a group-by plus join.
-
-**Q5 (Intermediate). Why is a Python UDF slow, and how do pandas UDFs help? When are they *not* faster?**
-
-Python UDFs: JVM serialises every row (pickle), sends to the Python worker, runs the function per row, serialises the result back; per-row overhead dominates and no codegen/Photon can be used. Pandas UDFs: columnar Arrow batches (default 10000 rows) are transferred with near-zero-copy and the function operates on vectors (NumPy/pandas), amortising overhead and using vectorised kernels. They are not faster when the logic cannot be vectorised (row loops inside the UDF), batches are tiny, or a native Spark function exists (native always wins: no Python at all). Grouped-map/agg variants additionally load entire groups into memory.
-
-**Q6 (Advanced). A scalar pandas UDF computing `(s - s.mean())/s.std()` gives different results when you change `maxRecordsPerBatch`. Why?**
-
-The UDF sees *batches*, not groups or the whole column; statistics are computed per batch of <= 10000 rows (and batch boundaries depend on partitioning). For group-wise z-scores use `groupBy("k").applyInPandas(...)` or compute `avg`/`stddev` with window functions natively, which is both correct and faster.
-
-**Q7 (Advanced). Explain how Spark executes `WHERE x NOT IN (SELECT y FROM t)` and the performance cliff.**
-
-It rewrites to a null-aware left anti join: if `t.y` contains any NULL, the result is empty (for any x not matched) and NULL `x` rows are filtered. For a single-column case Spark can use `BroadcastHashJoin (LeftAnti, null-aware)` when the subquery is small enough. If it is large, or multi-column, null-awareness needs a `BroadcastNestedLoopJoin` (since you must check for existence of nulls and non-matches), i.e. O(n*m) and potentially OOM. Mitigate: `NOT EXISTS` with explicit `IS NOT NULL` filters (different semantics but linear), or a left-anti join after `WHERE y IS NOT NULL` when you accept ignoring nulls.
-
-**Q8 (Intermediate). Is a CTE referenced twice executed twice?**
-
-By default Spark inlines CTEs, so the work in the CTE appears in both places in the logical plan. Optimizer reuse (e.g. `ReusedExchange` for identical shuffles or subqueries) can avoid duplicated shuffles but scans and projections may still run twice, and the behaviour is not a guarantee. If a CTE is expensive or non-deterministic and used multiple times, materialise: `CREATE TEMP VIEW` + `CACHE TABLE`, write to a Delta table, or `df.cache()`/`checkpoint()`.
-
-**Q9 (Intermediate). Managed vs external: what happens at `DROP TABLE`, and how can you accidentally make a table external?**
-
-Managed: metadata and data are deleted (UC: recoverable via `UNDROP` for a retention window). External: only metadata removed. A table becomes external by specifying `LOCATION` (SQL) or the `path` option (DataFrame writer) even if you didn't write the keyword `EXTERNAL`. In Databricks UC the external path must fall within an external location you are authorised for.
-
-**Q10 (Advanced). The query `WHERE year(dt) = 2025` on a partitioned table scans every partition while `WHERE dt >= '2025-01-01' AND dt < '2026-01-01'` prunes. Explain and fix.**
-
-Partition pruning needs predicates the planner can evaluate against partition values directly; for datasource tables Spark can evaluate deterministic expressions over partition columns for pruning, but function wrapping combined with type conversions or non-Hive metastore listing paths often prevents it. The range predicate on the raw column is sargable. Make predicates sargable (compare the column to constants) or add a generated/derived partition column (`year`) that the query filters directly. On Delta with generated columns (`GENERATED ALWAYS AS (year(dt))`), filters on the source column also prune.
-
-**Q11 (Advanced). `EXPLAIN FORMATTED` shows `isFinalPlan=false`. Is that the plan that will run?**
-
-It is the *initial* plan before AQE re-optimisation; AQE re-plans after each shuffle stage materialises using runtime statistics (may convert SMJ to BHJ, coalesce partitions, split skewed partitions, drop empty relations). The actual final plan is visible in the SQL tab (or by calling `explain` after the action, which shows `isFinalPlan=true`). Don't conclude a query is doing sort-merge joins from pre-execution `explain` alone when AQE is on.
-
-**Q12 (Advanced). When does Spark refuse to broadcast despite a `BROADCAST` hint, and what failure appears if it does broadcast something too big?**
-
-It ignores the hint for the preserved side of outer joins (e.g. left side of LEFT JOIN) and for full outer joins; sides that can't be a build side fall back to another strategy. If a broadcast proceeds but the relation exceeds 8 GB / 512M rows you get `SparkException: Cannot broadcast the table that is larger than 8GB`; if collecting takes longer than `spark.sql.broadcastTimeout` you get a timeout; if the driver lacks memory you get driver OOM (`java.lang.OutOfMemoryError` in `BroadcastExchangeExec`). Fix by pruning columns, filtering earlier, raising driver memory, or removing the hint to let AQE choose.
-
-**Q13 (Intermediate). Difference between `GROUPING SETS`, `ROLLUP`, `CUBE`; how to tell a subtotal NULL from a data NULL?**
-
-`GROUPING SETS` enumerates exact groupings; `ROLLUP(a,b)` = (a,b),(a),() (hierarchical); `CUBE(a,b)` = all subsets (a,b),(a),(b),(). Use `grouping(col)` (1 if col is aggregated away in that row) or `grouping_id(...)` bitmask to distinguish real NULLs from subtotal NULLs. Cost: input is replicated once per grouping set via `Expand`.
-
-**Q14 (Advanced). How do you implement a custom aggregation in PySpark if you need partial aggregation (map-side combine)?**
-
-Pure-Python UDAFs don't exist; grouped-agg pandas UDFs ship all rows of a group (no partial aggregation). Options: express the aggregate as a composition of decomposable native aggregates (e.g. weighted average = sum(v*w)/sum(w); variance via sum, sum of squares, count), use sketches (`approx_count_distinct`, `percentile_approx`), implement a Scala `Aggregator` packaged as a JAR and register it (`functions.udaf`), or use `aggregate()` higher-order function over arrays where group sizes are bounded.
-
-**Q15 (Intermediate). What does `spark.sql("DROP TABLE x")` vs `spark.sql("SELECT ...")` do with respect to laziness?**
-
-Commands (DDL, DML such as INSERT, SET, USE, CACHE TABLE) execute eagerly at the `spark.sql()` call (`Command` logical nodes run immediately), returning a (usually empty) DataFrame. `SELECT` returns a lazy DataFrame; computation happens on an action. Therefore `spark.sql("INSERT ...")` does not need `.collect()`, and wrapping it in a lazily-executed function does not defer it.
-
-**Q16 (Advanced). Why can `spark.sql("... WHERE id = " + user_input)` be dangerous and what's the correct approach?**
-
-SQL injection: crafted input modifies the query (`1 OR 1=1`, `; DROP TABLE`) especially in notebooks/apps exposing parameters. Use parameter markers (`:name` with `args={}` in Spark 3.4+, positional `?` in 3.5+) which bind values as literals, and `IDENTIFIER(:tbl)` for object names, plus allow-listing identifiers. Parameterised queries also let Spark cache query plans better.
-
-**Q17 (Advanced). An aggregate query with `COUNT(DISTINCT a)`, `COUNT(DISTINCT b)`, `SUM(c)` OOMs/spills badly though the data is modest. Why?**
-
-Multiple distinct aggregates over different columns trigger the `RewriteDistinctAggregates` rule, using an `Expand` node that replicates each row once per distinct group (here 3 copies) and a two-phase aggregation: a large shuffle with 3x rows and a wide intermediate row. Options: `approx_count_distinct`, compute each distinct count in separate aggregations and join, or pre-deduplicate `(key, a)` pairs before counting.
-
-**Q18 (Intermediate). Does `CREATE OR REPLACE TEMP VIEW v AS SELECT ...` execute the query? What if the underlying table changes after?**
-
-No: only the query plan is stored. Every query on `v` re-runs against the *current* state of underlying tables (subject to metadata caching: file-based tables may need `REFRESH TABLE`). For a snapshot, create a table, `CACHE TABLE`, or use Delta time travel in the view definition.
-
-**Q19 (Advanced). Describe what `ANALYZE TABLE ... COMPUTE STATISTICS FOR COLUMNS` buys you if AQE is already on.**
-
-AQE fixes join strategy and partition counts at runtime but only after an Exchange materialises; it can't reorder joins or choose whether to push down a join *before* shuffles. Column stats (NDV, min/max, null counts, histograms) feed CBO: `CostBasedJoinReorder`, better selectivity estimates, build-side choice, and `EXPLAIN COST` accuracy. CBO needs `spark.sql.cbo.enabled=true` (and `spark.sql.cbo.joinReorder.enabled`) in OSS; Databricks collects Delta file-level stats and runs Predictive Optimization stats where enabled.
-
-# Worked examples
-
-## Example 1: Sessionisation + top-N + rolling metrics in one pass
+### Example 1: Sessions, top-N and rolling revenue
 
 Goal: from clickstream `events(user_id, ts, url, revenue)` compute sessions with a 30-minute inactivity gap, session revenue, and each user's top 3 sessions by revenue, with the user's 7-day rolling revenue.
 
@@ -1254,13 +1393,23 @@ ranked AS (
 SELECT * FROM ranked WHERE rn <= 3;
 ```
 
-Under the hood: `flagged` and `sessioned` share the same (partition, order) spec, so Catalyst plans one `Exchange hashpartitioning(user_id)` + `Sort(user_id, ts)` for both window layers (the named window `w` documents intent; nested windows over different frames on the same spec are combined in `Window` operators). Then `GROUP BY` triggers a second shuffle on `(user_id, session_id)` (partial aggregation first, so the shuffle is small). The `ranked` CTE has two windows with different order keys (`rev DESC` vs `start_ts`), thus two separate Exchange/Sort pairs; and although both partition by `user_id`, the previous shuffle was on `(user_id, session_id)`, which does not satisfy the clustering required by `user_id` alone, so another Exchange is inserted. Optimisation: aggregate with `user_id` as the leading partition key by repartitioning once (`DISTRIBUTE BY user_id`/`repartition("user_id")`), or restructure to avoid two window specs. The `rn <= 3` filter benefits from `WindowGroupLimit` in 3.5+. Skew risk: a bot user with millions of events puts one user in one task; filter bots upstream or cap with a pre-aggregation.
+Under the hood (verify with `EXPLAIN FORMATTED`; details vary by version):
 
-## Example 2: Replacing a Python UDF with native SQL, then with a pandas UDF where needed
+- `flagged` and `sessioned` use the same partitioning and ordering (`user_id`, `ts`), so one `Exchange hashpartitioning(user_id)` + `Sort(user_id, ts)` feeds both `Window` operators: the second window's requirements are already satisfied by the first's output.
+- The `GROUP BY user_id, session_id` requires its input to be clustered by those keys. Data hash-partitioned by `user_id` alone already satisfies that (all rows of a `(user_id, session_id)` pair are in the same partition), so the planner typically adds **no new shuffle** here.
+- `ranked` partitions by `user_id` again, which is still satisfied, but its two windows order differently (`rev DESC, start_ts` vs `start_ts`), so each needs its own `Sort`. Sorts are local; the expensive part (the shuffle) happens once.
+- The `rn <= 3` filter can be applied early through `WindowGroupLimit` (3.5+).
+- The real risk is **skew**: a bot user with millions of events becomes one giant task in the single shuffle. Filter bots upstream, or detect heavy users and process them separately.
+
+### Example 2: Replacing a Python UDF
 
 Task: normalise product codes `"  ab-12_X "` -> `"AB12X"`, extract category and compute a "fuzzy" score.
 
 ```python
+import re
+from pyspark.sql import functions as F
+from pyspark.sql.functions import udf, pandas_udf
+
 # v1: row-at-a-time Python UDF (slow)
 @udf("string")
 def norm(s): return None if s is None else re.sub(r"[^A-Za-z0-9]", "", s).upper()
@@ -1283,9 +1432,9 @@ df3 = df2.withColumn("score", fuzzy("code"))
 df3.explain()
 ```
 
-Plan differences: v1 shows `BatchEvalPython [norm(raw)]` with `Exchange`-free but Python-bounded stage and no whole-stage codegen across the UDF; v2 collapses into the surrounding `WholeStageCodegen`/Photon stage; v3 shows `ArrowEvalPython [fuzzy(code)]`: columnar batches, one worker per task, the module imported once. Typical throughput on a 100M-row column: native >> pandas UDF (5-20x slower) > Python UDF (another 2-10x slower), though real ratios depend on logic; benchmark on your data. Memory: the Python worker is outside the JVM heap, so raise `spark.executor.memoryOverhead` (or `spark.executor.pyspark.memory`) if you see container kills.
+Plan differences: v1 shows `BatchEvalPython [norm(raw)]` with `Exchange`-free but Python-bounded stage and no whole-stage codegen across the UDF; v2 collapses into the surrounding `WholeStageCodegen`/Photon stage; v3 shows `ArrowEvalPython [fuzzy(code)]`: columnar batches, one worker per task, the module imported once. Expected ordering for throughput: native first by a wide margin, then the pandas UDF, then the row-at-a-time Python UDF; the actual ratios depend heavily on the logic and data, so benchmark on a realistic sample rather than relying on rules of thumb. Memory: the Python worker is outside the JVM heap, so raise `spark.executor.memoryOverhead` (or `spark.executor.pyspark.memory`) if you see container kills.
 
-## Example 3: Partitioned external-to-managed migration with verification
+### Example 3: External to managed migration
 
 ```sql
 -- 1. Existing external Hive-style Parquet, partitioned by dt; register partitions
@@ -1295,21 +1444,23 @@ MSCK REPAIR TABLE legacy.events;
 
 -- 2. Create managed Delta target (clustered instead of high-file-count partitions)
 CREATE TABLE main.sales.events
-USING DELTA CLUSTER BY (dt, user_id)                      -- liquid clustering (DBR 13.3+/15.2+ GA; Module 06)
+USING DELTA CLUSTER BY (dt, user_id)                      -- liquid clustering (recent DBR; see Module 06)
 AS SELECT * FROM legacy.events;
 
--- 3. Verify counts and sums per partition; sample diff
-SELECT dt, count(*) c, sum(id) s FROM legacy.events GROUP BY dt
-EXCEPT ALL
-SELECT dt, count(*), sum(id) FROM main.sales.events GROUP BY dt;       -- must be empty
+-- 3. Verify counts and sums per partition in BOTH directions; both must be empty
+WITH src AS (SELECT dt, count(*) c, sum(id) s FROM legacy.events GROUP BY dt),
+     tgt AS (SELECT dt, count(*) c, sum(id) s FROM main.sales.events GROUP BY dt)
+(SELECT 'missing_in_target' AS side, * FROM (SELECT * FROM src EXCEPT ALL SELECT * FROM tgt))
+UNION ALL
+(SELECT 'extra_in_target', * FROM (SELECT * FROM tgt EXCEPT ALL SELECT * FROM src));
 -- 4. Plan check that pruning works on the target
 EXPLAIN FORMATTED SELECT count(*) FROM main.sales.events WHERE dt = '2025-01-31' AND user_id = 7;
 -- expect: file skipping via data skipping stats (Delta scan shows PushedFilters / "files pruned")
 ```
 
-Under the hood: `MSCK REPAIR` lists the directory tree and registers each partition in the metastore (O(partitions) metastore calls; slow at 100k+ partitions). The CTAS reads with partition pruning disabled (full scan), writes Delta Parquet files and a transaction log; liquid clustering co-locates rows by `(dt, user_id)` for file skipping instead of directory pruning. `EXCEPT ALL` uses a multiset anti-join to validate. Cut over consumers, then retire the external table (`DROP TABLE` on external leaves the data for rollback).
+Under the hood: `MSCK REPAIR` lists the directory tree and registers each partition in the metastore (O(partitions) metastore calls; slow at 100k+ partitions). The CTAS is a full scan of the source; it writes Parquet data files plus a Delta transaction log; liquid clustering co-locates rows by `(dt, user_id)` so per-file min/max stats enable skipping instead of directory pruning. `EXCEPT ALL` is a multiset difference (duplicates count), and checking both directions catches both lost and duplicated partitions; one direction alone would miss extra rows in the target. Cut over consumers, then retire the external table (`DROP TABLE` on external leaves the data for rollback).
 
-# Cheat sheet
+## Cheat sheet
 
 | Topic | Syntax / Config | Notes |
 |-------|-----------------|-------|
@@ -1331,7 +1482,7 @@ Under the hood: `MSCK REPAIR` lists the directory tree and registers each partit
 | Catalog | `USE CATALOG`, `SHOW`, `DESCRIBE EXTENDED`, `REFRESH TABLE`, `ANALYZE TABLE` | UC 3-level names |
 | Table type | `LOCATION` => external | `DROP` external keeps data |
 | Partition | `PARTITIONED BY`, `INSERT ... PARTITION`, `MSCK REPAIR TABLE` | `partitionOverwriteMode=dynamic` |
-| Explain | `EXPLAIN [EXTENDED|FORMATTED|COST|CODEGEN]` | `df.explain("formatted")` |
+| Explain | `EXPLAIN [EXTENDED / FORMATTED / COST / CODEGEN]` | `df.explain("formatted")` |
 | Broadcast | `/*+ BROADCAST(t) */`, `F.broadcast(df)` | `spark.sql.autoBroadcastJoinThreshold`=10MB, `spark.sql.broadcastTimeout`=300s |
 | Join hints | `MERGE`, `SHUFFLE_HASH`, `SHUFFLE_REPLICATE_NL` | Priority: BROADCAST > MERGE > SHUFFLE_HASH > SHUFFLE_REPLICATE_NL |
 | AQE | `spark.sql.adaptive.enabled` (true), `.coalescePartitions.enabled`, `.skewJoin.enabled` | |
@@ -1340,7 +1491,7 @@ Under the hood: `MSCK REPAIR` lists the directory tree and registers each partit
 | Catalog impl | `spark.sql.catalogImplementation` | static: `in-memory` / `hive` |
 | Window buffer | `spark.sql.windowExec.buffer.in.memory.threshold` | 4096 rows |
 
-# Quiz
+## Quiz
 
 **1.** Salaries are 100, 100, 90 ordered descending. `dense_rank()` yields:
 A. 1,2,3  B. 1,1,3  C. 1,1,2  D. 1,2,2
@@ -1369,12 +1520,12 @@ A. The query is invalid  B. AQE may still re-optimise at runtime  C. Codegen is 
 **9.** Which is the current (non-deprecated) way to write a typed custom aggregate in Scala?
 A. `UserDefinedAggregateFunction`  B. `Aggregator` + `functions.udaf`  C. RDD `reduce`  D. `Dataset.map`
 
-**10.** Why can `WHERE year(dt) = 2025` fail to prune partitions while `dt >= '2025-01-01' AND dt < '2026-01-01'` prunes?
-A. Functions are not allowed in WHERE  B. The range predicate is directly comparable with the partition column  C. year() is non-deterministic  D. Pruning only works for strings
+**10.** Why is `dt >= '2025-01-01' AND dt < '2026-01-01'` preferred over `year(dt) = 2025` for filtering a partitioned table?
+A. Functions are not allowed in WHERE  B. A direct comparison on the raw column can be pushed to the metastore, file stats and data skipping  C. year() is non-deterministic  D. Pruning only works for strings
 
-## Answers
+### Quiz answers
 
-<details>
+<details markdown="1">
 <summary>Show answers</summary>
 
 1. **C**. dense_rank gives tied rows the same rank with no gaps: 1,1,2.
@@ -1386,13 +1537,13 @@ A. Functions are not allowed in WHERE  B. The range predicate is directly compar
 7. **C**. Priority is BROADCAST > MERGE > SHUFFLE_HASH > SHUFFLE_REPLICATE_NL.
 8. **B**. The AQE plan can change after shuffle stages materialise.
 9. **B**. The old UDAF class is deprecated since 3.0.
-10. **B**. A direct column comparison against constants is sargable for pruning; wrapping the column in a function often is not (on non-Delta tables).
+10. **B**. Comparing the raw column to constants can be pushed down at every layer; a function-wrapped column often forces Spark to fetch all partition metadata or defeats stats-based skipping.
 
 </details>
 
-# Scenario-based problems
+## Scenario-based problems
 
-## Scenario 1 (coding): Top-3 products per category on 4 billion rows is slow and skewed
+### Scenario 1: Skewed top-3 per category
 
 **Situation.** `sales(product_id, category, ts, amount)` has 4B rows (1.5 TB Delta). Query: top 3 products by revenue per category per month. The job runs 90 minutes; one task in the final window stage runs 70 minutes and spills 200 GB. Category `Other` holds 40 % of rows.
 
@@ -1409,7 +1560,7 @@ SELECT * FROM (
 
 **Task.** Find the bug and the skew problem; rewrite so the window runs on pre-aggregated data partitioned correctly.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 **Bugs/issues.**
@@ -1447,7 +1598,7 @@ Why it works: the aggregated `monthly` set is small (products x categories x mon
 
 </details>
 
-## Scenario 2 (coding): Replace a slow Python UDF pipeline
+### Scenario 2: Replace a slow Python UDF pipeline
 
 **Situation.** A nightly job on 2 billion log lines uses three Python UDFs: parse `"key=value;key2=value2"` into a map, extract the IPv4 address with a regex, and bucket HTTP latency. It takes 3 hours; CPU on workers is dominated by Python; Photon shows fallbacks. Constraints: no new libraries; same output.
 
@@ -1478,7 +1629,7 @@ out = (logs.withColumn("kv", parse_kv("line"))
 
 **Task.** Rewrite using native functions only.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 ```python
@@ -1505,13 +1656,13 @@ If any piece truly needed Python (e.g. a library), use an iterator pandas UDF to
 
 </details>
 
-## Scenario 3: A `NOT IN` filter brings a cluster to its knees
+### Scenario 3: NOT IN brings a cluster down
 
 **Situation.** A compliance query removes opted-out users: `SELECT * FROM events WHERE user_id NOT IN (SELECT user_id FROM optouts)`. `events` is 3B rows, `optouts` is 80M rows with some NULL `user_id`s from a bad ingestion. The query runs for hours then fails with driver OOM in a `BroadcastNestedLoopJoin`; sometimes it returns zero rows.
 
 **Task.** Explain both symptoms and fix.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 - Zero rows: `NOT IN` is null-aware; with any NULL in the subquery the predicate is never TRUE for non-matching users, so everything is filtered out.
@@ -1531,13 +1682,13 @@ Plan: `SortMergeJoin LeftAnti` (or shuffled hash join with `/*+ SHUFFLE_HASH(o) 
 
 </details>
 
-## Scenario 4: Metadata drift and stale reads on an external table
+### Scenario 4: Stale reads on an external table
 
 **Situation.** A vendor drops Parquet files into `s3://vendor/feed/dt=YYYY-MM-DD/` several times daily. Analysts query `legacy.vendor_feed` (external, Hive-style partitioned) and complain that today's data is missing and that yesterday's counts differ between clusters. The partition list is 6 years of daily partitions.
 
 **Task.** Diagnose and propose a robust architecture.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 **Diagnosis.**
@@ -1561,7 +1712,7 @@ Plan: `SortMergeJoin LeftAnti` (or shuffled hash join with `/*+ SHUFFLE_HASH(o) 
 
 </details>
 
-## Scenario 5 (coding): Fix a broadcast join that intermittently times out
+### Scenario 5: Broadcast join timeouts
 
 **Situation.** A job joins `fact` (5 TB) with `dim_product` (1.2 GB Parquet, 40M rows, 60 columns) using `/*+ BROADCAST(p) */` because a dev saw it was faster in a test with a filtered sample. In production it fails sporadically with `SparkTimeoutException: Could not execute broadcast in 300 secs` and sometimes driver OOM. Driver: 16 GB.
 
@@ -1574,7 +1725,7 @@ FROM fact f JOIN dim_product p ON f.product_id = p.product_id;
 
 **Task.** Make it reliable and fast.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 **Why it fails.** The hint forces the broadcast of the whole `dim_product` as scanned (Parquet column pruning still applies but the build side includes whatever the hinted subplan outputs); even 2 columns of 40M rows are ~0.6-1 GB serialised and several GB as a hash relation in driver memory. Collecting through the driver and broadcasting to hundreds of executors takes minutes and is bandwidth/GC bound; production variability causes timeouts.
@@ -1601,7 +1752,99 @@ Check the plan (`BroadcastExchange` data size, `time to broadcast`) and keep the
 
 </details>
 
-# References
+## Review questions
+
+These mix concept checks and interview-style questions; try to answer before reading the answer.
+
+**1. (Intermediate) What is the difference between `SQLContext`, `HiveContext` and `SparkSession`, and does `enableHiveSupport()` still matter?**
+
+`SQLContext` was the Spark 1.x SQL entry point; `HiveContext` extended it with HiveQL, Hive UDFs, and a persistent metastore. Since 2.0 `SparkSession` wraps both. `enableHiveSupport()` switches `spark.sql.catalogImplementation` to `hive` (static: must be set before the session starts), enabling the persistent Hive metastore, Hive SerDes and `CREATE TABLE ... STORED AS`. Without it, tables you create live in an in-memory catalog and vanish at session end. On Databricks the session is Hive/UC-capable out of the box.
+
+**2. (Intermediate) `row_number` vs `rank` vs `dense_rank` for salaries [100,100,90]. And what changes if there is no tie-breaker in `ORDER BY`?**
+
+`row_number`: 1,2,3; `rank`: 1,1,3; `dense_rank`: 1,1,2. With ties and `row_number`, which tied row gets 1 vs 2 is non-deterministic (depends on sort stability and partition ordering) and can vary between runs and after re-partitioning, which makes dedup pipelines non-reproducible. Add a unique tiebreaker (`ORDER BY sal DESC, id`).
+
+**3. (Advanced) A running total with `SUM(x) OVER (PARTITION BY k ORDER BY ts)` produces identical totals for some consecutive rows. Why?**
+
+Default frame with ORDER BY is `RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW`, i.e. value-based: rows with the same `ts` are peers and each sees the sum including *all* peers. For per-row cumulative sums specify `ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW` and add a unique order key.
+
+**4. (Advanced) `last_value(x) OVER (PARTITION BY k ORDER BY ts)` returns the current row's x, not the last in the partition. Fix?**
+
+Same default frame issue: frame ends at CURRENT ROW (and peers). Use `ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING`, or compute `first_value` with the opposite sort order, or `max_by`/`last` aggregates in a group-by plus join.
+
+**5. (Intermediate) Why is a Python UDF slow, and how do pandas UDFs help? When are they *not* faster?**
+
+Python UDFs: JVM serialises every row (pickle), sends to the Python worker, runs the function per row, serialises the result back; per-row overhead dominates and no codegen/Photon can be used. Pandas UDFs: columnar Arrow batches (default 10000 rows) are transferred with near-zero-copy and the function operates on vectors (NumPy/pandas), amortising overhead and using vectorised kernels. They are not faster when the logic cannot be vectorised (row loops inside the UDF), batches are tiny, or a native Spark function exists (native always wins: no Python at all). Grouped-map/agg variants additionally load entire groups into memory.
+
+**6. (Advanced) A scalar pandas UDF computing `(s - s.mean())/s.std()` gives different results when you change `maxRecordsPerBatch`. Why?**
+
+The UDF sees *batches*, not groups or the whole column; statistics are computed per batch of <= 10000 rows (and batch boundaries depend on partitioning). For group-wise z-scores use `groupBy("k").applyInPandas(...)` or compute `avg`/`stddev` with window functions natively, which is both correct and faster.
+
+**7. (Advanced) Explain how Spark executes `WHERE x NOT IN (SELECT y FROM t)` and the performance cliff.**
+
+It rewrites to a null-aware left anti join: if `t.y` contains any NULL, the result is empty (for any x not matched) and NULL `x` rows are filtered. For a single-column case Spark can use `BroadcastHashJoin (LeftAnti, null-aware)` when the subquery is small enough. If it is large, or multi-column, null-awareness needs a `BroadcastNestedLoopJoin` (since you must check for existence of nulls and non-matches), i.e. O(n*m) and potentially OOM. Mitigate: `NOT EXISTS` with explicit `IS NOT NULL` filters (different semantics but linear), or a left-anti join after `WHERE y IS NOT NULL` when you accept ignoring nulls.
+
+**8. (Intermediate) Is a CTE referenced twice executed twice?**
+
+By default Spark inlines CTEs, so the work in the CTE appears in both places in the logical plan. Optimizer reuse (e.g. `ReusedExchange` for identical shuffles or subqueries) can avoid duplicated shuffles but scans and projections may still run twice, and the behaviour is not a guarantee. If a CTE is expensive or non-deterministic and used multiple times, materialise: `CREATE TEMP VIEW` + `CACHE TABLE`, write to a Delta table, or `df.cache()`/`checkpoint()`.
+
+**9. (Intermediate) Managed vs external: what happens at `DROP TABLE`, and how can you accidentally make a table external?**
+
+Managed: metadata and data are deleted (UC: recoverable via `UNDROP` for a retention window). External: only metadata removed. A table becomes external by specifying `LOCATION` (SQL) or the `path` option (DataFrame writer) even if you didn't write the keyword `EXTERNAL`. In Databricks UC the external path must fall within an external location you are authorised for.
+
+**10. (Advanced) On a Hive-metastore table with 50,000 daily partitions, `WHERE year(dt) = 2025` takes minutes to plan while `WHERE dt >= '2025-01-01' AND dt < '2026-01-01'` plans instantly. Explain and fix.**
+
+Both predicates reference only the partition column, so both can end up as `PartitionFilters`. The difference is *where* they are evaluated. The plain range comparison can be pushed into the metastore's partition query, which returns only the ~365 matching partitions. The function-wrapped form usually cannot be expressed as a metastore filter, so Spark fetches metadata for all 50,000 partitions and evaluates `year(dt) = 2025` itself. The same "column compared to constants" form is also what Parquet row-group stats and Delta data skipping can use on non-partition columns. Fix: write range predicates on the raw column, or filter a derived partition column directly; on Delta, generated columns (`GENERATED ALWAYS AS (year(dt))`) let filters on the source column prune automatically.
+
+**11. (Advanced) `EXPLAIN FORMATTED` shows `isFinalPlan=false`. Is that the plan that will run?**
+
+It is the *initial* plan before AQE re-optimisation; AQE re-plans after each shuffle stage materialises using runtime statistics (may convert SMJ to BHJ, coalesce partitions, split skewed partitions, drop empty relations). The actual final plan is visible in the SQL tab (or by calling `explain` after the action, which shows `isFinalPlan=true`). Don't conclude a query is doing sort-merge joins from pre-execution `explain` alone when AQE is on.
+
+**12. (Advanced) When does Spark refuse to broadcast despite a `BROADCAST` hint, and what failure appears if it does broadcast something too big?**
+
+It ignores the hint for the preserved side of outer joins (e.g. left side of LEFT JOIN) and for full outer joins; sides that can't be a build side fall back to another strategy. If a broadcast proceeds but the relation exceeds 8 GB / 512M rows you get `SparkException: Cannot broadcast the table that is larger than 8GB`; if collecting takes longer than `spark.sql.broadcastTimeout` you get a timeout; if the driver lacks memory you get driver OOM (`java.lang.OutOfMemoryError` in `BroadcastExchangeExec`). Fix by pruning columns, filtering earlier, raising driver memory, or removing the hint to let AQE choose.
+
+**13. (Intermediate) Difference between `GROUPING SETS`, `ROLLUP`, `CUBE`; how to tell a subtotal NULL from a data NULL?**
+
+`GROUPING SETS` enumerates exact groupings; `ROLLUP(a,b)` = (a,b),(a),() (hierarchical); `CUBE(a,b)` = all subsets (a,b),(a),(b),(). Use `grouping(col)` (1 if col is aggregated away in that row) or `grouping_id(...)` bitmask to distinguish real NULLs from subtotal NULLs. Cost: input is replicated once per grouping set via `Expand`.
+
+**14. (Advanced) How do you implement a custom aggregation in PySpark if you need partial aggregation (map-side combine)?**
+
+Pure-Python UDAFs don't exist; grouped-agg pandas UDFs ship all rows of a group (no partial aggregation). Options: express the aggregate as a composition of decomposable native aggregates (e.g. weighted average = sum(v*w)/sum(w); variance via sum, sum of squares, count), use sketches (`approx_count_distinct`, `percentile_approx`), implement a Scala `Aggregator` packaged as a JAR and register it (`functions.udaf`), or use `aggregate()` higher-order function over arrays where group sizes are bounded.
+
+**15. (Intermediate) What does `spark.sql("DROP TABLE x")` vs `spark.sql("SELECT ...")` do with respect to laziness?**
+
+Commands (DDL, DML such as INSERT, SET, USE, CACHE TABLE) execute eagerly at the `spark.sql()` call (`Command` logical nodes run immediately), returning a (usually empty) DataFrame. `SELECT` returns a lazy DataFrame; computation happens on an action. Therefore `spark.sql("INSERT ...")` does not need `.collect()`, and wrapping it in a lazily-executed function does not defer it.
+
+**16. (Advanced) Why can `spark.sql("... WHERE id = " + user_input)` be dangerous and what's the correct approach?**
+
+SQL injection: crafted input modifies the query (`1 OR 1=1`, `; DROP TABLE`) especially in notebooks/apps exposing parameters. Use parameter markers (`:name` with `args={}` in Spark 3.4+, positional `?` in 3.5+) which bind values as literals, and `IDENTIFIER(:tbl)` for object names, plus allow-listing identifiers. Parameter markers also stop quoting bugs (a value containing `'`), not just malicious input.
+
+**17. (Advanced) An aggregate query with `COUNT(DISTINCT a)`, `COUNT(DISTINCT b)`, `SUM(c)` OOMs/spills badly though the data is modest. Why?**
+
+Multiple distinct aggregates over different columns trigger the `RewriteDistinctAggregates` rule, using an `Expand` node that replicates each row once per distinct group (here 3 copies) and a two-phase aggregation: a large shuffle with 3x rows and a wide intermediate row. Options: `approx_count_distinct`, compute each distinct count in separate aggregations and join, or pre-deduplicate `(key, a)` pairs before counting.
+
+**18. (Intermediate) Does `CREATE OR REPLACE TEMP VIEW v AS SELECT ...` execute the query? What if the underlying table changes after?**
+
+No: only the query plan is stored. Every query on `v` re-runs against the *current* state of underlying tables (subject to metadata caching: file-based tables may need `REFRESH TABLE`). For a snapshot, create a table, `CACHE TABLE`, or use Delta time travel in the view definition.
+
+**19. (Advanced) Describe what `ANALYZE TABLE ... COMPUTE STATISTICS FOR COLUMNS` buys you if AQE is already on.**
+
+AQE fixes join strategy and partition counts at runtime but only after an Exchange materialises; it can't reorder joins or choose whether to push down a join *before* shuffles. Column stats (NDV, min/max, null counts, histograms) feed CBO: `CostBasedJoinReorder`, better selectivity estimates, build-side choice, and `EXPLAIN COST` accuracy. CBO needs `spark.sql.cbo.enabled=true` (and `spark.sql.cbo.joinReorder.enabled`) in OSS; Databricks collects Delta file-level stats and runs Predictive Optimization stats where enabled.
+
+**20. (Intermediate) Why does `spark.sql("SELECT bad_col FROM t")` fail immediately, but `spark.sql("SELECT 1/0")` (ANSI on) only fails at `.show()`?**
+
+Parsing and analysis run eagerly when the DataFrame is created: an unknown column is an analysis error (`UNRESOLVED_COLUMN`). Division by zero is a runtime error raised while evaluating rows, which only happens when an action executes the plan.
+
+**21. (Advanced) A team rewrote a slow SQL query in the PySpark DataFrame API "for performance" and saw no change. Why, and what should they have looked at instead?**
+
+SQL and DataFrame calls compile to the same logical plan through Catalyst, so the language is irrelevant to performance. They should have compared `EXPLAIN FORMATTED` and the SQL tab: partition and pushed filters on scans, the number of `Exchange` nodes, join strategies, spills and skewed tasks, and any Python evaluation nodes.
+
+**22. (Intermediate) What is the difference between a temp view, a global temp view and a persistent view?**
+
+A temp view is visible only in the current `SparkSession`; a global temp view is shared across sessions of the same application under `global_temp`; a persistent view is stored in the catalog and governed by privileges. All three store a query, not data, so every read re-executes the definition.
+
+## References
 
 - Spark SQL, DataFrames and Datasets Guide: https://spark.apache.org/docs/latest/sql-programming-guide.html
 - Spark SQL Reference (syntax, functions, window functions, hints, EXPLAIN): https://spark.apache.org/docs/latest/sql-ref.html

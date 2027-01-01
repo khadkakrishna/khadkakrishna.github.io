@@ -107,6 +107,25 @@ def handle(event: dict, prefs: dict, now: datetime | None = None) -> list[str]:
     return sent_to
 ```
 
+## Recheck preferences at delivery time
+
+A message is queued for email and push. The recipient disables push before the worker runs. Intersect the intended channels with current preferences and remove completed deliveries on each retry.
+
+```python
+intended = {"mail", "push"}
+enabled = {"mail"}
+sent = set()
+for attempt in range(2):
+    pending = intended.intersection(enabled) - sent
+    print(sorted(pending))
+    sent.update(pending)
+```
+
+```text
+['mail']
+[]
+```
+
 ## Common Interview Questions
 
 - Design a notification system that can deliver 1 billion push notifications per day. Walk through the architecture.
@@ -120,6 +139,16 @@ def handle(event: dict, prefs: dict, now: datetime | None = None) -> list[str]:
 - **Meta/Facebook**: Operates one of the largest notification systems in the world, delivering billions of notifications daily across push, email, and in-app channels, with sophisticated ranking and aggregation to manage notification quality.
 - **Uber**: Uses a real-time push notification platform for time-critical notifications (ride arrival, driver assignment, surge alerts), where delivery latency directly affects the user experience.
 - **Airbnb**: Built a notification platform that handles multi-channel delivery with user preference management, supporting notifications in dozens of languages across email, push, SMS, and in-app channels.
+
+## Review questions
+
+**1. What if the provider accepted mail before a timeout?**
+
+Reconcile against the provider receipt or use a stable delivery ID before resending.
+
+**2. Why track receipts per channel?**
+
+Email success says nothing about the outcome of a separate permitted push delivery.
 
 ## Useful Links
 

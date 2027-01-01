@@ -1,5 +1,7 @@
 # Module 01 — Spark Fundamentals
 
+> **TLDR:** How a Spark program becomes plans, jobs, stages and tasks on a driver/executor cluster, why laziness and lineage matter, and how to read the Spark UI to find out why a job is slow.
+
 ## What you'll be able to do
 
 - Explain where Spark sits relative to Hadoop MapReduce and why its execution model (DAG + in-memory pipelining + lineage) wins for iterative and interactive workloads.
@@ -14,28 +16,30 @@
 
 ---
 
-## Table of contents
+## The mental model in one page
 
-1. [What is Apache Spark](#1-what-is-apache-spark)
-2. [Spark architecture overview](#2-spark-architecture-overview)
-3. [Resilient Distributed Datasets (RDDs)](#3-resilient-distributed-datasets-rdds)
-4. [Directed Acyclic Graph: logical vs physical plan, stages, tasks](#4-directed-acyclic-graph-dag)
-5. [Lazy evaluation](#5-lazy-evaluation)
-6. [Spark execution model: jobs, stages, tasks, slots](#6-spark-execution-model)
-7. [Cluster managers](#7-cluster-managers)
-8. [SparkContext vs SparkSession](#8-sparkcontext-vs-sparksession)
-9. [Deployment modes](#9-deployment-modes-client-vs-cluster)
-10. [Spark Web UI](#10-spark-web-ui)
-11. [Deep-dive Q&A](#deep-dive-qa)
-12. [Worked examples](#worked-examples)
-13. [Cheat sheet](#cheat-sheet)
-14. [Quiz](#quiz)
-15. [Scenario-based problems](#scenario-based-problems)
-16. [References](#references)
+Everything in this module hangs off one pipeline. Keep it in your head and most Spark behaviour (and most interview questions) become predictable:
+
+```mermaid
+flowchart LR
+    A["Your code (DataFrame / SQL)"] --> B["Logical plan"]
+    B --> C["Catalyst: analyze + optimize"]
+    C --> D["Physical plan"]
+    D --> E["Action called"]
+    E --> F["Job"]
+    F --> G["Stages (cut at shuffles)"]
+    G --> H["Tasks (one per partition)"]
+    H --> I["Executor slots"]
+```
+
+1. **Transformations only build a plan.** Nothing runs until an action (`count`, `collect`, `write`) asks for a result. This is what lets the optimizer see the whole query.
+2. **An action becomes a job.** The scheduler walks the plan backwards and cuts it into **stages** wherever data has to be redistributed across the cluster (a shuffle).
+3. **A stage becomes tasks.** Each task runs the stage's fused code over one partition. The number of partitions is the number of tasks, and the number of free cores (slots) decides how many run at once.
+4. **Failures are fixed by recomputation.** Because the plan (lineage) is kept, a lost partition is rebuilt by re-running its tasks instead of being restored from a replica.
+
+The three numbers you should always be able to estimate for a stage: **how many tasks** (partitions), **how many slots** (executors x cores), and **how much data per task** (input or shuffle bytes / tasks). Most performance problems are one of these being badly off.
 
 ---
-
-# Core concepts
 
 ## 1. What is Apache Spark
 
@@ -79,6 +83,18 @@ Spark is a **unified, in-memory-capable, distributed compute engine** with libra
 - Feature engineering and distributed ML (MLlib, pandas UDFs, `TorchDistributor`).
 - Graph and geospatial extensions (GraphFrames, Apache Sedona).
 
+### Choosing Spark (or not)
+
+The honest question is "does this workload need more than one machine?" Spark pays a fixed tax: JVM start-up, task scheduling (milliseconds per task), serialization, and shuffle over the network. That tax is negligible on a 2 TB join and dominant on a 2 GB CSV. A useful rule:
+
+| Data touched per run | Typical best tool | Why |
+|----------------------|-------------------|-----|
+| Fits comfortably in one machine's RAM (up to tens of GB) | DuckDB, Polars, pandas | No network, no scheduling overhead, vectorised single-process engines |
+| Hundreds of GB to PB, or must scale with growth | Spark / Databricks | Horizontal scale, fault tolerance, one engine for batch + streaming |
+| Point lookups, sub-10 ms latency | OLTP DB, key-value store, cache | Spark is a scan engine, not an index-serving system |
+
+In production you often see both: Spark builds the curated tables, and small downstream consumers read them with a lighter engine.
+
 ---
 
 ## 2. Spark architecture overview
@@ -103,6 +119,29 @@ Spark is a **unified, in-memory-capable, distributed compute engine** with libra
            ^                                     |
            |   shuffle fetch (executor <-> executor, via ESS or direct)
 ```
+
+The same picture as a flow (who talks to whom):
+
+```mermaid
+flowchart TB
+    D["Driver: SparkSession, Catalyst, DAGScheduler, TaskScheduler"]
+    CM["Cluster manager (YARN / K8s / Standalone / Databricks)"]
+    E1["Executor 1: task slots + BlockManager"]
+    E2["Executor 2: task slots + BlockManager"]
+    S[("Storage: S3 / ADLS / HDFS / Delta")]
+    D -->|"1. request resources"| CM
+    CM -->|"2. launch JVMs"| E1
+    CM -->|"2. launch JVMs"| E2
+    D -->|"3. send tasks"| E1
+    D -->|"3. send tasks"| E2
+    E1 <-->|"shuffle blocks"| E2
+    E1 --> S
+    E2 --> S
+    E1 -->|"status, small results"| D
+    E2 -->|"status, small results"| D
+```
+
+**Why the split matters.** The driver is a single process that does all the *thinking* (planning, scheduling, tracking metadata), while executors do the *work*. That asymmetry explains two classes of production failures: anything that funnels data into one place (`collect`, `toPandas`, a huge broadcast, listing millions of files) breaks the driver; anything that makes one partition much bigger than the rest (skew) breaks a single executor task. Scaling out executors fixes neither.
 
 ### The three roles
 
@@ -143,6 +182,28 @@ Key sizing configs (names are exact):
 | `spark.dynamicAllocation.enabled` | false (open source) | Databricks uses its own autoscaling instead |
 
 **Rule of thumb:** 4-5 cores per executor (HDFS client throughput and GC), heap 8-32 GB, avoid >32 GB heaps (compressed oops lose benefit around 32 GB). On Databricks you typically choose one executor per worker node, so "executor size = node size".
+
+#### Worked sizing example (YARN, OSS Spark)
+
+Ten worker nodes, each 16 cores and 64 GB RAM. Leave 1 core and ~4 GB per node for the OS and NodeManager:
+
+```text
+usable per node      = 15 cores, ~60 GB
+executor cores       = 5            -> 3 executors per node
+memory per executor  = 60 / 3 = 20 GB container
+  overhead (10%)     ~ 2 GB          -> spark.executor.memory ~ 18g
+executors total      = 10 x 3 = 30 (minus 1 if the AM / driver needs a slot in cluster mode)
+task slots           = 30 x 5 = 150
+```
+
+```bash
+spark-submit --master yarn --deploy-mode cluster \
+  --num-executors 29 --executor-cores 5 --executor-memory 18g \
+  --conf spark.executor.memoryOverhead=2g \
+  app.py
+```
+
+Why not one fat executor per node (15 cores, 58 GB)? GC pauses grow with heap size, and many threads contending for one HDFS client hurt throughput. Why not 15 one-core executors? You lose the ability to share broadcast variables and cached blocks between tasks in one JVM, and per-JVM overhead is multiplied. For PySpark-heavy jobs (pandas UDFs, `applyInPandas`), give more `memoryOverhead`, because Python worker memory is not part of the JVM heap.
 
 ### Components inside the driver (order of a SQL query)
 
@@ -213,9 +274,15 @@ bad = words.map(lambda w: (w, 1)).groupByKey().mapValues(sum)
 # GOOD: reduceByKey does a map-side combine before shuffle
 good = words.map(lambda w: (w, 1)).reduceByKey(lambda a, b: a + b)
 
-print(good.collect())                 # action: triggers job
-print(good.toDebugString().decode())  # lineage with shuffle boundary
+print(sorted(good.collect()))         # action: triggers job (sorted: order is not guaranteed)
+print(good.toDebugString().decode())  # lineage with shuffle boundary (PySpark returns bytes)
 ```
+
+```text
+[('delta', 2), ('photon', 1), ('spark', 3)]
+```
+
+Why `reduceByKey` wins: it runs the reduce function *inside each map task first* (a combiner), so a partition holding a million `("spark", 1)` pairs ships a single `("spark", 1000000)` across the network. `groupByKey` ships every pair and then builds a full in-memory list per key on the reducer. Same answer, very different shuffle bytes, and only the second one can OOM on a hot key. The DataFrame `groupBy().agg()` does the equivalent partial aggregation automatically (you will see `HashAggregate` twice in the plan).
 
 Sample `toDebugString` shape (indentation = stage boundary):
 
@@ -252,13 +319,47 @@ rdd.count()                                  # first action materialises cache
 rdd.unpersist()
 ```
 
-Note: for PySpark RDDs, data is stored as pickled bytes (serialised), so `MEMORY_ONLY` is effectively serialised already. For DataFrames, `df.cache()` defaults to `MEMORY_AND_DISK` (deserialised columnar in-memory form for the in-memory relation; changed to this in Spark 2.x/3.x).
+Note: for PySpark RDDs, data is stored as pickled bytes (serialised), so `MEMORY_ONLY` is effectively serialised already. For DataFrames, `df.cache()` uses a memory-and-disk level (shown as `MEMORY_AND_DISK_DESER` in recent PySpark) and stores the data in Spark's compressed columnar in-memory format, which is far more compact than cached Java objects or pickled rows.
 
-### When to use RDDs in 2025
+### Lineage is the fault-tolerance mechanism
 
-- Almost never for new code on structured data: you lose Catalyst, Tungsten, columnar I/O and AQE.
+The key idea from the RDD paper: instead of replicating every intermediate dataset (expensive: network and storage on every write), remember *how* each partition was derived. When an executor dies, the scheduler re-runs only the tasks needed to rebuild the lost partitions from their parents, and if a parent was shuffle output that also died, it re-runs that map stage too. Consequences you see in production:
+
+- Recovery cost grows with lineage depth. A 300-step iterative plan that loses a partition may recompute a lot; `checkpoint()` truncates lineage by writing to reliable storage.
+- Recomputation must reproduce the same data. Non-deterministic expressions (`rand()` without a seed, `uuid()`, reading a source that changed) break this assumption, which is why Spark tracks "indeterminate" stages and may re-run all downstream work.
+- Shuffle files are the implicit checkpoints between stages. Losing them (spot reclaim, executor decommission without migration) is the most expensive kind of failure.
+
+### When to use RDDs today
+
+- Almost never for new code on structured data: you lose Catalyst, Tungsten, columnar I/O and AQE. An RDD lambda is a black box to the optimizer: it cannot push a filter past it, prune columns, or pick a join strategy.
 - Legitimate uses: custom partitioning logic (`partitionBy` with custom function), low-level control (`mapPartitions` with per-partition resources like DB connections), unstructured/binary data, legacy GraphX.
 - **Not available** on Spark Connect and Databricks serverless/shared (standard access mode) compute: `spark.sparkContext` is restricted and the RDD API raises `[JVM_ATTRIBUTE_NOT_SUPPORTED]` or similar errors. Prefer DataFrame, `mapInPandas`, `mapInArrow` or `applyInPandas`.
+
+The usual reason people reach for `mapPartitions` is "set up something expensive once per partition". `mapInPandas` gives the same shape on the DataFrame API and works on Spark Connect:
+
+```python
+from typing import Iterator
+import pandas as pd
+
+def enrich(batches: Iterator[pd.DataFrame]) -> Iterator[pd.DataFrame]:
+    lookup = {"EU": 0.2, "US": 0.0}          # stand-in for an expensive client/model, built once per task
+    for pdf in batches:                      # Arrow batches, not single rows
+        pdf["tax_rate"] = pdf["region"].map(lookup).fillna(0.0)
+        yield pdf
+
+df = spark.createDataFrame([(1, "EU"), (2, "US"), (3, "APAC")], "id INT, region STRING")
+df.mapInPandas(enrich, schema="id INT, region STRING, tax_rate DOUBLE").orderBy("id").show()
+```
+
+```text
++---+------+--------+
+| id|region|tax_rate|
++---+------+--------+
+|  1|    EU|     0.2|
+|  2|    US|     0.0|
+|  3|  APAC|     0.0|
++---+------+--------+
+```
 
 ### Pair-RDD gotchas
 
@@ -284,6 +385,8 @@ Note: for PySpark RDDs, data is stored as pickled bytes (serialised), so `MEMORY
 | RDD DAG | RDDs + dependencies generated by the physical plan's `execute()` | `WholeStageCodegen` etc. | Jobs tab DAG viz |
 
 ```python
+from pyspark.sql import functions as F
+
 df = (spark.range(0, 10_000_000)
         .withColumn("k", F.col("id") % 100)
         .filter("k < 10")
@@ -305,6 +408,8 @@ AdaptiveSparkPlan (7)
 
 `Exchange` operators are inserted by the `EnsureRequirements` rule wherever a child's output partitioning/ordering does not satisfy the parent's required distribution (`ClusteredDistribution`, `OrderedDistribution`, `BroadcastDistribution`). **Every `Exchange` is a stage boundary** (shuffle exchange), while `BroadcastExchange` creates a separate broadcast job/stage whose result is shipped to executors.
 
+**How to read it.** Plans print bottom-up: data flows from `Range` (the leaf) to the root. Notice there are two `HashAggregate` nodes. The lower one is a *partial* aggregate that runs before the shuffle and reduces each task's rows to at most 10 (one per `k`); the upper one merges those partial counts after the shuffle. This is the DataFrame equivalent of `reduceByKey`'s map-side combine and it is why `groupBy().count()` shuffles kilobytes, not the 10 million input rows. Partial aggregation only shrinks data when keys repeat within a task; on a near-unique key (for example `groupBy("order_id")`) both aggregates do work and the shuffle is roughly as large as the input.
+
 ### From plan to stages
 
 ```
@@ -323,9 +428,20 @@ AdaptiveSparkPlan (7)
    ResultStage tasks fetch blocks and compute the final result
 ```
 
+```mermaid
+flowchart LR
+    subgraph S0["Stage 0: ShuffleMapStage"]
+        R["Scan / Range"] --> F1["Filter"] --> P["Project"] --> HA1["Partial HashAggregate"]
+    end
+    subgraph S1["Stage 1: ResultStage"]
+        HA2["Final HashAggregate"] --> OUT["Return to driver"]
+    end
+    HA1 -->|"Exchange: shuffle files on local disk"| HA2
+```
+
 - **ShuffleMapStage**: output = shuffle map files; its tasks are `ShuffleMapTask`.
 - **ResultStage**: computes the action's final result; tasks are `ResultTask`.
-- Stages whose shuffle output already exists (from a previous job in the same app) are **skipped** (greyed "skipped" stage in the UI): the shuffle files act as an implicit cache.
+- Stages whose shuffle output already exists (from a previous job in the same app, for the *same* shuffle dependency) are **skipped** (greyed "skipped" stage in the UI): the shuffle files act as an implicit cache. This happens when a later job reuses the same RDD or the same executed physical plan (for example calling `collect()` or `show()` again on the same DataFrame object). It usually does *not* happen for `df.count()` twice, because each `count()` wraps the plan in a new aggregate and plans a fresh shuffle.
 - A stage = a maximal pipeline of narrow transformations. A task = one stage applied to one partition.
 
 ### Tasks and partitions
@@ -339,6 +455,28 @@ number of tasks in stage = number of partitions of the stage's final RDD
 
 DataFrame file-scan partitioning: `spark.sql.files.maxPartitionBytes` (128 MiB), `spark.sql.files.openCostInBytes` (4 MiB, penalty added per file so tiny files are packed together), `spark.sql.files.minPartitionNum` (defaults to `spark.default.parallelism`-derived). Split size = `min(maxPartitionBytes, max(openCostInBytes, totalBytes / minPartitionNum))`.
 
+You can check partition counts directly. On a 4-core local session:
+
+```python
+from pyspark.sql import functions as F
+
+spark.conf.set("spark.sql.adaptive.enabled", "false")      # see the raw setting, not AQE's coalescing
+spark.conf.set("spark.sql.shuffle.partitions", "200")
+
+df = spark.range(0, 1_000_000)                             # splits = defaultParallelism
+print(df.rdd.getNumPartitions())                            # 4 on local[4]
+
+agg = df.groupBy((F.col("id") % 10).alias("k")).count()
+print(agg.rdd.getNumPartitions())                           # 200: post-shuffle = shuffle.partitions
+
+spark.conf.set("spark.sql.adaptive.enabled", "true")
+agg2 = df.groupBy((F.col("id") % 10).alias("k")).count()
+agg2.collect()                                              # in the SQL tab, AQEShuffleRead shows the
+                                                            # 200 tiny partitions coalesced into 1 or a few
+```
+
+The AQE case is the reason "200 partitions" advice from older blogs is less important today: AQE measures real shuffle sizes after the map stage and merges small partitions before the reduce stage starts.
+
 ---
 
 ## 5. Lazy evaluation
@@ -350,6 +488,32 @@ Spark records **what** to compute (a plan) when you call transformations, and on
 3. **Fault tolerance**: the plan *is* the lineage.
 4. **Avoiding work**: `df.limit(10).show()` reads only as many partitions as needed (an incremental `take` scan: 1 partition, then x4 growth controlled by `spark.sql.limit.scaleUpFactor`, default 4).
 
+You can watch benefit 1 happen. The filter is written *after* the column selection in code, yet the optimizer moves it into the file scan:
+
+```python
+from pyspark.sql import functions as F
+
+(spark.range(0, 1000)
+      .select("id", (F.col("id") % 7).alias("bucket"), F.lit("x").alias("pad"))
+      .write.mode("overwrite").parquet("/tmp/lazy_demo"))
+
+q = (spark.read.parquet("/tmp/lazy_demo")
+          .select("id", "bucket")              # column pruning: 'pad' is never read
+          .filter(F.col("bucket") == 3))       # predicate pushed into the Parquet reader
+
+q.explain()
+```
+
+```text
+== Physical Plan ==
+*(1) Filter (isnotnull(bucket#1L) AND (bucket#1L = 3))
++- *(1) ColumnarToRow
+   +- FileScan parquet [id#0L,bucket#1L] ... PushedFilters: [IsNotNull(bucket), EqualTo(bucket,3)],
+      ReadSchema: struct<id:bigint,bucket:bigint>
+```
+
+(Attribute ids such as `#1L` and the exact formatting vary between versions.) `ReadSchema` lists only two columns and `PushedFilters` shows the predicate handed to the reader, which uses Parquet row-group statistics to skip data. An eager engine executing line by line could not do this, because it would have materialised all three columns before it ever saw the filter.
+
 ### What triggers computation
 
 | Triggers a job | Does NOT trigger a job (usually) |
@@ -360,7 +524,8 @@ Spark records **what** to compute (a plan) when you call transformations, and on
 | `sortByKey`/`orderBy` range partitioning: sampling job | `broadcast(df)` hint |
 | `spark.read.csv(..., inferSchema=True)`: a full extra scan | `spark.read.parquet(path)`: reads footers only (a small job in some cases) |
 | `spark.read.json(path)` without schema: schema inference scan | |
-| `cache()` followed by an action: that action materialises | `checkpoint(eager=True)` actually triggers immediately |
+| `cache()` followed by an action: that action materialises | `df.checkpoint(eager=False)` / `localCheckpoint(eager=False)` |
+| `df.checkpoint()` / `df.localCheckpoint()` (eager by default) | |
 
 **Hidden eager behaviours (frequent exam/interview traps):**
 
@@ -392,7 +557,14 @@ df.count()   # JOB 4 served from cache (InMemoryTableScan)
 ### Laziness pitfalls
 
 - **Non-determinism + recompute**: `F.rand()`, `current_timestamp()`, `monotonically_increasing_id()`, `uuid()` evaluated again each action unless cached/checkpointed/written. Two actions can see different values; retried tasks can produce different data (the infamous "non-deterministic shuffle + retry = duplicated/missing rows" class of bugs). `.cache()` is not a guarantee (blocks can be evicted and recomputed); write to storage or checkpoint for stability.
-- **Python closures bind late**: a lambda or UDF captures variables by reference and is pickled when the job is submitted (at the action), not when you defined it. Redefining a captured variable between definition and action, for example a loop variable, changes the result (the classic Python late-binding trap). Bind values explicitly with default arguments or `functools.partial`.
+- **Python closures bind late**: a lambda captures variables by reference, and Spark pickles it later than you wrote it (RDD functions typically when the first action builds the job; DataFrame UDFs when the UDF is applied to a column). Lambdas created in a loop therefore often all see the loop variable's *last* value (the classic Python late-binding trap). Bind values explicitly with default arguments or `functools.partial`:
+
+```python
+rdd = sc.parallelize([1, 2, 3])
+bad  = [rdd.map(lambda x: x * k) for k in (10, 100)]          # both may use k = 100
+good = [rdd.map(lambda x, k=k: x * k) for k in (10, 100)]     # k frozen per lambda
+print([r.collect() for r in good])                             # [[10, 20, 30], [100, 200, 300]]
+```
 - **Accumulators in transformations** can double-count on retry/recompute; only reliable inside actions (`foreach`).
 - **Long lineages**: iterative loops (`for i in range(500): df = df.withColumn(...)` or `df = df.union(...)`) grow the logical plan; analysis time explodes (driver-bound), StackOverflow occurs. Break lineage with `df.checkpoint()`, `localCheckpoint()`, or writing/reading, or use `select` with one list of columns instead of repeated `withColumn` (and note `withColumns` in 3.3+).
 
@@ -421,13 +593,16 @@ df = df.select("*", *[F.trim(F.col(c)).alias(c + "_clean") for c in cols])
 | **Task slot** | One unit of parallelism on an executor: `executor.cores / task.cpus` | Configuration |
 | **Wave** | A round of tasks fitting the slots: `ceil(tasks / slots)` | Emergent |
 
-```
-Application
- +- Job 0 (action: df.count())
- |   +- Stage 0 (ShuffleMapStage)  tasks 0..199  -> write shuffle files
- |   +- Stage 1 (ResultStage)      tasks 0..199  -> read shuffle, return count
- +- Job 1 (action: df.write.parquet)
-     +- Stage 2 ... (Stage 0's shuffle output reused if same shuffle id -> "skipped")
+```text
+Application  (agg = df.groupBy("k").agg(...))
+ +- Job 0 (action: agg.collect())
+ |   +- Stage 0 (ShuffleMapStage)  one task per input split -> write shuffle files
+ |   +- Stage 1 (ResultStage)      tasks 0..199            -> read shuffle, return rows
+ +- Job 1 (action: agg.collect() again, same DataFrame object)
+ |   +- Stage 2 (skipped: same shuffle as Stage 0 already on disk)
+ |   +- Stage 3 (ResultStage)      tasks 0..199
+ +- Job 2 (action: agg.write.parquet(...))
+     +- new plan -> new shuffle -> Stage 4 (map) + Stage 5 (result), nothing skipped
 ```
 
 One SQL query can produce **multiple jobs**: broadcast exchange builds (a job), AQE re-optimisation stages (each query stage materialisation is its own job), `sort` sampling, schema inference, `Delta` log replay (job for checkpoint parquet), subquery evaluation.
@@ -439,6 +614,8 @@ cluster: 10 executors x 8 cores = 80 slots, spark.task.cpus=1
 stage with 200 tasks => 200/80 = 2.5 => 3 waves; the last wave is only 40 % utilised.
 Guideline: partitions = 2-4 x total slots (and 100-200 MB per shuffle partition target).
 ```
+
+Why "2-4x slots" and not exactly "= slots"? With exactly one wave, a single slow task (bad node, slightly bigger partition) leaves every other core idle until it finishes. Several smaller waves let fast slots pick up more work, so stragglers cost less. Too many partitions swings the other way: each task carries fixed overhead (scheduling, deserialising the task, opening files, writing a shuffle file per reducer), and with tasks of a few tens of milliseconds that overhead becomes the runtime. Partition *size* is the better target; the count follows from data volume.
 
 ### Task lifecycle
 
@@ -460,9 +637,31 @@ TaskSetManager --(offer: executor, locality level)--> Executor.launchTask
 - Across jobs in the *same* SparkContext: `spark.scheduler.mode` = `FIFO` (default) or `FAIR` with pools. Threads submitting jobs concurrently (e.g. `ThreadPoolExecutor` calling actions) run in parallel; a single thread's actions are sequential.
 - Across applications: the cluster manager decides (YARN queues, K8s quotas, standalone `spark.cores.max`).
 
+A common production use: a driver that loads many small, independent tables one after another wastes most of the cluster, because each job only has a few tasks. Submitting the actions from threads lets the scheduler overlap them:
+
+```python
+from concurrent.futures import ThreadPoolExecutor
+
+tables = ["bronze.orders", "bronze.customers", "bronze.products", "bronze.returns"]
+
+def load(name: str) -> int:
+    spark.sparkContext.setJobDescription(f"load {name}")   # readable label in the Jobs tab
+    df = spark.read.table(name)
+    df.write.mode("overwrite").saveAsTable(name.replace("bronze.", "silver."))
+    return df.count()
+
+with ThreadPoolExecutor(max_workers=4) as pool:
+    for name, n in zip(tables, pool.map(load, tables)):
+        print(name, n)
+```
+
+With `FIFO`, the first job submitted still gets priority for free slots; with `FAIR` (plus pools set via `sc.setLocalProperty("spark.scheduler.pool", ...)`) slots are shared more evenly, which matters when one thread runs a huge job and others run small ones. On Spark Connect / Databricks serverless, `sparkContext` is unavailable; drop the `setJobDescription` line and the threading pattern still works.
+
 ### Shuffle mechanics (brief; see Module 05)
 
-Map side: each task writes one sorted data file + index file (`SortShuffleManager`; the only manager since 2.0). Reduce side: tasks fetch their byte range from every map output via the block transfer service (or an external shuffle service). Key configs: `spark.shuffle.compress` (true), `spark.shuffle.spill.compress` (true), `spark.reducer.maxSizeInFlight` (48m), `spark.shuffle.file.buffer` (32k), `spark.sql.shuffle.partitions` (200).
+Map side: each task writes one sorted data file + index file (`SortShuffleManager`; the only manager since 2.0). Reduce side: tasks fetch their byte range from every map output via the block transfer service (or an external shuffle service). Key configs: `spark.shuffle.compress` (true), `spark.shuffle.spill.compress` (true), `spark.reducer.maxSizeInFlight` (48m), `spark.shuffle.file.buffer` (32k), `spark.sql.shuffle.partitions` (200). Full treatment in [Module 05 — Performance Tuning](05-performance-tuning.md); scheduler and memory internals in [Module 15 — Advanced Spark Internals](15-advanced-spark-internals.md).
+
+Why shuffles dominate cost: every map task writes its output partitioned by reducer to local disk, and every reducer then fetches a slice from *every* map task, so the work is roughly M x R small network reads plus serialisation and compression on both sides. Shuffle is also where most failures land (lost executors, fetch failures, skew), so "how many shuffles does this plan have and how big are they?" is the first question when tuning.
 
 ---
 
@@ -524,11 +723,11 @@ spark-submit \
 ```
 
 - `local://` scheme = file already inside the image; `file://` and `--files` are uploaded via a staging location (requires `spark.kubernetes.file.upload.path`).
-- Executors are pods; a pod OOMKilled (exit 137) is the K8s analogue of YARN container kill; raise memoryOverhead (`spark.kubernetes.memoryOverheadFactor` default 0.1 for JVM, **0.4 for non-JVM jobs** i.e. PySpark/R).
+- Executors are pods; a pod OOMKilled (exit 137) is the K8s analogue of YARN container kill; raise memoryOverhead (set `spark.executor.memoryOverhead` explicitly, or the factor: `spark.executor.memoryOverheadFactor` in 3.3+, which supersedes the older `spark.kubernetes.memoryOverheadFactor`; historically non-JVM jobs such as PySpark/R got a much larger default factor on K8s, so check the defaults for your version).
 - `spark.kubernetes.driver.pod.name` and `spark.kubernetes.executor.deleteOnTermination` (true) matter for debugging; set the latter false to keep failed pods' logs.
 - Spark 3.3+ supports pod templates (`spark.kubernetes.driver.podTemplateFile`), and Volcano/YuniKorn batch schedulers (3.3-3.4+). The Spark Kubernetes Operator (separate project) is also available.
 
-### Choosing
+### Choosing a cluster manager
 
 ```
 Need Hadoop ecosystem, Kerberos, existing queues        -> YARN
@@ -547,7 +746,7 @@ Managed lakehouse, autoscaling, Photon, Unity Catalog   -> Databricks
 | Role | Connection to cluster; RDD API, broadcast, accumulators, config of the app | Unified entry point wrapping a SparkContext; DataFrame/SQL/Streaming/Catalog |
 | Count per JVM | Exactly **one** active | Many sessions can share one context |
 | State | Cluster-level (jars, files, scheduler) | Per-session: SQL confs, temp views, UDFs, current database |
-| Older entry points subsumed | | `SQLContext`, `HiveContext` (see Module 03) |
+| Older entry points subsumed | | `SQLContext`, `HiveContext` (see [Module 03](03-spark-sql.md)) |
 
 ```python
 from pyspark.sql import SparkSession
@@ -585,9 +784,28 @@ sc.setJobGroup("nightly-etl", "load dim_customer", interruptOnCancel=True)
 sc.setLocalProperty("spark.scheduler.pool", "etl_pool")   # FAIR scheduling pool for this thread
 sc.addPyFile("deps.zip")
 b = sc.broadcast({"a": 1})
-acc = sc.longAccumulator("bad_rows")
+acc = sc.accumulator(0)            # PySpark API; Scala uses sc.longAccumulator("bad_rows")
 print(sc.applicationId, sc.uiWebUrl, sc.defaultParallelism)
 ```
+
+### Classic session vs Spark Connect session
+
+```python
+from pyspark.sql import SparkSession
+
+# Classic: driver JVM lives in this process (or this cluster's driver node)
+classic = SparkSession.builder.master("local[2]").getOrCreate()
+print(type(classic).__module__)          # pyspark.sql.session
+
+# Connect: this process is only a client; the driver runs behind the endpoint
+# (requires a running Spark Connect server, e.g. sbin/start-connect-server.sh)
+remote = SparkSession.builder.remote("sc://localhost:15002").getOrCreate()
+print(type(remote).__module__)           # pyspark.sql.connect.session
+remote.range(5).count()                  # plan sent over gRPC, result streamed back as Arrow
+# remote.sparkContext                    # raises: not supported in Spark Connect
+```
+
+The design reason for Spark Connect: in classic mode user code shares a JVM with the driver, so a client bug (or a malicious user on a shared cluster) can crash or inspect everyone's driver, and the client must match the server's Spark version exactly. Connect decouples them: the client sends unresolved logical plans, the server analyses and runs them. That is also why everything that needs the JVM directly (`sparkContext`, RDDs, `_jvm`) disappears.
 
 ---
 
@@ -621,14 +839,32 @@ CLIENT MODE                                CLUSTER MODE
 | Resources for driver | Local machine (`--driver-memory` still applies to local JVM) | Cluster allocates (`--driver-cores`, `--driver-memory`) |
 
 ```bash
-# Production batch
+# Production batch (waitAppCompletion=false: the client returns right after submission)
 spark-submit --master yarn --deploy-mode cluster \
   --driver-memory 8g --driver-cores 2 \
-  --conf spark.yarn.submit.waitAppCompletion=false \     # don't hold the client
+  --conf spark.yarn.submit.waitAppCompletion=false \
   s3://bucket/jobs/etl.py --date 2025-01-31
 
 # Interactive
 pyspark --master yarn --deploy-mode client
+```
+
+**How to choose.** The deciding question is "where should the single most fragile, chattiest process live?" The driver exchanges messages with every executor for the whole run (task launches, heartbeats, status, results, broadcast pieces). Put it next to the executors (cluster mode) for anything unattended; put it next to a human (client mode) only when someone needs an interactive prompt, and accept that the network path from executors back to that machine is now on the critical path.
+
+```mermaid
+sequenceDiagram
+    participant U as spark-submit client
+    participant RM as Cluster manager
+    participant D as Driver
+    participant E as Executors
+    U->>RM: submit app (cluster mode)
+    RM->>D: start driver container
+    D->>RM: request executors
+    RM->>E: launch executors
+    E->>D: register, heartbeat
+    D->>E: tasks
+    E->>D: task status and results
+    D->>RM: application finished
 ```
 
 ### Databricks mapping
@@ -658,8 +894,8 @@ Default port 4040 on the driver (4041, 4042 ... if taken; `spark.ui.port`). Afte
 | **Stages** | Per-stage: tasks, input/output, shuffle read/write, spill (memory/disk), GC time. **Summary metrics quantiles** (min/25/median/75/max) across tasks reveal skew. Task table sorted by duration. |
 | **Storage** | Cached RDDs/DataFrames: storage level, fraction cached, size in memory/disk. Fraction < 100 % = eviction. |
 | **Environment** | Effective configs, classpath, system props: verify your config actually applied. |
-| **Executors** | Per-executor memory, disk, cores, active/failed tasks, GC time, shuffle I/O, thread dumps, flame graph (3.x+ on Databricks and OSS 3.5 feature `spark.ui.threadDump.flamegraphEnabled`), driver row included. |
-| **SQL / DataFrame** | One entry per query execution (Spark 4 labels per Spark Connect operation). Click for the physical-plan DAG annotated with metrics. |
+| **Executors** | Per-executor memory, disk, cores, active/failed tasks, GC time, shuffle I/O, thread dumps (recent versions also offer a flame-graph view), driver row included. |
+| **SQL / DataFrame** | One entry per query execution. Click for the physical-plan DAG annotated with metrics. |
 | **Structured Streaming** | Input rate, process rate, batch duration, state rows (when streaming queries are active). |
 | **JDBC/ODBC Server** | Thrift server sessions/queries. |
 
@@ -715,7 +951,7 @@ Log + UI hygiene: set `sc.setJobGroup(...)` / `setJobDescription(...)` so jobs a
 
 ---
 
-# Deep-dive Q&A
+## Deep-dive Q&A
 
 **Q1 (Intermediate). Why is Spark faster than MapReduce for a multi-stage pipeline, and is "it keeps data in memory" the right answer?**
 
@@ -723,7 +959,7 @@ Partly. The real reasons: (1) a general DAG replaces rigid map/reduce pairs, so 
 
 **Q2 (Intermediate). You call `df.count()` twice on an uncached DataFrame built from a Parquet read plus a groupBy. How many jobs, and could a stage be skipped?**
 
-Two jobs (one per action). The second job may show the shuffle-map stage as "skipped" because the `MapOutputTracker` still knows the shuffle files from job one (same `ShuffleDependency`), so only the final stage re-runs. The scan and partial aggregation are not recomputed in that case, but this is opportunistic reuse, not a cache: if the executor holding the files died or the dynamic allocation scaled it away without a shuffle service/tracking, stages re-run. With AQE the physical plan is re-created per action; reuse still works through `ReusedExchange`/shuffle ids in many cases but do not rely on it.
+At least two executions (one per action), and normally nothing is skipped: `count()` wraps the DataFrame in a new global aggregate, so each call is a new query that is planned from scratch with fresh shuffle dependencies, and the Parquet scan plus groupBy shuffle run twice. Stage skipping requires the *same* shuffle dependency to be reused, which happens when a later job reuses the same RDD or the same executed plan (for example `agg.collect()` twice on the same DataFrame object): the `MapOutputTracker` still knows where the map outputs are, so only the final stage re-runs. Even then it is opportunistic, not a cache: if the executor holding those shuffle files died or was scaled away without a shuffle service or shuffle tracking, the map stage re-runs. If you need reuse, `cache()` or write the result.
 
 **Q3 (Intermediate). What is the difference between a job, a stage and a task? How many of each does `spark.read.parquet(p).groupBy("a").count().write.parquet(o)` create?**
 
@@ -771,7 +1007,7 @@ SQL tab first for *where* time goes at operator level and which plan was chosen 
 
 **Q14 (Advanced). What is the 'speculative' interplay with non-idempotent side effects such as foreach writing to an external DB?**
 
-With `spark.speculation=true` (default false), slow tasks are duplicated; both may run `foreach` code, so side effects execute twice (the output committer protects only file outputs written through Hadoop committers). Retries have the same effect. Make sinks idempotent (upsert by key, transaction id from `TaskContext.get().partitionId()` plus batch id) or disable speculation for such jobs. Speculation parameters: `spark.speculation.interval` (100ms), `.multiplier` (1.5), `.quantile` (0.75).
+With `spark.speculation=true` (default false), slow tasks are duplicated; both may run `foreach` code, so side effects execute twice (the output committer protects only file outputs written through Hadoop committers). Retries have the same effect. Make sinks idempotent (upsert by key, transaction id from `TaskContext.get().partitionId()` plus batch id) or disable speculation for such jobs. Speculation is tuned with `spark.speculation.interval`, `spark.speculation.multiplier` (how many times slower than the median a task must be) and `spark.speculation.quantile` (fraction of tasks that must finish first); the defaults have changed across releases, so read them from the configuration page for your version.
 
 **Q15 (Intermediate). How does `local[*]` differ from a real cluster in terms of bugs that only show up at scale?**
 
@@ -785,9 +1021,9 @@ For file sources `FilePartition.maxSplitBytes` = `min(maxPartitionBytes (128 MiB
 
 Python lambdas on RDDs (and classic row-at-a-time Python UDFs) move each row JVM -> pickle -> Python worker -> pickle -> JVM, so serialisation dominates. DataFrame built-ins execute in JVM/Photon with no Python at all. Arrow-based paths (`mapInPandas`, `mapInArrow`, pandas UDFs, `applyInPandas`) move columnar batches (`spark.sql.execution.arrow.maxRecordsPerBatch` = 10000) so overhead amortises, typically several-fold faster than row UDFs, but still slower than native expressions, and each worker needs Python memory counted in overhead. Details in Module 03.
 
-# Worked examples
+## Worked examples
 
-## Example 1: Tracing a job through plans, stages and tasks
+### Example 1: Trace a job through plans and stages
 
 ```python
 from pyspark.sql import SparkSession, functions as F
@@ -816,7 +1052,7 @@ result.collect()
 What happens:
 
 1. Parsed/analyzed plans: `Aggregate -> Join -> Filter -> Project -> Range` resolved against generated attributes (`customer_id#12L`).
-2. Optimizer: `customers` side estimated at 1000 rows x 16 B << `spark.sql.autoBroadcastJoinThreshold` (10 MB) -> `BroadcastHashJoin`; filter pushed below join; `Project` pruning.
+2. Optimizer and planner: the `customers` side is estimated at roughly 1000 rows x a few dozen bytes, far below `spark.sql.autoBroadcastJoinThreshold` (10 MB), so the planner picks `BroadcastHashJoin`; the filter stays below the join (it can't be pushed into `Range`, and it depends on a non-deterministic `rand`, which limits reordering); unused columns such as `order_id` are pruned by `Project`.
 3. Physical plan (abridged):
 
 ```
@@ -835,14 +1071,16 @@ HashAggregate(keys=[region], functions=[sum(amount)])
 
 4. Execution: Job 0 (broadcast build: 4 tasks, result collected to driver and broadcast), Job 1 with Stage A (4 tasks, whole-stage-codegen over range->filter->join->partial agg, writes shuffle files) and Stage B (8 tasks, merges partial sums, `collect`). The Spark UI SQL tab shows `number of output rows` after the filter ~ 900k and the two-row result.
 
-Takeaways: the 4 scan tasks come from `Range splits=4` (= `local[4]` default parallelism); the 8 reduce tasks from `spark.sql.shuffle.partitions`; only one shuffle exists because the join was broadcast; with 2 regions, 6 of the 8 reduce tasks process no data (a hint that 8 is wasteful and AQE would coalesce them).
+Takeaways: the 4 scan tasks come from `Range splits=4` (= `local[4]` default parallelism); the 8 reduce tasks from `spark.sql.shuffle.partitions`; only one shuffle exists because the join was broadcast; with 2 regions, at least 6 of the 8 reduce tasks process no data (a hint that 8 is wasteful and AQE would coalesce them). The general lesson: the number of distinct grouping keys caps useful parallelism after a shuffle, no matter how many partitions you configure.
 
-## Example 2: Fixing a driver OOM and a long driver-side gap
+### Example 2: Fix a driver OOM and a driver-side gap
 
 Symptom: nightly job on Databricks fails with `java.lang.OutOfMemoryError` on the driver after "collect" in a step that builds a lookup dict from a 40M-row dimension; another step spends 6 minutes between jobs with zero tasks running.
 
 ```python
 # BEFORE
+from pyspark.sql import functions as F
+
 dim = spark.table("main.sales.dim_product")                     # 40M rows
 lookup = {r["sku"]: r["category"] for r in dim.collect()}        # driver OOM, slow
 events = spark.table("main.sales.events")
@@ -856,15 +1094,17 @@ out = events.withColumn("category", cat("sku"))
 Why it breaks: `collect()` serialises 40M rows to the driver (`spark.driver.maxResultSize` 1g default may abort first with `Total size of serialized results ... is bigger than`); the dict is pickled into the UDF closure and shipped with every task set.
 
 ```python
-# AFTER: let the engine join; hint broadcast only if the dim is actually small after pruning
-dim_slim = dim.select("sku", "category")
-out = events.join(F.broadcast(dim_slim), "sku", "left") if dim_slim.count() < 5_000_000 \
-      else events.join(dim_slim, "sku", "left")                   # SMJ; AQE may convert at runtime
+# AFTER: treat the lookup as data and let the engine join
+dim_slim = dim.select("sku", "category")                          # prune before joining
+out = events.join(dim_slim, "sku", "left")                        # planner/AQE pick the strategy
+
+# Only if you *know* the pruned dim is small (tens to a few hundred MB in memory):
+# out = events.join(F.broadcast(dim_slim), "sku", "left")
 ```
 
-Better still, remove the `count()` pre-check (it is an extra job) and let AQE (`spark.sql.adaptive.autoBroadcastJoinThreshold`, in 3.2+ falls back to `autoBroadcastJoinThreshold`) decide at runtime. The 6-minute gap was driver-side: Python loop building the dict plus `spark.read` over 80k tiny files listing from the driver. The listing shows as a gap in the Jobs timeline; fix by compacting files (`OPTIMIZE`) and using Delta (listing replaced by transaction log).
+Avoid deciding the strategy with a `dim_slim.count()` pre-check: it is an extra full job, and AQE already does this better by measuring the actual size of the join sides after their map stages finish and switching a planned sort-merge join to a broadcast join when one side turns out small (`spark.sql.adaptive.autoBroadcastJoinThreshold`, which defaults to the value of `spark.sql.autoBroadcastJoinThreshold`). The 6-minute gap was driver-side: Python loop building the dict plus `spark.read` over 80k tiny files listing from the driver. The listing shows as a gap in the Jobs timeline; fix by compacting files (`OPTIMIZE`) and using Delta (listing replaced by transaction log).
 
-## Example 3: Verifying lazy evaluation and caching with the UI
+### Example 3: Verify laziness and caching in the UI
 
 ```python
 import time
@@ -877,18 +1117,20 @@ df = (spark.range(0, 50_000_000)
 def timed(label, f):
     t = time.time(); r = f(); print(f"{label}: {time.time()-t:.2f}s"); return r
 
-timed("count #1", df.count)         # full job: Stage 0 shuffle map + Stage 1
-timed("count #2", df.count)         # stage 0 may appear "skipped" -> faster
+timed("count #1", df.count)           # full recompute: scan + aggregation shuffle
+timed("count #2", df.count)           # full recompute again: count() plans a new query
+timed("collect #1", df.collect)       # full recompute
+timed("collect #2", df.collect)       # same executed plan: map stage usually "skipped"
 df.cache()
-timed("cache materialise", df.count)
-timed("count #3 (cached)", df.count)  # InMemoryTableScan; no shuffle
-print(df.storageLevel)              # StorageLevel(True, True, False, True, 1)
+timed("cache materialise", df.count)  # computes once more and fills the cache
+timed("count #3 (cached)", df.count)  # InMemoryTableScan: the 50M-row aggregation is not redone
+print(df.storageLevel)                # e.g. StorageLevel(True, True, False, True, 1) = disk+memory, deserialized
 df.unpersist()
 ```
 
-In the UI: Jobs tab shows `count` jobs with stage 0 skipped on a repeat. Storage tab lists `InMemoryTableScan` with size ~ tens of KB (500 rows). After `unpersist()` the entry vanishes. Note the third count is fast because the cached relation is *post-aggregation*; caching high in the plan (after the expensive step, before fan-out) is what pays off.
+In the UI: the Jobs tab shows each `count` re-running the big stage, while the second `collect` shows the map stage as skipped. The Storage tab lists the cached relation with a size of tens of KB (500 rows). After `unpersist()` the entry vanishes. The cached count is fast because the cached relation is *post-aggregation*: caching after the expensive step and before the result is reused is what pays off. Caching the raw 50M-row input instead would cost memory and still redo the aggregation every time.
 
-# Cheat sheet
+## Cheat sheet
 
 | Area | Item | Value / Command |
 |------|------|-----------------|
@@ -918,7 +1160,7 @@ In the UI: Jobs tab shows `count` jobs with stage 0 skipped on a repeat. Storage
 | Deprecated | Mesos | Deprecated 3.2, removed 4.0 |
 | Deprecated | Standalone `start-slave.sh` | renamed `start-worker.sh` (3.1+) |
 
-# Quiz
+## Quiz
 
 **1.** Which component splits an RDD lineage into stages?
 A. TaskScheduler  B. DAGScheduler  C. SchedulerBackend  D. BlockManager
@@ -950,9 +1192,9 @@ A. `reduceByKey`  B. `groupByKey`  C. `coalesce(2)` (no shuffle)  D. `distinct`
 **10.** A single task takes 20x the median and shuffle read is 30x the median. Most likely cause?
 A. Network outage  B. Data skew on the key  C. Too many executors  D. Python version mismatch
 
-## Answers
+### Quiz answers
 
-<details>
+<details markdown="1">
 <summary>Show answers</summary>
 
 1. **B**. The DAGScheduler cuts the graph at shuffle dependencies and creates stages; TaskScheduler schedules task sets.
@@ -968,9 +1210,9 @@ A. Network outage  B. Data skew on the key  C. Too many executors  D. Python ver
 
 </details>
 
-# Scenario-based problems
+## Scenario-based problems
 
-## Scenario 1 (coding): A job that should be 50 tasks is running 40,000 tiny tasks
+### Scenario 1: Slow report over millions of small files
 
 **Situation.** A Databricks job reads `s3://lake/raw/clicks/` (Parquet, hive-partitioned by `dt` and `hour`, 3 years of data, 4.2 million files averaging 2 MB, 8 TB total). A daily report filters `dt = '2025-01-31'` and sums by `campaign_id`. It takes 45 minutes, 35 of which show no running tasks. The UI shows 40,000 tasks in the scan stage, each ~100 ms.
 
@@ -985,7 +1227,7 @@ report.write.mode("overwrite").saveAsTable("main.rpt.daily_clicks")
 
 **Task.** Diagnose why driver time is high and tasks are tiny, and rewrite for ~1 minute runtime without changing source data layout permanently (but you may add a pipeline step).
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 **Diagnosis.**
@@ -1019,7 +1261,7 @@ On OSS Spark also consider `spark.sql.files.maxPartitionBytes=256m` for the comp
 
 </details>
 
-## Scenario 2 (coding): Driver OOM from a "small" collect
+### Scenario 2: Driver OOM from a "small" collect
 
 **Situation.** An engineer builds a per-customer config dict for a mapping step: `cfg = {r.id: r.cfg for r in spark.table("main.core.customers").collect()}`. Customers grew from 50k to 60M rows (~25 GB). The cluster has a 16 GB driver and the job now dies with `OutOfMemoryError: Java heap space` / `Total size of serialized results ... is bigger than spark.driver.maxResultSize`. The mapping function is applied to a 2B-row fact table.
 
@@ -1039,7 +1281,7 @@ out = facts.withColumn("net", apply_udf("customer_id", "amount"))
 
 **Task.** Rewrite so nothing large is collected, no Python UDF is needed, and it scales. State what you would monitor.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 **Why it fails.** `collect()` pulls all 60M rows through the driver as pickled Rows (heap blowup plus `maxResultSize` cap), then the dict is pickled into every task closure (hundreds of MB to GB per task set, broadcast of a closure is not used for UDF closures that big). Then each row crosses JVM <-> Python.
@@ -1066,13 +1308,13 @@ out = (facts.join(customers, facts.customer_id == customers.id, "left")
 
 </details>
 
-## Scenario 3: Notebook works, `spark-submit` job fails with connection timeouts
+### Scenario 3: Client-mode submit times out over VPN
 
 **Situation.** A PySpark app runs on an on-prem Spark 3.5 standalone cluster. Developers run `spark-submit --deploy-mode client` from laptops over VPN; executors register and then tasks fail with `Connection timed out: /10.8.4.17:41233` and `Failed to connect to ...` for block manager traffic. Running the same command from an edge node works. 
 
 **Task.** Explain the cause and give two durable fixes.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 **Cause.** In client mode the driver lives on the laptop; executors must open connections *to* the driver (RPC on `spark.driver.port`, block-manager `spark.blockManager.port`, plus the file server for `--py-files`). The VPN gives the laptop a NATed/dynamic address advertised as `spark.driver.host`; random ephemeral ports are blocked by the corporate firewall. The edge node is in the same network segment so it works.
@@ -1094,13 +1336,13 @@ spark-submit --master spark://master:7077 --deploy-mode client \
 
 </details>
 
-## Scenario 4: Spot-instance executor loss causing repeated stage retries
+### Scenario 4: Spot executor loss and stage retries
 
 **Situation.** An AWS Databricks job on spot workers (8 of 32 nodes reclaimed on average per 3-hour run) shows `FetchFailedException`, stages re-run multiple times, and the job takes 3x the on-demand time. Shuffle sizes are ~4 TB. Cost savings are being eaten by retries.
 
 **Task.** Explain what is happening and recommend mitigations, with trade-offs.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 **What happens.** Shuffle map outputs live on executor local disks. When a spot node is reclaimed, its shuffle files vanish; downstream tasks get `FetchFailedException`; the DAGScheduler marks those map outputs lost and resubmits the *map tasks that produced them* (possibly the whole map stage if many executors vanish), which in turn may depend on earlier lost stages. Repeated reclamations during recompute cascade. Counting `spark.stage.maxConsecutiveAttempts` (4), the job can fail outright.
@@ -1117,13 +1359,13 @@ Trade-off summary: spot saves 60-80 % of instance cost but adds variance; the br
 
 </details>
 
-## Scenario 5: "My config isn't applied" in a shared notebook
+### Scenario 5: Config not applied in a shared notebook
 
 **Situation.** A data scientist sets `spark.conf.set("spark.executor.memory", "32g")` and `spark.conf.set("spark.sql.shuffle.partitions", 1000)` in a notebook, reruns a job, and sees no improvement for memory but a changed shuffle partition count. Another user on the same cluster says their `shuffle.partitions` is unchanged.
 
 **Task.** Explain both observations and the correct approach.
 
-<details>
+<details markdown="1">
 <summary>Solution</summary>
 
 - `spark.executor.memory` is a static, launch-time application setting. Executors already exist with their JVM heap, so setting it at runtime either raises `Cannot modify the value of a Spark config` or is silently ignored depending on platform. It must be set in the cluster configuration (Databricks: cluster Spark config / node type choice; OSS: `spark-submit --executor-memory` or `spark-defaults.conf`) before start.
@@ -1133,7 +1375,36 @@ Check effective values with `spark.sparkContext.getConf().getAll()` (static, cla
 
 </details>
 
-# References
+## Trace a shuffle through a slow task
+
+Suppose four map tasks each produce the same count of records. After a shuffle by customer, one reducer gets most records. In this simplified schedule each task handles one record per millisecond and all reducers run concurrently.
+
+```python
+from collections import Counter
+partitions = [0] * 90 + [1] * 4 + [2] * 3 + [3] * 3
+times = Counter(partitions)
+print(sum(times.values()) / 4, max(times.values()))
+```
+
+```text
+25.0 90
+```
+
+## Review questions
+
+**1. Why does the stage wait 90 ms when the mean is 25?**
+
+The next barrier needs all outputs. Three executors can sit idle while one finishes the dominant key.
+
+**2. Will doubling the partition count split that customer?**
+
+Equal keys still travel together. For an associative sum, first aggregate salted subkeys and then combine their partial sums.
+
+**3. Why might a second action repeat the shuffle work?**
+
+A lineage describes how to recompute results. Persist a reused intermediate and check actual materialization and eviction before assuming reuse.
+
+## References
 
 - Apache Spark documentation (overview, cluster overview, submitting applications, tuning, monitoring): https://spark.apache.org/docs/latest/
 - Cluster Mode Overview: https://spark.apache.org/docs/latest/cluster-overview.html

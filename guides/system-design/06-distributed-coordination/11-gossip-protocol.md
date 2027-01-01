@@ -112,6 +112,23 @@ while not converged(nodes, "config", 1):
 print(f"{N} nodes converged in {rounds} rounds (log2 N = {math.log2(N):.0f})")
 ```
 
+## Count unique gossip recipients
+
+Three informed nodes contact the same peer in one round. The system pays for three messages but only one new node learns the update. Model each round from the previous informed set.
+
+```python
+known = {0, 1, 2}
+for peers in [[3, 3, 3], [0, 4, 5, 6]]:
+    fresh = set(peers) - known
+    known.update(fresh)
+    print(len(peers), len(fresh))
+```
+
+```text
+3 1
+4 3
+```
+
 ## Common Interview Questions
 
 - **How does a gossip protocol work, and what guarantees does it provide?** Each node periodically selects a random peer and exchanges state. Through successive rounds, information spreads exponentially: after O(log N) rounds, all nodes have the information with high probability. Gossip provides eventual consistency (all nodes converge to the same state), probabilistic reliability (information reaches all nodes with very high probability but not absolute certainty), and scalability (per-node cost is constant). It does not provide strong consistency or real-time delivery guarantees.
@@ -131,6 +148,16 @@ print(f"{N} nodes converged in {rounds} rounds (log2 N = {math.log2(N):.0f})")
 - **HashiCorp Serf and Consul**: Serf implements the SWIM protocol for decentralized cluster membership and failure detection. Consul builds on Serf's gossip layer to provide service discovery, health checking, and key-value storage across data centers. Consul uses two separate gossip pools: a LAN pool for nodes within a data center (with faster convergence settings) and a WAN pool for cross-data-center communication (with settings tuned for higher latency). This layered approach demonstrates how gossip can be adapted for different network environments.
 
 - **Amazon DynamoDB**: DynamoDB's predecessor, Dynamo (as described in the 2007 paper), used a gossip protocol for membership and failure detection among storage nodes. Each node periodically reconciles its membership state with a random peer, and temporary failures are handled through hinted handoff while permanent failures trigger replica re-balancing. The gossip protocol allows the system to maintain a consistent view of the ring membership without requiring a centralized directory service.
+
+## Review questions
+
+**1. Why does dissemination slow near completion?**
+
+Random contacts increasingly reach peers that already know the update.
+
+**2. How can missed updates heal?**
+
+Periodically compare version summaries and request missing records from peers with newer state.
 
 ## Useful Links
 

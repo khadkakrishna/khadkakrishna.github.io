@@ -1,0 +1,626 @@
+{
+  "12": {
+    "intro": "A shopper has one registration and can place many orders. A primary key identifies a single row. A foreign key connects a basket to a registered shopper. Start with the keys before you count or join rows.",
+    "sections": [
+      {
+        "heading": "SQL Language Categories",
+        "table": {
+          "headers": [
+            "Category",
+            "Commands",
+            "Notes"
+          ],
+          "rows": [
+            [
+              "DDL — Data Definition",
+              "CREATE, ALTER, DROP, TRUNCATE, RENAME",
+              "Define schema structure"
+            ],
+            [
+              "DML — Data Manipulation",
+              "SELECT, INSERT, UPDATE, DELETE, MERGE",
+              "Work with row data"
+            ],
+            [
+              "DCL — Data Control",
+              "GRANT, REVOKE",
+              "Permissions & access"
+            ],
+            [
+              "TCL — Transaction Control",
+              "BEGIN, COMMIT, ROLLBACK, SAVEPOINT",
+              "Transaction boundaries"
+            ]
+          ]
+        }
+      },
+      {
+        "heading": "Constraints",
+        "items": [
+          "<code>PRIMARY KEY</code> — unique, non-NULL, one per table; auto-creates an index",
+          "<code>UNIQUE</code> — PostgreSQL permits multiple NULLs by default. NULL handling varies by database.",
+          "<code>NOT NULL</code> — rejects NULL values on INSERT/UPDATE",
+          "<code>FOREIGN KEY</code> — enforces referential integrity; value must exist in referenced table or be NULL",
+          "<code>CHECK (amount &gt;= 0)</code> rejects negative amounts. Add <code>NOT NULL</code> to reject missing values too.",
+          "<code>DEFAULT</code> — fallback value when none is supplied"
+        ]
+      },
+      {
+        "heading": "Keys & Normalization",
+        "items": [
+          "<b>Natural key</b>: meaningful business attribute (email, SSN) — can change",
+          "<b>Surrogate key</b>: system-generated, meaningless ID (auto-increment) — stable",
+          "A <b>composite key</b> uses more than one column to identify a row.",
+          "<b>1NF</b>: atomic values, no repeating groups",
+          "<b>2NF</b>: 1NF + no partial dependency on a composite key",
+          "<b>3NF</b>: 2NF + no transitive dependency (non-key columns depend only on the key)",
+          "In <b>BCNF</b>, the determinant of every nontrivial functional dependency is a superkey."
+        ]
+      },
+      {
+        "heading": "Views & Permissions",
+        "items": [
+          "<b>VIEW</b>: stored query; no data stored unless MATERIALIZED",
+          "<code>GRANT SELECT ON table TO user</code> — give permission",
+          "<code>REVOKE SELECT ON table FROM user</code> — remove permission",
+          "<code>GRANT ... WITH GRANT OPTION</code> — user can also grant others",
+          "Role-based access: <code>GRANT role TO user</code> for managing groups of permissions"
+        ]
+      },
+      {
+        "heading": "Reading a query",
+        "items": [
+          "Use <code>SELECT</code> for output columns, <code>FROM</code> for inputs and <code>WHERE</code> to filter rows. Parentheses make mixed <code>AND</code>, <code>OR</code> and <code>NOT</code> conditions unambiguous.",
+          "<code>BETWEEN</code> includes both endpoints. <code>IN</code> checks membership. <code>LIKE</code> matches a text pattern.",
+          "Use <code>ORDER BY</code> with a unique final key before <code>LIMIT</code> when exactly which rows you keep matters."
+        ]
+      }
+    ],
+    "snippet": "-- Check the relationship before joining to other tables.\nSELECT shopper_id, COUNT(*) AS checkouts\nFROM baskets\nGROUP BY shopper_id\nORDER BY shopper_id;\n-- Shopper 1 has three checkouts. Each has a different basket_id.",
+    "lesson": 102
+  },
+  "1": {
+    "intro": "Comparisons such as <code>discount = 0</code> can be true, false or unknown. Keep missing discounts separate from zero until you know which records belong in the denominator.",
+    "sections": [
+      {
+        "heading": "Core Rules",
+        "items": [
+          "Use <code>IS NULL</code> and <code>IS NOT NULL</code> to test for missing values. Even <code>NULL = NULL</code> is unknown.",
+          "Ordinary arithmetic propagates missing values. Both <code>5 + NULL</code> and <code>NULL * 0</code> return NULL.",
+          "Negating an unknown condition leaves it unknown.",
+          "<code>NULL OR TRUE</code> is true. <code>NULL AND FALSE</code> is false.",
+          "<code>NULL OR FALSE</code> and <code>NULL AND TRUE</code> both stay unknown.",
+          "Only true conditions survive <code>WHERE</code> and <code>HAVING</code>. A searched <code>CASE</code> also skips unknown conditions."
+        ]
+      },
+      {
+        "heading": "Dangerous Patterns",
+        "items": [
+          "A NULL in a scalar <code>NOT IN</code> list leaves nonmatches unknown. Use <code>NOT EXISTS</code> when you mean “there is no matching row”.",
+          "<code>WHERE col != 'x'</code> excludes NULL rows — add <code>OR col IS NULL</code> if needed",
+          "<code>COUNT(col)</code> skips NULLs; <code>COUNT(*)</code> counts every row",
+          "<code>DISTINCT</code> treats NULLs as equal: two NULLs collapse to one in result set",
+          "Aggregates (SUM, AVG, MIN, MAX) ignore NULLs; only <code>COUNT(*)</code> counts them"
+        ]
+      },
+      {
+        "heading": "Useful Functions",
+        "items": [
+          "<code>COALESCE(a, b, c)</code> → first non-NULL value in the list",
+          "<code>NULLIF(a, b)</code> → NULL if a = b, else a (classic divide-by-zero guard)",
+          "<code>IS NOT DISTINCT FROM</code> → NULL-safe equality: <code>NULL IS NOT DISTINCT FROM NULL</code> = TRUE",
+          "PostgreSQL: <code>ORDER BY col DESC NULLS LAST</code> to control NULL sort position"
+        ]
+      }
+    ],
+    "snippet": "SELECT COUNT(*) AS receipts,\n       COUNT(discount) AS recorded,\n       COUNT(*) FILTER (WHERE discount = 0) AS no_discount,\n       COUNT(*) FILTER (WHERE discount IS NULL) AS missing\nFROM baskets\nWHERE status = 'paid';\n-- 9 receipts, 6 recorded, 3 zero, 3 missing.",
+    "lesson": 209
+  },
+  "13": {
+    "intro": "Normalize text before comparing or grouping when case and surrounding spaces are irrelevant. Test your rule on a few raw values first. In the sample, the first email has both mixed case and stray spaces.",
+    "sections": [
+      {
+        "heading": "Length & Case",
+        "items": [
+          "<code>LENGTH(s)</code> / <code>CHAR_LENGTH(s)</code> — character count (multibyte-aware in PostgreSQL)",
+          "<code>OCTET_LENGTH(s)</code> — byte count (differs for multi-byte UTF-8 chars)",
+          "<code>UPPER(s)</code> / <code>LOWER(s)</code> — uppercase / lowercase",
+          "<code>INITCAP(s)</code> — capitalizes first letter of each word (PostgreSQL/Oracle)",
+          "SQL Server: <code>LEN(s)</code> excludes trailing spaces; <code>DATALENGTH(s)</code> counts bytes"
+        ]
+      },
+      {
+        "heading": "Extraction & Search",
+        "items": [
+          "<code>SUBSTRING(s, start, length)</code> — 1-indexed in SQL",
+          "<code>LEFT(s, n)</code> / <code>RIGHT(s, n)</code> — first/last n characters",
+          "<code>POSITION('sub' IN s)</code> / <code>CHARINDEX('sub', s)</code> (SQL Server) — find position of substring; 0 if not found",
+          "<code>STRPOS(s, 'sub')</code> — PostgreSQL shorthand for POSITION",
+          "<code>SPLIT_PART(s, delimiter, n)</code> — PostgreSQL; returns the nth field after splitting"
+        ]
+      },
+      {
+        "heading": "Transformation",
+        "items": [
+          "PostgreSQL <code>CONCAT(a, b)</code> skips NULL arguments. Check the dialect when moving this expression between databases.",
+          "<code>a || b</code> — concatenation operator; returns NULL if either operand is NULL (standard SQL)",
+          "<code>TRIM([LEADING|TRAILING|BOTH] chars FROM s)</code> — removes chars from edges",
+          "<code>LPAD(s, width, pad)</code> / <code>RPAD(s, width, pad)</code> — pad to fixed width",
+          "<code>REPLACE(s, from, to)</code> — replace all occurrences of a substring",
+          "<code>REGEXP_REPLACE(s, pattern, replacement)</code> — regex-based replace (PostgreSQL)"
+        ]
+      },
+      {
+        "heading": "Aggregation & Pattern Matching",
+        "items": [
+          "<code>STRING_AGG(col, sep)</code> (PG/SQL Server) / <code>GROUP_CONCAT(col SEPARATOR sep)</code> (MySQL) — concatenate group values",
+          "<code>LIKE</code> uses <code>%</code> for any number of characters and <code>_</code> for exactly one. A fixed prefix can support a B-tree range search with a compatible collation or operator class.",
+          "<code>SIMILAR TO</code> (PostgreSQL) — SQL-standard regex with limited syntax",
+          "PostgreSQL <code>~</code> finds a case-sensitive regular expression match anywhere in the string. Use anchors to match the whole value.",
+          "<code>ILIKE</code> (PostgreSQL) — case-insensitive LIKE",
+          "To search <code>%</code> literally: escape with <code>LIKE '50\\%' ESCAPE '\\'</code>"
+        ]
+      }
+    ],
+    "snippet": "SELECT shopper_id,\n       TRIM(email) AS cleaned,\n       SPLIT_PART(LOWER(TRIM(email)), '@', 2) AS domain\nFROM shoppers\nWHERE TRIM(email) ILIKE '%@market.test'\nORDER BY shopper_id;\n-- Shoppers 1, 2 and 5.",
+    "lesson": 311
+  },
+  "11": {
+    "intro": "Choose a calendar and time zone before creating date buckets. The practice data uses one store clock. For a chain of stores, convert each instant to its local time before grouping by trading day.",
+    "sections": [
+      {
+        "heading": "Core Types",
+        "items": [
+          "<code>DATE</code> — stores calendar date only (year, month, day); no time component",
+          "<code>TIME</code> — time of day; no date",
+          "<code>TIMESTAMP</code> — date + time, <b>no timezone</b> info stored",
+          "PostgreSQL <code>TIMESTAMPTZ</code> represents an instant. The session time zone affects its display. Store the original zone separately if you need to recover it.",
+          "Prefer <code>TIMESTAMPTZ</code> over <code>TIMESTAMP</code> for any data that crosses timezones"
+        ]
+      },
+      {
+        "heading": "Key Functions",
+        "items": [
+          "<code>NOW()</code> / <code>CURRENT_TIMESTAMP</code> — transaction start time (stable within txn)",
+          "<code>CLOCK_TIMESTAMP()</code> — actual wall-clock time (changes each call) — PostgreSQL only",
+          "<code>CURRENT_DATE</code> — today's date (no time part)",
+          "<code>DATE_TRUNC('month', ts)</code> — truncates to start of that period (e.g., 2024-03-01 00:00:00)",
+          "<code>EXTRACT(YEAR FROM ts)</code> / <code>DATE_PART('year', ts)</code> — extract a field as a number",
+          "<code>AGE(ts1, ts2)</code> — PostgreSQL; returns an interval (years, months, days)",
+          "For a <code>TIMESTAMPTZ</code> value, <code>ts AT TIME ZONE 'America/New_York'</code> gives the local wall time. For a plain timestamp the operator interprets it in the given zone and returns an instant."
+        ]
+      },
+      {
+        "heading": "Date Arithmetic",
+        "items": [
+          "Add an integer to a date to advance by that many days. For a timestamp use an interval such as <code>INTERVAL '7 days'</code>.",
+          "Subtracting two PostgreSQL dates gives a number of days. Subtracting two timestamps gives an interval.",
+          "Calendar arithmetic respects month length. <code>DATE '2025-01-31' + INTERVAL '1 month'</code> lands on February 28, 2025.",
+          "In a leap year the day after February 28 is February 29. For example, <code>DATE '2024-02-28' + 1</code> returns 2024-02-29."
+        ]
+      },
+      {
+        "heading": "SARGability with Dates",
+        "items": [
+          "For an index on <code>placed_at</code>, compare the raw column with the start of the period and the start of the next one.",
+          "<code>placed_at &gt;= DATE '2025-01-01' AND placed_at &lt; DATE '2025-02-01'</code> keeps every January timestamp.",
+          "Use <code>DATE_TRUNC</code> in the grouping expression. Applying it to the indexed column in a filter may require a matching expression index."
+        ]
+      }
+    ],
+    "snippet": "SELECT DATE_TRUNC('month', placed_at)::date AS month_start,\n       SUM(amount) AS revenue\nFROM baskets\nWHERE status = 'paid'\n  AND placed_at >= DATE '2025-01-01'\n  AND placed_at < DATE '2025-03-01'\nGROUP BY month_start\nORDER BY month_start;\n-- January 84.00, February 108.00.",
+    "lesson": 212
+  },
+  "2": {
+    "intro": "Choose one row per receipt, shopper or department before writing your aggregate. Averages over receipts give frequent buyers more influence. Aggregate per shopper first when each buyer should have equal weight.",
+    "sections": [
+      {
+        "heading": "Aggregate Functions",
+        "items": [
+          "<code>COUNT(*)</code> — counts all rows including NULLs",
+          "<code>COUNT(col)</code> — counts non-NULL values only",
+          "<code>SUM / AVG / MIN / MAX</code> — all skip NULLs",
+          "<code>SUM</code> on empty set → <code>NULL</code>; <code>COUNT</code> on empty set → <code>0</code>",
+          "<code>SUM(DISTINCT col)</code> / <code>COUNT(DISTINCT col)</code> — de-duplicates before aggregating",
+          "<code>AVG</code> skips NULLs — AVG of (100, 200, NULL) is 150, not 100"
+        ]
+      },
+      {
+        "heading": "GROUP BY Rules",
+        "items": [
+          "Group by every selected column outside aggregates unless the database can infer a functional dependency, such as a column determined by a grouped primary key.",
+          "<b>WHERE</b> filters rows BEFORE grouping; <b>HAVING</b> filters groups AFTER aggregation",
+          "Can use <code>HAVING</code> without GROUP BY — treats entire table as one group",
+          "PostgreSQL accepts simple output aliases in <code>GROUP BY</code> and <code>ORDER BY</code>. Use the expression or a subquery for <code>WHERE</code> and <code>HAVING</code>.",
+          "Logical order: FROM → WHERE → GROUP BY → HAVING → SELECT → ORDER BY → LIMIT"
+        ]
+      },
+      {
+        "heading": "Grouping Extensions",
+        "items": [
+          "<code>GROUP BY ROLLUP(a, b)</code> — hierarchical subtotals: (a,b), (a), ()",
+          "<code>GROUP BY CUBE(a, b)</code> — all combinations: (a,b), (a), (b), ()",
+          "<code>GROUP BY GROUPING SETS((a,b), (a), ())</code> — explicit list, most flexible",
+          "<code>GROUPING(col)</code> — returns 1 on super-aggregate (ROLLUP/CUBE) rows, 0 on regular rows"
+        ]
+      },
+      {
+        "heading": "Rates and conditional totals",
+        "items": [
+          "Use <code>COUNT(*) FILTER (WHERE condition)</code> to count matching rows or <code>SUM(CASE WHEN condition THEN 1 ELSE 0 END)</code> for a portable alternative.",
+          "For a percentage, use <code>100.0 * numerator / NULLIF(denominator, 0)</code>. Keep precision until the final <code>ROUND</code>."
+        ]
+      }
+    ],
+    "snippet": "SELECT dept, COUNT(*) AS receipts,\n       COUNT(DISTINCT shopper_id) AS buyers,\n       ROUND(SUM(amount) / NULLIF(COUNT(DISTINCT shopper_id), 0), 2)\n         AS revenue_per_buyer\nFROM baskets\nWHERE status = 'paid'\nGROUP BY dept\nHAVING COUNT(*) >= 4\nORDER BY dept;\n-- Bakery 22.00 per buyer, Produce 31.50 per buyer.",
+    "lesson": 203
+  },
+  "3": {
+    "intro": "A join returns one row per matching pair. Check how many rows each key can match before you sum money or count customers. In a left join, put qualifying conditions for optional matches in the ON clause.",
+    "sections": [
+      {
+        "heading": "Join Types",
+        "items": [
+          "<code>INNER JOIN</code> — only rows with a match in <b>both</b> tables",
+          "<code>LEFT OUTER JOIN</code> — all rows from left; NULLs for unmatched right columns",
+          "<code>RIGHT OUTER JOIN</code> — all rows from right; NULLs for unmatched left columns",
+          "<code>FULL OUTER JOIN</code> — all rows from both; NULLs wherever no match exists",
+          "<code>CROSS JOIN</code> — cartesian product (M rows × N rows = M×N rows)",
+          "<code>SELF JOIN</code> — table joined to itself using different aliases (hierarchies, comparisons)"
+        ]
+      },
+      {
+        "heading": "Key Pitfalls",
+        "items": [
+          "<b>ON vs WHERE for outer joins</b>: <code>LEFT JOIN ... WHERE B.col = x</code> silently becomes INNER JOIN — move filter to ON clause",
+          "JOINing to a table with duplicate rows multiplies result rows (fan-out)",
+          "CROSS JOIN on large tables causes performance disasters — always check for accidental cross joins",
+          "<code>NATURAL JOIN</code> joins on ALL same-named columns — fragile, avoid in production",
+          "Pre-aggregate each one-to-many input to the intended key before joining. <code>COUNT(DISTINCT id)</code> can fix a count while leaving an inflated revenue total untouched."
+        ]
+      },
+      {
+        "heading": "LATERAL / APPLY",
+        "items": [
+          "<code>LATERAL</code> (PostgreSQL/standard) / <code>CROSS APPLY</code> (SQL Server) — right side references left side per row",
+          "Equivalent to a correlated subquery in FROM — cleaner syntax for top-N per group",
+          "<code>CROSS JOIN LATERAL func()</code> for unnesting arrays or calling table-returning functions per row"
+        ]
+      }
+    ],
+    "snippet": "-- Latest paid receipt per shopper, keeping shoppers without a purchase.\nSELECT s.shopper_id, recent.basket_id\nFROM shoppers AS s\nLEFT JOIN LATERAL (\n  SELECT basket_id\n  FROM baskets AS b\n  WHERE b.shopper_id = s.shopper_id AND b.status = 'paid'\n  ORDER BY placed_at DESC, basket_id DESC\n  LIMIT 1\n) AS recent ON TRUE\nORDER BY s.shopper_id;\n-- 107, 109, 104, 110, NULL.",
+    "lesson": 211
+  },
+  "5": {
+    "intro": "A subquery can test existence, supply a single value or produce a table. A CTE names a step so you can check it in isolation. Start by asking whether you need any matching row or all its columns.",
+    "sections": [
+      {
+        "heading": "Subquery Types",
+        "items": [
+          "A <b>scalar subquery</b> returns one column. Zero rows yield NULL and more than one row causes an error.",
+          "<b>Row subquery</b> — returns one row; compare with <code>= (subquery)</code>",
+          "<b>Table subquery / derived table</b> — use an alias for portability. PostgreSQL 16 and later allow omission.",
+          "<b>Correlated</b> — references outer query column; logically re-runs once per outer row",
+          "<code>EXISTS</code> returns true as soon as at least one qualifying row exists. Duplicate matches do not duplicate the outer row.",
+          "<code>IN</code> — equality against a list or subquery result set"
+        ]
+      },
+      {
+        "heading": "NOT IN and NOT EXISTS",
+        "items": [
+          "With <code>x NOT IN (1, NULL)</code>, x = 1 gives false and x = 2 gives unknown. Neither passes a WHERE filter.",
+          "<code>NOT EXISTS</code> asks if the matching subquery is empty. Choose a NULL-safe comparison if two missing values should match.",
+          "For the left join alternative, test a non-nullable key on the right. A nullable value can be missing even on a successful match."
+        ]
+      },
+      {
+        "heading": "CTEs (WITH clause)",
+        "items": [
+          "<code>WITH cte AS (...) SELECT ...</code> — named result set; improves readability",
+          "PostgreSQL can fold a nonrecursive, side-effect-free CTE into the parent query, usually when it has a single reference.",
+          "<code>AS MATERIALIZED</code> keeps the CTE as a separate step. This can avoid duplicate work but can also prevent filters from reaching the source table.",
+          "<code>WITH RECURSIVE cte AS (anchor UNION ALL recursive_member)</code>",
+          "Recursive: anchor produces initial rows; recursive member references <code>cte</code>; terminates when recursive member returns no rows"
+        ]
+      }
+    ],
+    "snippet": "-- Shoppers with no paid basket, including those with no checkouts.\nSELECT s.shopper_id\nFROM shoppers AS s\nWHERE NOT EXISTS (\n  SELECT 1 FROM baskets AS b\n  WHERE b.shopper_id = s.shopper_id AND b.status = 'paid'\n);\n-- Shopper 5.",
+    "lesson": 302
+  },
+  "8": {
+    "intro": "Decide whether your operation compares entire rows or matches individual keys. Set operators use the columns in the order you write them. The final ORDER BY controls the display order of the combined result.",
+    "sections": [
+      {
+        "heading": "Clause Order vs Logical Execution",
+        "items": [
+          "Write <code>SELECT</code>, then <code>FROM</code> and joins, <code>WHERE</code>, <code>GROUP BY</code>, <code>HAVING</code>, <code>ORDER BY</code> and <code>LIMIT</code>.",
+          "Reason through inputs and joins, row filtering, grouping, group filtering, window calculations, output columns, DISTINCT, sorting and finally the row limit.",
+          "PostgreSQL accepts a simple output alias in GROUP BY and ORDER BY. In WHERE and HAVING, use the original expression or add a query layer.",
+          "To filter by a window rank, calculate it in a CTE and filter its output in the outer query."
+        ]
+      },
+      {
+        "heading": "Set Operations",
+        "items": [
+          "<code>UNION</code> — de-duplicates (requires sort/hash); <code>UNION ALL</code> — keeps all (faster)",
+          "<code>INTERSECT</code> — rows present in BOTH result sets (implicit DISTINCT)",
+          "<code>EXCEPT</code> / <code>MINUS</code> — rows in first NOT in second (implicit DISTINCT)",
+          "All set operators require the same number of columns with compatible types",
+          "Order of result is NOT guaranteed without an outer <code>ORDER BY</code>"
+        ]
+      },
+      {
+        "heading": "Common Gotchas",
+        "items": [
+          "<code>BETWEEN a AND b</code> includes a and b. Use separate comparisons when the upper boundary belongs to the next interval.",
+          "PostgreSQL <code>TRUNCATE</code> removes all rows and keeps sequences at their current values by default. <code>RESTART IDENTITY</code> resets owned sequences. PostgreSQL can roll back both operations.",
+          "<code>DELETE</code> accepts a WHERE condition and fires applicable DELETE triggers. TRUNCATE has separate triggers.",
+          "<code>CHAR(n)</code> pads values with spaces. Trailing spaces can affect comparisons differently for varying-length types.",
+          "A leading wildcard in <code>LIKE '%end'</code> gives a regular B-tree no fixed starting prefix."
+        ]
+      }
+    ],
+    "snippet": "-- Registered shoppers minus buyers.\nSELECT shopper_id FROM shoppers\nEXCEPT\nSELECT shopper_id FROM baskets WHERE status = 'paid'\nORDER BY shopper_id;\n-- Shopper 5. Repeated purchases do not change the result.",
+    "lesson": 309
+  },
+  "6": {
+    "intro": "An index can reduce the number of rows visited, at a cost to writes and storage. Read the plan for your actual query. Scanning ten practice rows can be cheaper than visiting both an index and the table.",
+    "sections": [
+      {
+        "heading": "Index Types",
+        "items": [
+          "<b>B-tree</b> supports equality, ranges, ordered access and some prefix matches.",
+          "<b>Hash</b> indexes support equality lookups. They do not supply an ordering or range scan.",
+          "<b>GIN</b> — for arrays, JSONB, full-text (PostgreSQL); handles containment operators",
+          "<b>Partial index</b> — <code>CREATE INDEX ON t(col) WHERE condition</code> — indexes subset of rows",
+          "<b>Covering index</b> — includes the values needed for the query and can enable an index-only scan",
+          "<code>CLUSTER</code> in PostgreSQL reorders a table once using an index. Later writes may change that physical order."
+        ]
+      },
+      {
+        "heading": "Leftmost Prefix Rule",
+        "items": [
+          "Composite index <code>(a, b, c)</code>: optimizer can use it for queries on <code>a</code>, <code>a,b</code>, or <code>a,b,c</code>",
+          "Without a leading-column condition, the planner may scan more of the index. PostgreSQL can sometimes use a skip scan when there are few distinct values in the missing prefix.",
+          "Design the column order around common equality filters, then the range or ordering the query needs. Compare plans with representative data.",
+          "WHERE clause column order does NOT matter — optimizer rewrites predicates"
+        ]
+      },
+      {
+        "heading": "SARGability",
+        "items": [
+          "A predicate is <b>sargable</b> when the database can use it to narrow an index search.",
+          "A filter on <code>LOWER(email)</code> may need an expression index on that same expression.",
+          "A range on the unmodified timestamp can use a regular index on that column. A date function on the column can prevent that access path."
+        ]
+      },
+      {
+        "heading": "EXPLAIN / EXPLAIN ANALYZE",
+        "items": [
+          "<code>EXPLAIN</code> — query plan with estimated costs and row counts",
+          "<code>EXPLAIN ANALYZE</code> — actually executes; shows actual rows and timing",
+          "Check estimated and actual rows, loop counts and buffers. A large gap can reflect stale statistics, skew or correlated columns.",
+          "In PostgreSQL an <b>Index Only Scan</b> can still fetch heap pages for visibility checks.",
+          "Run <code>ANALYZE tablename</code> or <code>VACUUM ANALYZE</code> to refresh statistics"
+        ]
+      }
+    ],
+    "snippet": "-- Inspect a read-only query on the sample data.\nEXPLAIN (ANALYZE, BUFFERS)\nSELECT basket_id, amount\nFROM baskets\nWHERE shopper_id = 1 AND status = 'paid'\nORDER BY placed_at DESC\nLIMIT 1;\n-- On a larger table consider an index on (shopper_id, placed_at)\n-- with the partial predicate WHERE status = 'paid'.",
+    "lesson": 212
+  },
+  "7": {
+    "intro": "A transaction can hold a group of changes until you know whether to keep them. Try a temporary correction to one basket, inspect it, then undo the correction. Run the complete example in its own transaction.",
+    "sections": [
+      {
+        "heading": "ACID Properties",
+        "items": [
+          "<b>Atomicity</b> — all or nothing; ROLLBACK undoes all changes in the transaction",
+          "<b>Consistency</b> means a valid state remains valid. Most constraints are checked immediately. Some can be deferred until commit.",
+          "<b>Isolation</b> — concurrent transactions don't interfere (degree depends on isolation level)",
+          "<b>Durability</b> — committed data survives crashes (written to WAL / redo log first)"
+        ]
+      },
+      {
+        "heading": "Isolation levels under the SQL standard",
+        "table": {
+          "headers": [
+            "Isolation Level",
+            "Dirty Read",
+            "Non-Repeatable",
+            "Phantom Read"
+          ],
+          "rows": [
+            [
+              "READ UNCOMMITTED",
+              "Possible",
+              "Possible",
+              "Possible"
+            ],
+            [
+              "READ COMMITTED",
+              "Prevented",
+              "Possible",
+              "Possible"
+            ],
+            [
+              "REPEATABLE READ",
+              "Prevented",
+              "Prevented",
+              "Possible*"
+            ],
+            [
+              "SERIALIZABLE",
+              "Prevented",
+              "Prevented",
+              "Prevented"
+            ]
+          ],
+          "note": "PostgreSQL treats READ UNCOMMITTED as READ COMMITTED and prevents phantoms at REPEATABLE READ. Serializable transactions may need a retry."
+        }
+      },
+      {
+        "heading": "Anomaly Definitions",
+        "items": [
+          "<b>Dirty read</b> — reading another transaction's uncommitted (possibly rolled-back) data",
+          "<b>Non-repeatable read</b> — re-reading same row returns different value (other txn updated & committed)",
+          "<b>Phantom read</b> — re-running same query returns different row set (other txn inserted/deleted)",
+          "<b>Lost update</b> — T1 and T2 read X=10; T1 writes X=11; T2 writes X=12; T1's update is lost"
+        ]
+      },
+      {
+        "heading": "Practical Patterns",
+        "items": [
+          "<code>BEGIN / START TRANSACTION ... COMMIT / ROLLBACK</code>",
+          "<code>SAVEPOINT name</code> — partial rollback point; <code>ROLLBACK TO SAVEPOINT name</code>",
+          "<b>Deadlock</b>: T1 holds A waiting for B; T2 holds B waiting for A — DB kills one as victim",
+          "<code>SELECT ... FOR UPDATE</code> — pessimistic row-level lock (prevents concurrent writes)",
+          "<b>Optimistic locking</b> compares the expected version in the UPDATE condition. If no row changes, reload the current value and resolve the conflict.",
+          "<b>Two-phase locking (2PL)</b>: acquire all locks before releasing any — guarantees serializability"
+        ]
+      }
+    ],
+    "snippet": "BEGIN;\nSAVEPOINT before_edit;\nUPDATE pg_temp.baskets SET amount = 99 WHERE basket_id = 101;\nSELECT amount FROM pg_temp.baskets WHERE basket_id = 101;  -- 99.00\nROLLBACK TO SAVEPOINT before_edit;\nSELECT amount FROM pg_temp.baskets WHERE basket_id = 101;  -- 24.00\nROLLBACK;"
+  },
+  "4": {
+    "intro": "A window adds context while preserving individual rows. Choose the partition, then an order and, for a running aggregate, a frame. A deterministic order matters when two receipts share a timestamp.",
+    "sections": [
+      {
+        "heading": "Syntax",
+        "items": [
+          "<code>SUM(amount) OVER (PARTITION BY shopper_id ORDER BY placed_at, basket_id ROWS UNBOUNDED PRECEDING)</code>",
+          "<b>PARTITION BY</b> — divides rows into independent windows (like GROUP BY but rows remain)",
+          "<b>ORDER BY</b> within OVER — controls ranking order and default frame",
+          "Cannot reference window functions in WHERE or GROUP BY — wrap in a CTE",
+          "Multiple OVER clauses in one SELECT are fine — each defines its own window"
+        ]
+      },
+      {
+        "heading": "Ranking Functions",
+        "items": [
+          "<code>ROW_NUMBER()</code> — unique sequential number (1,2,3...); ties broken arbitrarily",
+          "<code>RANK()</code> — same number for ties, then skips: 1,1,3,4...",
+          "<code>DENSE_RANK()</code> — same number for ties, no gaps: 1,1,2,3...",
+          "<code>NTILE(n)</code> — distributes rows into n buckets; larger buckets first if uneven",
+          "<code>PERCENT_RANK()</code> / <code>CUME_DIST()</code> — relative rank as 0–1 fraction"
+        ]
+      },
+      {
+        "heading": "Frame Clause & Offset Functions",
+        "items": [
+          "With ORDER BY, the default frame extends through the last row tied with the current row on the sort keys.",
+          "<code>LAST_VALUE</code> reads the last value in that frame. For the final row of the partition use <code>ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING</code>.",
+          "<code>LAG(value, n, fallback)</code> looks n rows back and <code>LEAD</code> looks forward. The fallback applies when that row is outside the partition.",
+          "For a row-by-row running total use <code>SUM(amount) OVER (ORDER BY placed_at, basket_id ROWS UNBOUNDED PRECEDING)</code>."
+        ]
+      }
+    ],
+    "snippet": "SELECT basket_id, shopper_id,\n       LAG(amount) OVER visits AS prior_amount,\n       LAST_VALUE(amount) OVER (\n         visits ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING\n       ) AS final_amount\nFROM baskets\nWHERE status = 'paid'\nWINDOW visits AS (PARTITION BY shopper_id ORDER BY placed_at, basket_id)\nORDER BY shopper_id, placed_at, basket_id;\n-- Shopper 1 has three rows with final_amount = 36.00.",
+    "lesson": 303
+  },
+  "10": {
+    "intro": "A pivot turns a fixed list of categories into columns. Use CASE to choose what enters each total. Decide what should happen to unrecognized categories before publishing the report.",
+    "sections": [
+      {
+        "heading": "Null-Handling Functions",
+        "items": [
+          "<code>NULLIF(a, b)</code> → NULL if a = b, else a — divide-by-zero guard: <code>x / NULLIF(denom, 0)</code>",
+          "<code>IS NOT DISTINCT FROM</code> — NULL-safe =; <code>NULL IS NOT DISTINCT FROM NULL</code> = TRUE",
+          "<code>IS DISTINCT FROM</code> — NULL-safe !=; opposite of above",
+          "Use in JOIN conditions when joining on nullable columns: <code>ON a.col IS NOT DISTINCT FROM b.col</code>"
+        ]
+      },
+      {
+        "heading": "Set Operators",
+        "items": [
+          "<code>INTERSECT</code> — rows present in both queries; implicit DISTINCT",
+          "<code>EXCEPT</code> / <code>MINUS</code> (Oracle) — rows in first NOT in second; implicit DISTINCT",
+          "<code>INTERSECT ALL</code> keeps the smaller of the two occurrence counts. <code>EXCEPT ALL</code> subtracts the right count from the left, stopping at zero.",
+          "All: same column count and compatible types required"
+        ]
+      },
+      {
+        "heading": "LATERAL Joins",
+        "items": [
+          "<code>LATERAL</code> (PostgreSQL/standard) / <code>CROSS APPLY</code> (SQL Server) — right side references left side columns",
+          "Evaluated once per left-side row — enables top-N per group without window functions",
+          "<code>LEFT JOIN LATERAL ... ON TRUE</code> — left outer lateral (preserves rows with no results)",
+          "Used for: unnesting arrays/JSON, calling set-returning functions per row, top-N per group"
+        ]
+      },
+      {
+        "heading": "PIVOT & Anti-Patterns",
+        "items": [
+          "<b>PIVOT</b>: portable = <code>SUM(CASE WHEN col = 'x' THEN val END) AS x</code>; native = SQL Server PIVOT operator",
+          "<b>N+1 problem</b>: 1 query for N parents + 1 per parent for children = N+1 queries. Fix: JOIN or subquery",
+          "<b>Phantom reads</b>: SQL standard says REPEATABLE READ allows them; PostgreSQL MVCC prevents them",
+          "<code>SAVEPOINT</code>: partial rollback without aborting the whole transaction"
+        ]
+      }
+    ],
+    "snippet": "SELECT shopper_id,\n       SUM(CASE WHEN dept = 'Bakery' THEN amount ELSE 0 END) AS bakery,\n       SUM(CASE WHEN dept = 'Produce' THEN amount ELSE 0 END) AS produce,\n       SUM(amount) AS total\nFROM baskets\nWHERE status = 'paid'\nGROUP BY shopper_id\nORDER BY shopper_id;\n-- The two named categories add up to total for every buyer in this sample.",
+    "lesson": 310
+  },
+  "9": {
+    "intro": "A report can combine detail rows, subtotals and a grand total. Label each level explicitly so a dashboard cannot accidentally add the subtotals back into its total.",
+    "sections": [
+      {
+        "heading": "Grouping Extensions Compared",
+        "table": {
+          "headers": [
+            "Extension",
+            "Groups produced",
+            "Grouping sets"
+          ],
+          "rows": [
+            [
+              "ROLLUP(a, b)",
+              "(a,b), (a,NULL), (NULL,NULL)",
+              "3"
+            ],
+            [
+              "CUBE(a, b)",
+              "(a,b), (a,NULL), (NULL,b), (NULL,NULL)",
+              "4"
+            ],
+            [
+              "GROUPING SETS((a,b),(a),())",
+              "Exactly those listed",
+              "3"
+            ]
+          ],
+          "note": "These counts refer to sets of grouping keys. Each set may produce many rows. GROUPING(col) identifies a subtotal even if the original column also contains NULLs."
+        }
+      },
+      {
+        "heading": "EXPLAIN ANALYZE — What to Look For",
+        "items": [
+          "Compare the estimated and actual row counts at the earliest step where they diverge. Check statistics and correlated predicates.",
+          "A sequential scan can be appropriate when the query needs a large fraction of the table.",
+          "For a nested loop, multiply the average rows per loop by the number of loops to estimate repeated work.",
+          "Look at buffer reads and rows removed by filters before changing indexes. EXPLAIN ANALYZE runs the statement."
+        ]
+      },
+      {
+        "heading": "Materialized Views",
+        "items": [
+          "<b>Regular VIEW</b> — re-executes the query every time it's queried",
+          "<b>MATERIALIZED VIEW</b> — physically stores the result; stale until refreshed",
+          "<code>REFRESH MATERIALIZED VIEW name</code> — blocks reads during refresh",
+          "<code>REFRESH MATERIALIZED VIEW CONCURRENTLY</code> allows concurrent reads of a populated view with a qualifying unique index covering all rows.",
+          "Use for expensive aggregations that don't need real-time data"
+        ]
+      },
+      {
+        "heading": "Window Function Frame Pitfalls",
+        "items": [
+          "With the default ordered frame, <code>LAST_VALUE</code> stops at the last peer of the current row. A unique ordering makes that the current row itself.",
+          "Fix: <code>ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING</code>",
+          "<code>NTILE(n)</code>: if rows don't divide evenly, earlier buckets get one extra row",
+          "SUM/AVG with default RANGE frame can be surprising — use explicit ROWS frame"
+        ]
+      }
+    ],
+    "snippet": "SELECT dept, GROUPING(dept) AS is_total, SUM(amount) AS revenue\nFROM baskets\nWHERE status = 'paid'\nGROUP BY ROLLUP(dept)\nORDER BY is_total, dept;\n-- Bakery 66.00 and Produce 126.00 roll up to 192.00.",
+    "lesson": 312
+  }
+}

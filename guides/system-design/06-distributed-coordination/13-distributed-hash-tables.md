@@ -111,6 +111,22 @@ path = ring.lookup(ring.ids[0], key)
 print(f"key {key} owned by {ring.successor(key)}, path length {len(path) - 1} hops")
 ```
 
+## Route through a sparse identifier space
+
+In a 16-slot ring, a key belongs to the first live successor clockwise. Compare clockwise distances even across the wrap boundary. This oracle knows all peers and can check a distributed lookup implementation.
+
+```python
+nodes = [2, 6, 12]
+for key in (6, 7, 15):
+    print(key, min(nodes, key=lambda n: (n - key) % 16))
+```
+
+```text
+6 6
+7 12
+15 2
+```
+
 ## Common Interview Questions
 
 - **What is a DHT and how does it differ from a regular hash table?** A regular hash table maps keys to values on a single machine. A DHT distributes this mapping across many nodes, with each node responsible for a portion of the key space. The key difference is that a DHT must solve the routing problem: given a key, how do you find the node responsible for it without a central directory? DHTs solve this with structured overlay networks that enable O(log N) hop lookups, whereas a regular hash table has O(1) lookups since all data is local.
@@ -130,6 +146,16 @@ print(f"key {key} owned by {ring.successor(key)}, path length {len(path) - 1} ho
 - **IPFS (InterPlanetary File System)**: IPFS uses a Kademlia-based DHT for content routing in its content-addressed storage system. When a node wants to retrieve a content block, it uses the block's CID (content identifier, derived from the block's hash) to perform a DHT lookup and find provider records -- information about which nodes have the block. IPFS has refined the base Kademlia protocol with improvements for provider record management, disjoint lookup paths for resilience, and optimized bucket refresh strategies.
 
 - **Amazon DynamoDB (Dynamo design)**: The original Dynamo paper described a DHT-inspired system using consistent hashing with virtual nodes for data partitioning. Each key is replicated on N nodes (a preference list) determined by walking the ring clockwise. While not a pure DHT (every node knows the full ring via gossip), Dynamo's design directly draws from DHT research and demonstrates how DHT concepts translate into production systems. The partition-to-node mapping is managed by a metadata service rather than a DHT overlay.
+
+## Review questions
+
+**1. Why does 15 resolve to two?**
+
+Moving forward three positions wraps through zero and reaches node two first.
+
+**2. How do real nodes avoid a full membership list?**
+
+Keep successor and shortcut entries, forward toward the key and refresh stale routes during churn.
 
 ## Useful Links
 

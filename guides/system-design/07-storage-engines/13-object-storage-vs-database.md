@@ -97,6 +97,21 @@ SELECT bucket, object_key FROM media_object
 WHERE deleted_at < now() - interval '30 days';
 ```
 
+## Price a small edit in a large object
+
+A report contains 1,024 equal blocks. Replacing the whole object for a one-block change multiplies bytes transferred. Splitting data into chunks trades those bytes for more metadata and consistency work.
+
+```python
+block = 64 * 1024
+print(1024 * block, block)
+print(1024 * block // 128)
+```
+
+```text
+67108864 65536
+524288
+```
+
 ## Common Interview Questions
 
 - When would you choose object storage over a database, and vice versa?
@@ -110,6 +125,16 @@ WHERE deleted_at < now() - interval '30 days';
 - **Netflix (Iceberg + S3)**: Netflix stores petabytes of analytical data as Parquet files on S3, managed by Apache Iceberg for transactional semantics and schema evolution. A metadata catalog (backed by a database) tracks table versions and file manifests, while S3 holds the actual data.
 - **Airbnb (Hive Metastore + S3)**: Airbnb's data platform stores raw and processed data on S3 in Parquet format, with the Hive Metastore (backed by MySQL) providing schema and partition metadata. Query engines like Spark and Presto read from S3 using the metastore to locate relevant files.
 - **Slack (S3 + DynamoDB)**: Slack uses S3 for storing file uploads and message attachments, with DynamoDB providing the metadata layer (file ownership, permissions, references). This separation allows the file storage to scale independently from the metadata access pattern.
+
+## Review questions
+
+**1. What does the last number compare?**
+
+A whole-object replacement transfers 524,288 times a 128-byte edit in this model.
+
+**2. When should the mutable fields move to a database?**
+
+Frequent conditional edits and indexed lookups favor separate transactional metadata pointing to the bulk object.
 
 ## Useful Links
 
