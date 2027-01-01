@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="520" height="438" viewBox="0 0 520 438" role="img" aria-labelledby="title desc">
+  <title id="title">One pre-normalized decoder block</title>
+  <desc id="desc">The residual stream runs down the left. Normalized attention and feed-forward updates from the right are added to it in sequence.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
+      <path d="M0 0 7 4 0 8Z" fill="#435979"/>
+    </marker>
+  </defs>
+  <rect width="520" height="438" rx="16" fill="#f4f7fb"/>
+  <g fill="none" stroke="#435979" stroke-width="2" marker-end="url(#arrow)">
+    <path d="M90 54V173"/>
+    <path d="M90 78H206"/>
+    <path d="M340 101V124"/>
+    <path d="M340 171V194H111"/>
+    <path d="M90 213V332"/>
+    <path d="M90 237H206"/>
+    <path d="M340 260V283"/>
+    <path d="M340 330V353H111"/>
+    <path d="M90 372V398"/>
+  </g>
+  <g fill="#435979">
+    <circle cx="90" cy="78" r="5"/>
+    <circle cx="90" cy="237" r="5"/>
+  </g>
+  <g fill="white" stroke="#435979" stroke-width="2">
+    <circle cx="90" cy="194" r="18"/>
+    <circle cx="90" cy="353" r="18"/>
+  </g>
+  <path d="M81 194h18m-9-9v18M81 353h18m-9-9v18" stroke="#253c5c" stroke-width="2.5"/>
+  <g fill="#fff" stroke="#a4b5cb">
+    <rect x="210" y="56" width="260" height="45" rx="8"/>
+    <rect x="210" y="215" width="260" height="45" rx="8"/>
+  </g>
+  <rect x="210" y="126" width="260" height="45" rx="8" fill="#dce8ff" stroke="#4470c9"/>
+  <rect x="210" y="285" width="260" height="45" rx="8" fill="#d5f3ec" stroke="#208276"/>
+  <g text-anchor="middle" font-family="Arial, sans-serif" font-size="20" fill="#253c5c">
+    <g font-weight="bold">
+      <text x="90" y="40">Input X</text>
+      <text x="90" y="424">Output</text>
+      <text x="340" y="156" fill="#214f9f">Causal self-attention</text>
+      <text x="340" y="315" fill="#0d655d">Feed-forward network</text>
+    </g>
+    <text x="340" y="86">Normalize</text>
+    <text x="340" y="245">Normalize</text>
+    <text x="340" y="424" font-size="18">Repeat for each layer</text>
+  </g>
+</svg>

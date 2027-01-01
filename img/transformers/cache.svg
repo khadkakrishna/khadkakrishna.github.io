@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="570" height="306" viewBox="0 0 570 306" role="img" aria-labelledby="title desc">
+  <title id="title">Cache contents during prefill and decode</title>
+  <desc id="desc">Each box represents a key and value. Prefill writes the first three pairs. Decode reads them and writes just the fourth pair.</desc>
+  <defs>
+    <rect id="pair" width="107" height="50" rx="8"/>
+    <marker id="arrow" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
+      <path d="M0 0 7 4 0 8Z" fill="#435979"/>
+    </marker>
+  </defs>
+  <rect width="570" height="306" rx="16" fill="#f4f7fb"/>
+  <g fill="#dce8ff" stroke="#4470c9">
+    <use href="#pair" x="24" y="64"/>
+    <use href="#pair" x="141" y="64"/>
+    <use href="#pair" x="258" y="64"/>
+    <use href="#pair" x="375" y="193"/>
+  </g>
+  <g fill="#d5f3ec" stroke="#208276">
+    <use href="#pair" x="24" y="193"/>
+    <use href="#pair" x="141" y="193"/>
+    <use href="#pair" x="258" y="193"/>
+  </g>
+  <g fill="none" stroke="#435979" stroke-width="2" marker-end="url(#arrow)">
+    <path d="M78 121V184"/>
+    <path d="M195 121V184"/>
+    <path d="M312 121V184"/>
+    <path d="M376 89H409"/>
+    <path d="M492 218H525"/>
+  </g>
+  <g font-family="Arial, sans-serif" font-size="22" fill="#253c5c" font-weight="bold">
+    <text x="24" y="40">Prefill</text>
+    <text x="375" y="163">Decode</text>
+    <g text-anchor="middle">
+      <text x="78" y="97">Paris</text>
+      <text x="195" y="97">is</text>
+      <text x="312" y="97">in</text>
+      <text x="461" y="97">France</text>
+      <text x="78" y="226">Paris</text>
+      <text x="195" y="226">is</text>
+      <text x="312" y="226">in</text>
+      <text x="429" y="226">France</text>
+      <text x="540" y="224" font-size="30">.</text>
+      <text x="195" y="281" font-size="20" fill="#0d655d">3 reused pairs</text>
+      <text x="429" y="281" font-size="20" fill="#214f9f">1 new pair</text>
+    </g>
+  </g>
+</svg>
